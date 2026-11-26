@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Battery body -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M 3,7.5 L 18,7.5 C 19.1,7.5 20,8.4 20,9.5 L 20,14.5 C 20,15.6 19.1,16.5 18,16.5 L 3,16.5 C 1.9,16.5 1,15.6 1,14.5 L 1,9.5 C 1,8.4 1.9,7.5 3,7.5 Z"/>
+    <!-- Battery Tip -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M 22,10 L 22,14"/>
+    <!-- Charging Bolt inside -->
+    <path
+        android:fillColor="#F59E38"
+        android:pathData="M 11,9 L 7.5,12.5 L 10,12.5 L 9,15 L 12.5,11.5 L 10,11.5 Z"/>
+</vector>

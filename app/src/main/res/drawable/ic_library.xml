@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Book 1 -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M 4,4 L 14,4 L 14,20 L 4,20 Z M 4,7 L 14,7"/>
+    <!-- Book 2 (behind/stacked) -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M 14,6 L 20,6 L 20,20 L 14,20 Z M 14,9 L 20,9"/>
+    <!-- Compass Badge on Book 1 -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.2"
+        android:fillColor="#232622"
+        android:pathData="M 9,13.5 A 3,3 0 1,0 9,13.4 Z"/>
+    <!-- Compass needle -->
+    <path
+        android:fillColor="#F59E38"
+        android:pathData="M 9,11.5 L 10.2,13.5 L 9,15.5 L 7.8,13.5 Z"/>
+</vector>

@@ -1,0 +1,74 @@
+<resources>
+    <string name="app_name">Ark Mobile</string>
+    <string name="home_dashboard">Home Dashboard</string>
+    <string name="logo_content_description">Ark Mobile Logo</string>
+    <string name="btn_back_description">Back</string>
+
+    <!-- Navigation Menu Items -->
+    <string name="menu_ai_chat">AI CHAT</string>
+    <string name="menu_meshtastic">MESHTASTIC</string>
+    <string name="menu_my_library">MY LIBRARY</string>
+    <string name="menu_download_center">DOWNLOAD CENTER</string>
+    <string name="menu_red_filter">RED FILTER</string>
+    <string name="menu_settings">SETTINGS</string>
+
+    <!-- Library Activity -->
+    <string name="repository_directory_label">REPOSITORY DIRECTORY</string>
+    <string name="empty_library_title">No Repositories Downloaded Yet</string>
+    <string name="empty_library_subtitle">Tap Download Center below to select and download repositories from the GitHub database.</string>
+    <string name="open_download_center">OPEN DOWNLOAD CENTER</string>
+
+    <!-- AI Chat Screen -->
+    <string name="label_local_ai_status">LOCAL AI MODEL STATUS</string>
+    <string name="sender_user">YOU</string>
+    <string name="sender_ai">OFFLINE AI</string>
+    <string name="prompt_hint">Type prompt for local AI&#8230;</string>
+    <string name="btn_send">SEND</string>
+    <string name="quick_water">Water Purification</string>
+    <string name="quick_first_aid">First Aid</string>
+    <string name="quick_shelter">Emergency Shelter</string>
+
+    <!-- Settings Activity Titles & Subtitles -->
+    <string name="settings_title">SETTINGS</string>
+
+    <!-- 1. AI & Model Settings -->
+    <string name="setting_ai_title">AI &amp; Model Settings</string>
+    <string name="setting_ai_subtitle">Choose AI model, response style, and AI performance settings.</string>
+
+    <!-- 2. Storage & Downloads -->
+    <string name="setting_storage_title">Storage &amp; Downloads</string>
+    <string name="setting_storage_subtitle">View storage used, manage downloaded files and models, delete content.</string>
+
+    <!-- 3. Performance & Power -->
+    <string name="setting_performance_title">Performance &amp; Power</string>
+    <string name="setting_performance_subtitle">Battery-saving mode, AI speed, background activity, and device temperature guidance.</string>
+
+    <!-- 4. Library & Import -->
+    <string name="setting_library_title">Library &amp; Import</string>
+    <string name="setting_library_subtitle">Default import location, document indexing, OCR options, and supported file types.</string>
+
+    <!-- 5. Privacy & Data -->
+    <string name="setting_privacy_title">Privacy &amp; Data</string>
+    <string name="setting_privacy_subtitle">Confirm offline operation, manage app data, and clear search history.</string>
+
+    <!-- 6. Display & Accessibility -->
+    <string name="setting_display_title">Display &amp; Accessibility</string>
+    <string name="setting_display_subtitle">Dark mode, text size, high contrast, and screen-reader support.</string>
+
+    <!-- 7. About Ark Mobile -->
+    <string name="setting_about_title">About Ark Mobile</string>
+    <string name="setting_about_subtitle">App version, credits, licenses, and emergency-use disclaimer.</string>
+
+    <!-- Detail Settings Options -->
+    <string name="label_red_filter">Red Filter Mode</string>
+    <string name="sublabel_red_filter">Enable low-light red filter to preserve night vision</string>
+    <string name="label_storage_used">Total Storage Used</string>
+    <string name="btn_clear_repositories">Clear Downloaded Repositories</string>
+    <string name="label_github_url">GitHub Repository Database Link</string>
+    <string name="dialog_clear_title">Clear Repositories?</string>
+    <string name="dialog_clear_message">This will delete all downloaded repository files from local storage.</string>
+    <string name="dialog_confirm">Delete</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="app_version_label">Version 1.0 (Build 1)</string>
+    <string name="app_description">Offline Knowledge, AI &amp; Tactical Communications Suite</string>
+</resources>

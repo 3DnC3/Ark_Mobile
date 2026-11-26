@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#121412</color>
+    <color name="card_bg">#232622</color>
+    <color name="card_stroke">#3A3E37</color>
+    <color name="amber_accent">#F59E38</color>
+    <color name="amber_glow">#33F59E38</color>
+    <color name="text_primary">#F59E38</color>
+    <color name="text_secondary">#B0B4AC</color>
+
+    <!-- Red Filter Mode Colors -->
+    <color name="red_accent">#FF3333</color>
+    <color name="red_bg_dark">#0A0202</color>
+    <color name="red_card_bg">#1B0606</color>
+    <color name="red_card_stroke">#4D1010</color>
+
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>
