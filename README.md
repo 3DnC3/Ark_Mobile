@@ -1,8 +1,26 @@
-### Looking for Help!!
+<div align="center">
+
+# 🚨 Looking for Help!
+
+**Developers • Writers • Designers • Subject-matter experts**
+
+We need help building Ark Mobile — an offline-first knowledge base + on-device AI for when the internet goes dark.
+
+**Ways to contribute right now:**
+- Mobile development (Kotlin / Android / iOS)
+- Knowledge pack writing & fact-checking
+- UI/UX design & icon work
+- Testing & feedback
+
+[Open an Issue](../../issues) · [Fork & PR](../../fork) · Star the repo to follow progress
+
+</div>
+
+---
 
 # Ark Mobile
 
-**Ark Mobile** is an offline-first personal knowledge base and local AI assistant for your phone. Downloadable reference packs, offline maps, and an on-device language model—all stored locally on hardware you own with no internet required.
+**Ark Mobile** is an offline-first personal knowledge base and local AI assistant for your phone. Downloadable reference packs, offline maps, and an on-device language model — all stored locally on hardware you own, with no internet required.
 
 > **Project Status:** Early Prototype / MVP — Core features, content packs, and platform targets are actively being built and tested.
 
@@ -12,24 +30,23 @@
 
 Ark Mobile is the handheld client in the broader **Ark** suite, built to keep critical reference information accessible when networks go down:
 
-| Edition | Target Platform | Purpose | Status |
-| :--- | :--- | :--- | :--- |
-| **Ark Mobile** | Android / iOS *(TBD)* | Pocket-sized, selective offline knowledge & on-device AI | **Active (MVP)** |
-| **Ark PC** | Desktop (Windows / Linux / macOS) | Full-scale local reference library & larger local models | Planned |
-| **Ark Server** | Self-Hosted / Local Network | Shared multi-device offline hub for households or teams | Planned |
+| Edition       | Target Platform                  | Purpose                                      | Status          |
+|---------------|----------------------------------|----------------------------------------------|-----------------|
+| **Ark Mobile**| Android / iOS *(TBD)*            | Pocket-sized offline knowledge & on-device AI| **Active (MVP)**|
+| **Ark PC**    | Desktop (Windows / Linux / macOS)| Full-scale local reference library           | Planned         |
+| **Ark Server**| Self-Hosted / Local Network      | Shared multi-device offline hub              | Planned         |
 
 ---
 
 ## What's Included
 
 ### Core Application
-- **Selective Pack Manager:** Download only the topics you need to save phone storage, and remove or update packs anytime while online.
-- **On-Device AI Assistant:** Ask natural-language questions and query your saved knowledge packs using a local AI model—zero cloud calls or telemetry.
-- **Fast Local Search:** Instant keyword and topic lookup across every downloaded pack.
-- **Lightweight Footprint:** Engineered to run reliably on everyday smartphones without draining battery or requiring flagship hardware.
+- **Selective Pack Manager** — Download only the topics you need. Add, remove, or update packs anytime while online.
+- **On-Device AI Assistant** — Ask natural-language questions against your saved packs. Zero cloud calls or telemetry.
+- **Fast Local Search** — Instant keyword and topic lookup across every downloaded pack.
+- **Lightweight Footprint** — Designed to run reliably on everyday smartphones.
 
 ### Launch Knowledge Packs
-Curated, offline-ready reference packs targeted for initial release:
 - **First Aid & Medical Basics** — Emergency care, triage, and wound management
 - **Water Purification & Food Storage** — Filtration, sanitation, and shelf-stable preparation
 - **Maps & Navigation** — Offline regional maps and orientation fundamentals
@@ -38,22 +55,22 @@ Curated, offline-ready reference packs targeted for initial release:
 
 ---
 
-## Requirements & Runtime Notes
+## Requirements
 
-- **Supported Platforms:** Android and/or iOS (final target builds are currently being finalized).
-- **Network Behavior:** An internet connection is required **only** to download the app and fetch or update knowledge packs. Once downloaded, 100% of search, reading, and AI chat features operate completely offline.
-- **Storage:** Varies by selected knowledge packs and local AI model size.
+- **Platforms:** Android and/or iOS (final targets still being finalized)
+- **Network:** Internet is only needed to download the app and knowledge packs. Everything else works 100% offline.
+- **Storage:** Varies by selected packs and local AI model size
 
 ---
 
 ## Getting Started
 
-Installable binaries and build instructions will be posted here as soon as the first MVP builds are ready.
+Installable binaries and build instructions will be posted here once the first MVP builds are ready.
 
-In the meantime, you can follow development or get involved:
-1. **Star & Watch** this repository for release updates.
-2. **Open an Issue** to suggest knowledge pack topics, report bugs, or propose features.
-3. **Contribute** code, reference material, or UI designs (see below).
+In the meantime:
+1. **Star & Watch** this repository for updates
+2. **Open an Issue** to suggest packs, report bugs, or propose features
+3. **Contribute** code, content, or design
 
 ---
 
@@ -63,30 +80,30 @@ In the meantime, you can follow development or get involved:
 - [ ] Selective knowledge pack download manager
 - [ ] On-device AI chat integration
 - [ ] Initial launch packs (First Aid, Water, Food, Maps, Comms)
-- [ ] First public **Ark Mobile** builds (Android / iOS)
+- [ ] First public Ark Mobile builds (Android / iOS)
 - [ ] Community pack contribution pipeline
-- [ ] **Ark PC** and **Ark Server** editions
+- [ ] Ark PC and Ark Server editions
 
 ---
 
 ## Contributing
 
-Contributions from developers, writers, medical/survival subject-matter experts, and designers are welcome:
+Contributions from developers, writers, medical/survival experts, and designers are welcome:
 
-- **App & AI Development:** Mobile UI, local search indexing, and on-device model optimization.
-- **Knowledge Packs:** Writing, fact-checking, and formatting clean, verifiable offline guides.
-- **Design & Testing:** UX flows, icons, branding, and device testing.
+- **App & AI Development** — Mobile UI, local search indexing, on-device model optimization
+- **Knowledge Packs** — Writing, fact-checking, and formatting clean offline guides
+- **Design & Testing** — UX flows, icons, branding, and device testing
 
-To contribute, fork the repository, create a feature branch, and open a Pull Request—or open an Issue first to discuss larger changes.
+Fork the repository, create a feature branch, and open a Pull Request. For larger changes, open an Issue first to discuss.
 
 ---
 
 ## License & Usage Terms
 
-**Ark** (including **Ark Mobile**, **Ark PC**, and **Ark Server**) is a free public resource created to remain accessible to everyone, forever.
+**Ark** (including Ark Mobile, Ark PC, and Ark Server) is a free public resource.
 
-- **Permitted:** You may freely use the apps and knowledge packs, inspect and study the source code, modify it for personal use, and submit improvements back to the project.
-- **Restricted:** You may **not** use Ark, Ark Mobile, Ark PC, Ark Server, or any derivative work for commercial or monetary purposes. You may **not** rebrand, rename, or redistribute this software as a separate project—the **Ark** name and banner must be preserved.
+- **Permitted:** Free use of the apps and knowledge packs, inspecting/studying the source, personal modifications, and submitting improvements back to the project.
+- **Restricted:** No commercial or monetary use. You may not rebrand, rename, or redistribute this software as a separate project — the **Ark** name and banner must be preserved.
 
 ---
 
