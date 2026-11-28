@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#121412</color>
-    <color name="card_bg">#232622</color>
-    <color name="card_stroke">#3A3E37</color>
-    <color name="amber_accent">#F59E38</color>
-    <color name="amber_glow">#33F59E38</color>
-    <color name="text_primary">#F59E38</color>
-    <color name="text_secondary">#B0B4AC</color>
+    <color name="bg_dark">#10120C</color>
+    <color name="card_bg">#1B1D15</color>
+    <color name="card_stroke">#3E4236</color>
+    <color name="amber_accent">#C9C4B6</color>
+    <color name="amber_glow">#33C9C4B6</color>
+    <color name="text_primary">#D5D0C4</color>
+    <color name="text_secondary">#8E8A7E</color>
+    <color name="field_green">#3DDC5A</color>
+    <color name="header_fill">#14160F</color>
+    <color name="header_line">#6A6558</color>
+    <color name="header_line_dim">#3E3C34</color>
 
     <!-- Red Filter Mode Colors -->
     <color name="red_accent">#FF3333</color>

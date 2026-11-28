@@ -38,11 +38,24 @@ class LibraryStorageManager(private val context: Context) {
     val documentsDir: File
         get() = File(libraryDir, "documents").also { if (!it.exists()) it.mkdirs() }
 
+    val extractedDir: File
+        get() = File(documentsDir, "extracted").also { if (!it.exists()) it.mkdirs() }
+
     val databaseDir: File
         get() = File(libraryDir, "databases").also { if (!it.exists()) it.mkdirs() }
 
     val mediaDir: File
         get() = File(libraryDir, "media").also { if (!it.exists()) it.mkdirs() }
+
+    val mapsDir: File
+        get() = File(libraryDir, "maps").also { if (!it.exists()) it.mkdirs() }
+
+    /**
+     * Returns a list of all downloaded map files (.mbtiles, .gpx, .kml, .geojson, etc.).
+     */
+    fun getDownloadedMaps(): List<File> {
+        return mapsDir.walkTopDown().filter { it.isFile }.toList()
+    }
 
     /**
      * Returns a list of all downloaded repository files and folders.

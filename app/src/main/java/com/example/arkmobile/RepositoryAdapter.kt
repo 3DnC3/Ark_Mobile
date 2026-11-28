@@ -13,7 +13,6 @@ import java.io.File
 
 class RepositoryAdapter(
     private val files: List<File>,
-    private var isRedFilterActive: Boolean = false,
     private val onFileClick: (File) -> Unit,
 ) : RecyclerView.Adapter<RepositoryAdapter.ViewHolder>() {
 
@@ -35,15 +34,15 @@ class RepositoryAdapter(
 
         val accentColor = ContextCompat.getColor(
             context,
-            if (isRedFilterActive) R.color.red_accent else R.color.amber_accent,
+            R.color.amber_accent,
         )
         val cardBgColor = ContextCompat.getColor(
             context,
-            if (isRedFilterActive) R.color.red_card_bg else R.color.card_bg,
+            R.color.card_bg,
         )
         val cardStrokeColor = ContextCompat.getColor(
             context,
-            if (isRedFilterActive) R.color.red_card_stroke else R.color.card_stroke,
+            R.color.card_stroke,
         )
 
         val iconRes = if (file.isDirectory) R.drawable.ic_library else R.drawable.ic_download

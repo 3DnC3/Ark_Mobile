@@ -81,6 +81,20 @@
                 android:textSize="12sp"
                 tools:text="/storage/emulated/0/Android/data/com.example.arkmobile/files/library/repositories" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_import_document"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="@color/card_bg"
+                android:text="@string/btn_import_document"
+                android:textColor="@color/amber_accent"
+                app:cornerRadius="8dp"
+                app:icon="@drawable/ic_library"
+                app:iconTint="@color/amber_accent"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1.5dp" />
+
         </LinearLayout>
 
     </com.google.android.material.card.MaterialCardView>

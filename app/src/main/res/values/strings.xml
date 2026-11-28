@@ -1,12 +1,21 @@
 <resources>
     <string name="app_name">Ark Mobile</string>
     <string name="home_dashboard">Home Dashboard</string>
+    <string name="home_title">ARK MOBILE</string>
+    <string name="home_tagline">Prepared. Equipped. Ready.</string>
+    <string name="home_wordmark">ARK</string>
+    <string name="status_field_mode">FIELD MODE • OFFLINE</string>
+    <string name="status_battery">BATTERY %1$d%%</string>
     <string name="logo_content_description">Ark Mobile Logo</string>
     <string name="btn_back_description">Back</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>
+    <string name="menu_offline_maps">OFFLINE MAPS</string>
+    <string name="menu_maps">MAPS</string>
     <string name="menu_meshtastic">MESHTASTIC</string>
+    <string name="menu_comms">COMMS</string>
+    <string name="menu_identify">IDENTIFY</string>
     <string name="menu_my_library">MY LIBRARY</string>
     <string name="menu_download_center">DOWNLOAD CENTER</string>
     <string name="menu_red_filter">RED FILTER</string>
@@ -53,7 +62,7 @@
 
     <!-- 6. Display & Accessibility -->
     <string name="setting_display_title">Display &amp; Accessibility</string>
-    <string name="setting_display_subtitle">Dark mode, text size, high contrast, and screen-reader support.</string>
+    <string name="setting_display_subtitle">Red filter and brightness.</string>
 
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
@@ -62,6 +71,12 @@
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>
     <string name="sublabel_red_filter">Enable low-light red filter to preserve night vision</string>
+    <string name="label_red_filter_brightness">Red filter brightness · %1$d%%</string>
+    <string name="label_red_filter_brightness_cd">Red filter brightness</string>
+    <string name="sublabel_red_filter_wavelength">Deep red, 630–650 nm. This brightness is used while the filter is on.</string>
+    <string name="label_screen_brightness">Brightness · %1$d%%</string>
+    <string name="label_screen_brightness_cd">Brightness</string>
+    <string name="sublabel_screen_brightness">Used when the red filter is off.</string>
     <string name="label_storage_used">Total Storage Used</string>
     <string name="btn_clear_repositories">Clear Downloaded Repositories</string>
     <string name="label_github_url">GitHub Repository Database Link</string>
@@ -71,4 +86,13 @@
     <string name="dialog_cancel">Cancel</string>
     <string name="app_version_label">Version 1.0 (Build 1)</string>
     <string name="app_description">Offline Knowledge, AI &amp; Tactical Communications Suite</string>
+    <string name="btn_import_document">Import files</string>
+    <string name="menu_import_files">Import files</string>
+    <string name="import_formats">Tested documents: TXT, Markdown, PDF, DOCX. Tested maps: MBTiles, GPX, KML. Other files are rejected with an error.</string>
+    <string name="btn_choose_files">Choose files</string>
+    <string name="btn_open_import">Open</string>
+    <string name="btn_open_map">Open map</string>
+    <string name="btn_preview_text">Preview text</string>
+    <string name="import_empty">No files chosen yet.</string>
+    <string name="import_batch_status">%1$d of %2$d finished · %3$d failed</string>
 </resources>

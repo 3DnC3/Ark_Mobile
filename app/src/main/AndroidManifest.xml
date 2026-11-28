@@ -31,6 +31,15 @@
             android:name=".AiChatActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".map.MapViewerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".importing.ImportActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false" />
+
     </application>
 
 </manifest>

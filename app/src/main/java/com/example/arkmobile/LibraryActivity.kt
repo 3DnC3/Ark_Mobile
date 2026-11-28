@@ -15,6 +15,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.importing.ImportActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 
@@ -33,7 +34,7 @@ class LibraryActivity : AppCompatActivity() {
         applyThemeColors()
 
         val tvRepositoryPath = findViewById<TextView>(R.id.tv_repository_path)
-        tvRepositoryPath.text = storageManager.repositoriesDir.absolutePath
+        tvRepositoryPath.text = storageManager.documentsDir.absolutePath
 
         val btnBack = findViewById<ImageButton>(R.id.btn_back)
         btnBack.setOnClickListener { finish() }
@@ -41,23 +42,30 @@ class LibraryActivity : AppCompatActivity() {
         val btnDownloadCenter = findViewById<MaterialButton>(R.id.btn_open_download_center)
         btnDownloadCenter.setOnClickListener { openDownloadCenter() }
 
+        val btnImportDoc = findViewById<MaterialButton>(R.id.btn_import_document)
+        btnImportDoc.setOnClickListener {
+            startActivity(ImportActivity.createIntent(this, isRedFilterActive))
+        }
+
         loadRepositories()
     }
 
     private fun loadRepositories() {
-        val repositories = storageManager.getDownloadedRepositories()
+        val allFiles = storageManager.getDownloadedFiles().filter { file ->
+            !file.name.endsWith(".extracted.txt") && file.parentFile?.name != "extracted"
+        }
         val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
         val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
 
-        if (repositories.isEmpty()) {
+        if (allFiles.isEmpty()) {
             emptyLayout.visibility = View.VISIBLE
             recyclerView.visibility = View.GONE
         } else {
             emptyLayout.visibility = View.GONE
             recyclerView.visibility = View.VISIBLE
             recyclerView.layoutManager = LinearLayoutManager(this)
-            recyclerView.adapter = RepositoryAdapter(repositories, isRedFilterActive) { file ->
-                Toast.makeText(this, "Selected: ${file.name}", Toast.LENGTH_SHORT).show()
+            recyclerView.adapter = RepositoryAdapter(allFiles) { file ->
+                Toast.makeText(this, "Document: ${file.name} (${file.length() / 1024} KB)", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -73,26 +81,12 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun applyThemeColors() {
-        val accentColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_accent else R.color.amber_accent,
-        )
-        val bgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_bg_dark else R.color.bg_dark,
-        )
-        val cardBgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_bg else R.color.card_bg,
-        )
-        val cardStrokeColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_stroke else R.color.card_stroke,
-        )
+        val accentColor = ContextCompat.getColor(this, R.color.amber_accent)
+        val bgColor = ContextCompat.getColor(this, R.color.bg_dark)
+        val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
+        val cardStrokeColor = ContextCompat.getColor(this, R.color.card_stroke)
 
         findViewById<LinearLayout>(R.id.root_library_layout).setBackgroundColor(bgColor)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = bgColor
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_library_header).setTextColor(accentColor)
@@ -110,6 +104,14 @@ class LibraryActivity : AppCompatActivity() {
         btnOpenDl.setTextColor(accentColor)
         btnOpenDl.iconTint = ColorStateList.valueOf(accentColor)
         btnOpenDl.strokeColor = ColorStateList.valueOf(accentColor)
+
+        val btnImportDoc = findViewById<MaterialButton>(R.id.btn_import_document)
+        btnImportDoc.setBackgroundColor(cardBgColor)
+        btnImportDoc.setTextColor(accentColor)
+        btnImportDoc.iconTint = ColorStateList.valueOf(accentColor)
+        btnImportDoc.strokeColor = ColorStateList.valueOf(accentColor)
+
+        ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
     }
 
     companion object {
@@ -122,3 +124,4 @@ class LibraryActivity : AppCompatActivity() {
         }
     }
 }
+

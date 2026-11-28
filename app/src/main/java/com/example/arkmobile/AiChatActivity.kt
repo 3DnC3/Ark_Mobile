@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
-import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -46,7 +45,7 @@ class AiChatActivity : AppCompatActivity() {
         btnBack.setOnClickListener { finish() }
 
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
-        chatAdapter = ChatAdapter(messages, isRedFilterActive)
+        chatAdapter = ChatAdapter(messages)
         recyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
@@ -78,15 +77,30 @@ class AiChatActivity : AppCompatActivity() {
 
     private fun updateModelStatusDisplay() {
         val tvStatus = findViewById<TextView>(R.id.tv_model_status)
-        val modelFile = localAiManager.findAvailableModelFile()
+        val status = localAiManager.getModelStatus()
 
-        if (modelFile != null) {
-            val sizeMB = modelFile.length() / (1024 * 1024)
-            tvStatus.text = "Status: Ready (${modelFile.name}, ${sizeMB}MB)\nPath: ${modelFile.absolutePath}"
-        } else {
-            val modelsPath = storageManager.modelsDir.absolutePath
-            val defaultName = AppConstants.AI_MODEL_FILENAME
-            tvStatus.text = "Status: No .litertlm Model Installed\nExpected: $defaultName\nPath: $modelsPath"
+        when (status) {
+            is AiModelStatus.NotInstalled -> {
+                val modelsPath = storageManager.modelsDir.absolutePath
+                val defaultName = AppConstants.AI_MODEL_FILENAME
+                tvStatus.text = "Status: No .litertlm Model Installed\nExpected: $defaultName\nPath: $modelsPath"
+            }
+            is AiModelStatus.Ready -> {
+                val modelFile = status.modelFile
+                val sizeMB = modelFile.length() / (1024 * 1024)
+                val loadState = if (status.isLoaded) "Loaded" else "Ready (${modelFile.name}, ${sizeMB}MB)"
+                tvStatus.text = "Status: $loadState\nPath: ${modelFile.absolutePath}"
+            }
+            is AiModelStatus.Loading -> {
+                val file = localAiManager.findAvailableModelFile()
+                val fileName = file?.name ?: AppConstants.AI_MODEL_FILENAME
+                tvStatus.text = "Status: Loading Engine (${fileName})..."
+            }
+            is AiModelStatus.Error -> {
+                val file = localAiManager.findAvailableModelFile()
+                val pathStr = file?.absolutePath ?: storageManager.modelsDir.absolutePath
+                tvStatus.text = "Status: Model Initialization Error\nPath: $pathStr\nDetails: ${status.message}"
+            }
         }
     }
 
@@ -113,34 +127,18 @@ class AiChatActivity : AppCompatActivity() {
                 chatAdapter.notifyItemChanged(aiMessageIndex)
                 recyclerView.smoothScrollToPosition(aiMessageIndex)
             }
+            // Update model status card after response collection
+            updateModelStatusDisplay()
         }
     }
 
     private fun applyThemeColors() {
-        val accentColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_accent else R.color.amber_accent,
-        )
-        val bgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_bg_dark else R.color.bg_dark,
-        )
-        val cardBgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_bg else R.color.card_bg,
-        )
-        val cardStrokeColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_stroke else R.color.card_stroke,
-        )
+        val accentColor = ContextCompat.getColor(this, R.color.amber_accent)
+        val bgColor = ContextCompat.getColor(this, R.color.bg_dark)
+        val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
+        val cardStrokeColor = ContextCompat.getColor(this, R.color.card_stroke)
 
         findViewById<LinearLayout>(R.id.root_chat_layout).setBackgroundColor(bgColor)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = bgColor
-
-        val layoutParams = window.attributes
-        layoutParams.screenBrightness = if (isRedFilterActive) 0.2f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = layoutParams
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_chat_header).setTextColor(accentColor)
@@ -164,6 +162,8 @@ class AiChatActivity : AppCompatActivity() {
         btnSend.setBackgroundColor(cardBgColor)
         btnSend.setTextColor(accentColor)
         btnSend.strokeColor = ColorStateList.valueOf(accentColor)
+
+        ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
     }
 
     companion object {
@@ -176,3 +176,4 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 }
+

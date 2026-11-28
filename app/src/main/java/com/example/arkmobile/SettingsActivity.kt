@@ -5,7 +5,8 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.text.format.Formatter
-import android.view.WindowManager
+import android.view.View
+import android.widget.CheckBox
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -13,8 +14,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.slider.Slider
+import kotlin.math.roundToInt
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -143,24 +147,98 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showDisplaySettingsDialog() {
-        val items = arrayOf("Red Filter Mode (Night Vision)", "High Contrast Text")
-        val checkedItems = booleanArrayOf(isRedFilterActive, settingsManager.isHighContrastTextEnabled)
+        val content = layoutInflater.inflate(R.layout.dialog_display_settings, null)
+        val checkRed = content.findViewById<CheckBox>(R.id.check_red_filter)
+        val redSlider = content.findViewById<Slider>(R.id.slider_red_brightness)
+        val screenSlider = content.findViewById<Slider>(R.id.slider_screen_brightness)
+        val redLabel = content.findViewById<TextView>(R.id.tv_red_brightness)
+        val screenLabel = content.findViewById<TextView>(R.id.tv_screen_brightness)
 
-        AlertDialog.Builder(this)
+        fun percent(value: Float) = (value * 100f).roundToInt().coerceIn(2, 100)
+
+        checkRed.isChecked = isRedFilterActive
+        redSlider.value = percent(settingsManager.redFilterBrightness).toFloat()
+        screenSlider.value = percent(settingsManager.screenBrightness).toFloat()
+        redSlider.isEnabled = checkRed.isChecked
+
+        fun refreshLabels() {
+            redLabel.text = getString(R.string.label_red_filter_brightness, redSlider.value.toInt())
+            screenLabel.text = getString(R.string.label_screen_brightness, screenSlider.value.toInt())
+        }
+        refreshLabels()
+
+        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(R.string.setting_display_title)
-            .setMultiChoiceItems(items, checkedItems) { _, which, isChecked ->
-                if (which == 0) {
-                    isRedFilterActive = isChecked
-                    settingsManager.isRedFilterActive = isChecked
-                    applyThemeColors()
-                    setResult(RESULT_OK, Intent().putExtra(EXTRA_RED_FILTER_ACTIVE, isChecked))
-                }
-                if (which == 1) {
-                    settingsManager.isHighContrastTextEnabled = isChecked
-                }
+            .setView(content)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+
+        var publishing = false
+        fun publish() {
+            if (publishing) return
+            publishing = true
+            settingsManager.redFilterBrightness = redSlider.value / 100f
+            settingsManager.screenBrightness = screenSlider.value / 100f
+            isRedFilterActive = checkRed.isChecked
+            settingsManager.isRedFilterActive = checkRed.isChecked
+            redSlider.isEnabled = checkRed.isChecked
+            refreshLabels()
+            applyThemeColors()
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive))
+            styleDisplayDialog(dialog)
+            dialog.window?.let { window ->
+                ScreenDisplay.apply(
+                    window,
+                    settingsManager,
+                    isRedFilterActive,
+                    ContextCompat.getColor(this, R.color.bg_dark),
+                )
             }
-            .setPositiveButton("Done", null)
-            .show()
+            publishing = false
+        }
+
+        checkRed.setOnCheckedChangeListener { _, _ -> publish() }
+        val onSlide = Slider.OnChangeListener { _, _, _ -> publish() }
+        val onTouch = object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) = Unit
+            override fun onStopTrackingTouch(slider: Slider) = publish()
+        }
+        listOf(redSlider, screenSlider).forEach { slider ->
+            slider.addOnChangeListener(onSlide)
+            slider.addOnSliderTouchListener(onTouch)
+        }
+
+        dialog.setOnShowListener {
+            styleDisplayDialog(dialog)
+            dialog.window?.let { window ->
+                ScreenDisplay.apply(
+                    window,
+                    settingsManager,
+                    isRedFilterActive,
+                    ContextCompat.getColor(this, R.color.bg_dark),
+                )
+            }
+        }
+        dialog.show()
+    }
+
+    /** Keeps the display dialog on the dark field so light text does not clip. */
+    private fun styleDisplayDialog(dialog: AlertDialog) {
+        val bg = ContextCompat.getColor(this, R.color.bg_dark)
+        val ink = ContextCompat.getColor(this, R.color.text_primary)
+        dialog.window?.setBackgroundDrawable(bg.toDrawable())
+        dialog.window?.decorView?.setBackgroundColor(bg)
+        listOf(
+            androidx.appcompat.R.id.parentPanel,
+            androidx.appcompat.R.id.topPanel,
+            androidx.appcompat.R.id.contentPanel,
+            androidx.appcompat.R.id.buttonPanel,
+            androidx.appcompat.R.id.customPanel,
+        ).forEach { id ->
+            dialog.findViewById<View>(id)?.setBackgroundColor(bg)
+        }
+        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(ink)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(ink)
     }
 
     private fun showAboutDialog() {
@@ -172,30 +250,12 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun applyThemeColors() {
-        val accentColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_accent else R.color.amber_accent,
-        )
-        val bgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_bg_dark else R.color.bg_dark,
-        )
-        val cardBgColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_bg else R.color.card_bg,
-        )
-        val cardStrokeColor = ContextCompat.getColor(
-            this,
-            if (isRedFilterActive) R.color.red_card_stroke else R.color.card_stroke,
-        )
+        val accentColor = ContextCompat.getColor(this, R.color.amber_accent)
+        val bgColor = ContextCompat.getColor(this, R.color.bg_dark)
+        val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
+        val cardStrokeColor = ContextCompat.getColor(this, R.color.card_stroke)
 
         findViewById<NestedScrollView>(R.id.root_settings_scroll).setBackgroundColor(bgColor)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = bgColor
-
-        val layoutParams = window.attributes
-        layoutParams.screenBrightness = if (isRedFilterActive) 0.2f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = layoutParams
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_settings_header).setTextColor(accentColor)
@@ -242,6 +302,8 @@ class SettingsActivity : AppCompatActivity() {
         for (title in titles) {
             title.setTextColor(accentColor)
         }
+
+        ScreenDisplay.apply(window, settingsManager, isRedFilterActive, bgColor)
     }
 
     companion object {

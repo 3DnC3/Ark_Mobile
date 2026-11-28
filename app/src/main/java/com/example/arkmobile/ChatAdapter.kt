@@ -12,7 +12,6 @@ import com.google.android.material.card.MaterialCardView
 
 class ChatAdapter(
     private val messages: List<ChatMessage>,
-    private var isRedFilterActive: Boolean = false,
 ) : RecyclerView.Adapter<ChatAdapter.ViewHolder>() {
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
@@ -34,11 +33,11 @@ class ChatAdapter(
 
         val accentColor = ContextCompat.getColor(
             context,
-            if (isRedFilterActive) R.color.red_accent else R.color.amber_accent,
+            R.color.amber_accent,
         )
         val cardStrokeColor = ContextCompat.getColor(
             context,
-            if (isRedFilterActive) R.color.red_card_stroke else R.color.card_stroke,
+            R.color.card_stroke,
         )
 
         holder.tvMessage.text = msg.text
@@ -50,7 +49,7 @@ class ChatAdapter(
             holder.tvSender.setText(R.string.sender_user)
             val userBg = ContextCompat.getColor(
                 context,
-                if (isRedFilterActive) R.color.red_card_bg else R.color.card_bg,
+                R.color.card_bg,
             )
             holder.cardBubble.setCardBackgroundColor(userBg)
         } else {
@@ -58,7 +57,7 @@ class ChatAdapter(
             holder.tvSender.setText(R.string.sender_ai)
             val aiBg = ContextCompat.getColor(
                 context,
-                if (isRedFilterActive) R.color.red_bg_dark else R.color.bg_dark,
+                R.color.bg_dark,
             )
             holder.cardBubble.setCardBackgroundColor(aiBg)
         }
