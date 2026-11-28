@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.arkmobile"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
@@ -47,6 +47,11 @@ dependencies {
     implementation(libs.litert.support)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.image.labeling)
+    implementation(platform(libs.meshtastic.sdk.bom))
+    implementation(libs.meshtastic.sdk.core)
+    implementation(libs.meshtastic.sdk.transport.ble)
+    implementation(libs.kable.core)
+    implementation(libs.meshtastic.sdk.storage)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

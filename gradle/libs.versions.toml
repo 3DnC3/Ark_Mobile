@@ -8,8 +8,10 @@ espressoCore = "3.7.0"
 appcompat = "1.8.0"
 material = "1.14.0"
 litert = "2.4.1"
-coroutines = "1.10.1"
+coroutines = "1.11.0"
 mlkitImageLabeling = "17.0.9"
+meshtasticSdk = "0.2.0"
+kable = "0.45.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -23,6 +25,11 @@ litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version
 litert-support = { group = "com.google.ai.edge.litert", name = "litert-support", version.ref = "litert" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 mlkit-image-labeling = { group = "com.google.mlkit", name = "image-labeling", version.ref = "mlkitImageLabeling" }
+meshtastic-sdk-bom = { group = "org.meshtastic", name = "sdk-bom", version.ref = "meshtasticSdk" }
+meshtastic-sdk-core = { group = "org.meshtastic", name = "sdk-core", version.ref = "meshtasticSdk" }
+meshtastic-sdk-transport-ble = { group = "org.meshtastic", name = "sdk-transport-ble", version.ref = "meshtasticSdk" }
+meshtastic-sdk-storage = { group = "org.meshtastic", name = "sdk-storage-sqldelight", version.ref = "meshtasticSdk" }
+kable-core = { group = "com.juul.kable", name = "kable-core", version.ref = "kable" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

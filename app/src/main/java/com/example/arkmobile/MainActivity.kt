@@ -21,6 +21,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.comms.CommsActivity
+import com.example.arkmobile.library.DownloadCenterActivity
+import com.example.arkmobile.comms.MeshConnectionService
+import com.example.arkmobile.comms.MeshPermissions
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -101,6 +105,9 @@ class MainActivity : AppCompatActivity() {
                 "download_center" -> {
                     openDownloadCenter()
                 }
+                "comms" -> {
+                    startActivity(CommsActivity.createIntent(this, isRedFilterActive))
+                }
                 "identify" -> startIdentify()
                 "red_filter" -> {
                     toggleRedFilter()
@@ -136,6 +143,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateBattery()
+        if (MeshPermissions.bluetoothGranted(this)) {
+            MeshConnectionService.start(this)
+        }
         if (isRedFilterActive) {
             applyRedFilterState(active = true, showToast = false)
         } else {
@@ -273,13 +283,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDownloadCenter() {
-        val url = settingsManager.githubUrl
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Unable to open web browser: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
-        }
+        startActivity(DownloadCenterActivity.createIntent(this, isRedFilterActive))
     }
 
     private fun toggleRedFilter() {

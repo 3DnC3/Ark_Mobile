@@ -75,6 +75,11 @@ class LibraryStorageManager(private val context: Context) {
      * Returns a list of all downloaded files in the library.
      */
     fun getDownloadedFiles(): List<File> {
-        return libraryDir.walkTopDown().filter { it.isFile }.toList()
+        return libraryDir.walkTopDown().filter { file ->
+            file.isFile &&
+                !file.name.endsWith(".partial") &&
+                file.name != "library_catalog.json" &&
+                !file.name.endsWith(".json.tmp")
+        }.toList()
     }
 }

@@ -1,0 +1,188 @@
+package com.example.arkmobile.library
+
+import java.io.File
+import kotlin.math.round
+
+data class CatalogEntry(
+    val id: String,
+    val filename: String,
+    val relativePath: String,
+    val extension: String,
+    val sizeBytes: Long,
+    val sizeGB: Double,
+    val category: String,
+    val downloadUrl: String?,
+)
+
+/**
+ * Reads and writes library_catalog.json without dropping entries already in the file.
+ * A file is added only after it is in its final location.
+ */
+object LibraryCatalog {
+
+    internal val lock = Any()
+
+    fun pathKey(path: String): String = path.replace('\\', '/').trim('/')
+
+    fun sizeGb(bytes: Long): Double {
+        val gb = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        return round(gb * 1000.0) / 1000.0
+    }
+
+    fun parse(json: String): List<CatalogEntry> {
+        val array = JsonLite.parse(json) as? List<*>
+            ?: throw IllegalArgumentException("The library catalog is not a list.")
+        return array.map { raw ->
+            val item = raw as? Map<*, *>
+                ?: throw IllegalArgumentException("A catalog entry is not an object.")
+            CatalogEntry(
+                id = item.string("id"),
+                filename = item.string("filename"),
+                relativePath = item.string("relativePath"),
+                extension = item.string("extension"),
+                sizeBytes = item.long("sizeBytes"),
+                sizeGB = item.double("sizeGB"),
+                category = item.string("category"),
+                downloadUrl = item["downloadUrl"] as? String,
+            )
+        }
+    }
+
+    fun toJson(entries: List<CatalogEntry>): String {
+        val body = entries.joinToString(",\n") { entry ->
+            """
+            |  {
+            |    "id": ${JsonLite.quote(entry.id)},
+            |    "filename": ${JsonLite.quote(entry.filename)},
+            |    "relativePath": ${JsonLite.quote(entry.relativePath)},
+            |    "extension": ${JsonLite.quote(entry.extension)},
+            |    "sizeBytes": ${entry.sizeBytes},
+            |    "sizeGB": ${entry.sizeGB},
+            |    "category": ${JsonLite.quote(entry.category)},
+            |    "downloadUrl": ${entry.downloadUrl?.let(JsonLite::quote) ?: "null"}
+            |  }
+            """.trimMargin()
+        }
+        return if (body.isEmpty()) "[]" else "[\n$body\n]"
+    }
+
+    private fun Map<*, *>.string(key: String): String = this[key] as? String
+        ?: throw IllegalArgumentException("Catalog field $key is missing.")
+
+    private fun Map<*, *>.long(key: String): Long = when (val value = this[key]) {
+        is Long -> value
+        is Int -> value.toLong()
+        is Double -> value.toLong()
+        else -> throw IllegalArgumentException("Catalog field $key is missing.")
+    }
+
+    private fun Map<*, *>.double(key: String): Double = when (val value = this[key]) {
+        is Double -> value
+        is Long -> value.toDouble()
+        is Int -> value.toDouble()
+        else -> throw IllegalArgumentException("Catalog field $key is missing.")
+    }
+
+    fun read(catalogFile: File): List<CatalogEntry> {
+        if (!catalogFile.isFile) return emptyList()
+        return parse(catalogFile.readText())
+    }
+
+    /**
+     * Moves a finished partial file into the library and records it.
+     * Returns an error message, or null when the catalog was updated.
+     */
+    fun install(
+        catalogFile: File,
+        partial: File,
+        destination: File,
+        entry: CatalogEntry,
+    ): String? = synchronized(lock) {
+        val existing = try {
+            read(catalogFile)
+        } catch (e: Exception) {
+            return@synchronized "The library catalog could not be read. The download was not added."
+        }
+        val listed = existing.indexOfFirst { it.relativePath == entry.relativePath }
+        if (destination.exists()) {
+            if (partial.canonicalFile != destination.canonicalFile) partial.delete()
+            if (listed >= 0) return@synchronized "That file is already in the library."
+            return@synchronized writeEntry(catalogFile, existing, -1, entry, destination.length())
+        }
+        if (!partial.isFile || partial.length() <= 0L) {
+            return@synchronized "The download did not produce a file."
+        }
+        destination.parentFile?.mkdirs()
+        if (!partial.renameTo(destination)) {
+            partial.inputStream().use { input ->
+                destination.outputStream().use { output -> input.copyTo(output, 8192) }
+            }
+            if (destination.length() != partial.length()) {
+                destination.delete()
+                return@synchronized "The file could not be moved into the library."
+            }
+            partial.delete()
+        }
+        return@synchronized writeEntry(catalogFile, existing, listed, entry, destination.length())
+    }
+
+    private fun writeEntry(
+        catalogFile: File,
+        existing: List<CatalogEntry>,
+        listed: Int,
+        entry: CatalogEntry,
+        bytes: Long,
+    ): String? {
+        val recorded = entry.copy(
+            filename = entry.filename,
+            sizeBytes = bytes,
+            sizeGB = sizeGb(bytes),
+        )
+        val updated = if (listed >= 0) {
+            existing.toMutableList().also { it[listed] = recorded }
+        } else {
+            existing + recorded
+        }
+        return try {
+            writeAtomically(catalogFile, updated)
+            null
+        } catch (e: Exception) {
+            "The file is on the device, but the library catalog could not be updated."
+        }
+    }
+
+    /**
+     * Drops catalog rows whose path matches [pathKeys].
+     * Returns an error message, or null when the catalog was left consistent.
+     * A missing catalog is left alone.
+     */
+    fun remove(catalogFile: File, pathKeys: Set<String>): String? = synchronized(lock) {
+        if (!catalogFile.isFile || pathKeys.isEmpty()) return@synchronized null
+        val existing = try {
+            read(catalogFile)
+        } catch (e: Exception) {
+            return@synchronized "The library catalog could not be read. Nothing was deleted."
+        }
+        val kept = existing.filter { pathKey(it.relativePath) !in pathKeys }
+        if (kept.size == existing.size) return@synchronized null
+        return@synchronized try {
+            writeAtomically(catalogFile, kept)
+            null
+        } catch (e: Exception) {
+            "The library catalog could not be updated. Nothing was deleted."
+        }
+    }
+
+    fun writeAtomically(catalogFile: File, entries: List<CatalogEntry>) {
+        catalogFile.parentFile?.mkdirs()
+        val tmp = File(catalogFile.parentFile, catalogFile.name + ".tmp")
+        tmp.writeText(toJson(entries))
+        if (catalogFile.exists() && !catalogFile.delete()) {
+            throw IllegalStateException("The library catalog could not be replaced.")
+        }
+        if (!tmp.renameTo(catalogFile)) {
+            tmp.copyTo(catalogFile, overwrite = true)
+            tmp.delete()
+        }
+    }
+}
