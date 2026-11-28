@@ -4,6 +4,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -19,6 +20,7 @@ class ChatAdapter(
         val cardBubble: MaterialCardView = view.findViewById(R.id.card_chat_bubble)
         val tvSender: TextView = view.findViewById(R.id.tv_sender_name)
         val tvMessage: TextView = view.findViewById(R.id.tv_message_text)
+        val photo: ImageView = view.findViewById(R.id.iv_message_photo)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -43,6 +45,7 @@ class ChatAdapter(
         holder.tvMessage.text = msg.text
         holder.tvMessage.setTextColor(accentColor)
         holder.tvSender.setTextColor(accentColor)
+        bindPhoto(holder.photo, msg)
 
         if (msg.sender == MessageSender.USER) {
             holder.rootLayout.gravity = Gravity.END
@@ -66,4 +69,21 @@ class ChatAdapter(
     }
 
     override fun getItemCount(): Int = messages.size
+
+    private fun bindPhoto(photo: ImageView, message: ChatMessage) {
+        val path = message.imagePath
+        photo.setImageDrawable(null)
+        if (path.isNullOrBlank()) {
+            photo.visibility = View.GONE
+            return
+        }
+        val bitmap = PhotoBitmaps.decodeUpright(path, 720)
+        if (bitmap == null) {
+            photo.visibility = View.GONE
+            return
+        }
+        photo.visibility = View.VISIBLE
+        photo.contentDescription = message.text
+        photo.setImageBitmap(bitmap)
+    }
 }

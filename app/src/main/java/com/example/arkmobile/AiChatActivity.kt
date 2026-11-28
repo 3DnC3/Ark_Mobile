@@ -38,6 +38,11 @@ class AiChatActivity : AppCompatActivity() {
         setupUI()
         updateModelStatusDisplay()
         applyThemeColors()
+        if (savedInstanceState == null) {
+            intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)?.let { photoPath ->
+                sendIdentification(photoPath)
+            }
+        }
     }
 
     private fun setupUI() {
@@ -101,6 +106,27 @@ class AiChatActivity : AppCompatActivity() {
                 val pathStr = file?.absolutePath ?: storageManager.modelsDir.absolutePath
                 tvStatus.text = "Status: Model Initialization Error\nPath: $pathStr\nDetails: ${status.message}"
             }
+        }
+    }
+
+    private fun sendIdentification(photoPath: String) {
+        messages.add(ChatMessage(MessageSender.USER, getString(R.string.identify_user_prompt), photoPath))
+        val aiMessageIndex = messages.size
+        val aiMessage = ChatMessage(MessageSender.AI, "...")
+        messages.add(aiMessage)
+        chatAdapter.notifyItemRangeInserted(aiMessageIndex - 1, 2)
+
+        val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
+        recyclerView.scrollToPosition(aiMessageIndex)
+        lifecycleScope.launch(Dispatchers.Main) {
+            var fullResponse = ""
+            localAiManager.identifyPhoto(photoPath).collect { token ->
+                fullResponse += token
+                aiMessage.text = fullResponse
+                chatAdapter.notifyItemChanged(aiMessageIndex)
+                recyclerView.scrollToPosition(aiMessageIndex)
+            }
+            updateModelStatusDisplay()
         }
     }
 
@@ -168,10 +194,18 @@ class AiChatActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
+        private const val EXTRA_IDENTIFY_PHOTO = "extra_identify_photo"
 
-        fun createIntent(context: Context, isRedFilterActive: Boolean): Intent {
+        fun createIntent(
+            context: Context,
+            isRedFilterActive: Boolean,
+            identifyPhotoPath: String? = null,
+        ): Intent {
             return Intent(context, AiChatActivity::class.java).apply {
                 putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive)
+                if (!identifyPhotoPath.isNullOrBlank()) {
+                    putExtra(EXTRA_IDENTIFY_PHOTO, identifyPhotoPath)
+                }
             }
         }
     }

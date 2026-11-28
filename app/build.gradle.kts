@@ -46,6 +46,7 @@ dependencies {
     implementation(libs.litert.gpu)
     implementation(libs.litert.support)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.mlkit.image.labeling)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)

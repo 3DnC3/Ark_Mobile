@@ -35,6 +35,17 @@
                 android:textStyle="bold"
                 tools:text="OFFLINE AI" />
 
+            <ImageView
+                android:id="@+id/iv_message_photo"
+                android:layout_width="220dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:adjustViewBounds="true"
+                android:contentDescription="@string/identify_user_prompt"
+                android:maxHeight="220dp"
+                android:scaleType="fitCenter"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/tv_message_text"
                 android:layout_width="wrap_content"

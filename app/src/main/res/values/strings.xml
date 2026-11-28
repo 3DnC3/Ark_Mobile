@@ -16,6 +16,9 @@
     <string name="menu_meshtastic">MESHTASTIC</string>
     <string name="menu_comms">COMMS</string>
     <string name="menu_identify">IDENTIFY</string>
+    <string name="identify_user_prompt">Identify this photo.</string>
+    <string name="identify_camera_permission">Camera permission is required to take an identification photo.</string>
+    <string name="identify_no_camera">No camera app is available on this device.</string>
     <string name="menu_my_library">MY LIBRARY</string>
     <string name="menu_download_center">DOWNLOAD CENTER</string>
     <string name="menu_red_filter">RED FILTER</string>

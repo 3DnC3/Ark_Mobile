@@ -220,6 +220,13 @@ class LocalAiManager(private val context: Context) {
                 "${libraryNote}[Offline Local LiteRT-LM Engine]\nQuery: \"$prompt\"\n\nOperating 100% locally via LiteRT-LM engine with zero network connectivity."
         }
     }
+
+    /**
+     * Labels a captured photo and compares those labels with the offline library.
+     */
+    fun identifyPhoto(path: String): Flow<String> = flow {
+        emit(OfflineIdentify(context).identify(path))
+    }.flowOn(Dispatchers.IO)
 }
 
 

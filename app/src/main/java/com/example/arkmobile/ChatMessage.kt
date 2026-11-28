@@ -8,5 +8,6 @@ enum class MessageSender {
 data class ChatMessage(
     val sender: MessageSender,
     var text: String,
+    val imagePath: String? = null,
     val timestamp: String = "",
 )

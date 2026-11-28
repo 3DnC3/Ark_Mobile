@@ -1,6 +1,8 @@
 package com.example.arkmobile
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.net.Uri
@@ -14,10 +16,12 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -26,6 +30,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsManager: SettingsManager
     private lateinit var adapter: DashboardAdapter
     private val tileSpacing = TileSpacing()
+
+    private var pendingIdentifyPhoto: File? = null
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) openIdentifyCamera() else {
+            Toast.makeText(this, R.string.identify_camera_permission, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val takePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val photo = pendingIdentifyPhoto
+        if (saved && photo != null && photo.exists() && photo.length() > 0L) {
+            startActivity(AiChatActivity.createIntent(this, isRedFilterActive, photo.absolutePath))
+        } else {
+            photo?.delete()
+        }
+    }
 
     private val settingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -76,6 +101,7 @@ class MainActivity : AppCompatActivity() {
                 "download_center" -> {
                     openDownloadCenter()
                 }
+                "identify" -> startIdentify()
                 "red_filter" -> {
                     toggleRedFilter()
                 }
@@ -224,6 +250,26 @@ class MainActivity : AppCompatActivity() {
             R.string.status_battery,
             level.coerceIn(0, 100),
         )
+    }
+
+    private fun startIdentify() {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) openIdentifyCamera() else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun openIdentifyCamera() {
+        val dir = File(filesDir, "identify").apply { mkdirs() }
+        val photo = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", photo)
+        pendingIdentifyPhoto = photo
+        try {
+            takePictureLauncher.launch(uri)
+        } catch (_: Exception) {
+            photo.delete()
+            pendingIdentifyPhoto = null
+            Toast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openDownloadCenter() {
