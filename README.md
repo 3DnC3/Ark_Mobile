@@ -1,3 +1,5 @@
+**Looking for Help**
+
 # Ark Mobile
 
 **Ark Mobile** is an offline-first personal knowledge base and local AI assistant for your phone. Downloadable reference packs, offline maps, and an on-device language model—all stored locally on hardware you own with no internet required.
