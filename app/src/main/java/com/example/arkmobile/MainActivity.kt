@@ -99,9 +99,6 @@ class MainActivity : AppCompatActivity() {
                 "my_library" -> {
                     startActivity(LibraryActivity.createIntent(this, isRedFilterActive))
                 }
-                "import_files" -> {
-                    startActivity(com.example.arkmobile.importing.ImportActivity.createIntent(this, isRedFilterActive))
-                }
                 "download_center" -> {
                     openDownloadCenter()
                 }

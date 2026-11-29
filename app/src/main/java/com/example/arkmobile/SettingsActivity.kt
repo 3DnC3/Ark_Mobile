@@ -2,7 +2,9 @@ package com.example.arkmobile
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.CheckBox
@@ -49,12 +51,7 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(StorageBrowserActivity.createIntent(this, isRedFilterActive))
         }
 
-        // 3. Performance & Power
-        findViewById<MaterialCardView>(R.id.card_performance_settings).setOnClickListener {
-            showPerformanceSettingsDialog()
-        }
-
-        // 4. Library
+        // 3. Library
         findViewById<MaterialCardView>(R.id.card_library_settings).setOnClickListener {
             startActivity(LibraryFilesActivity.createIntent(this, isRedFilterActive))
         }
@@ -81,28 +78,22 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showAiSettingsDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_ai_title)
-            .setMessage("Model: On-Device Local LLM (Offline)\nResponse Style: Concise Tactical\nContext Window: 4096 Tokens\n\nAI settings are optimized for local offline performance.")
-            .setPositiveButton("OK", null)
-            .show()
-    }
-
-    private fun showPerformanceSettingsDialog() {
-        val items = arrayOf("Low Power Mode (Battery Saver)", "Hardware Acceleration (NPU / GPU)")
-        val checkedItems = booleanArrayOf(
-            settingsManager.isLowPowerModeEnabled,
-            settingsManager.isHardwareAccelEnabled,
-        )
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_performance_title)
-            .setMultiChoiceItems(items, checkedItems) { _, which, isChecked ->
-                if (which == 0) settingsManager.isLowPowerModeEnabled = isChecked
-                if (which == 1) settingsManager.isHardwareAccelEnabled = isChecked
-            }
-            .setPositiveButton("Done", null)
-            .show()
+        val manager = LocalAiManager(this)
+        val message = when (val status = manager.getModelStatus()) {
+            is AiModelStatus.NotInstalled -> getString(
+                R.string.setting_ai_missing,
+                AppConstants.AI_MODEL_FILENAME,
+                LibraryStorageManager(this).modelsDir.absolutePath,
+            )
+            is AiModelStatus.Ready -> getString(
+                R.string.setting_ai_ready,
+                status.modelFile.name,
+                status.modelFile.absolutePath,
+            )
+            is AiModelStatus.Loading -> getString(R.string.setting_ai_loading)
+            is AiModelStatus.Error -> getString(R.string.setting_ai_error, status.message)
+        }
+        showMessageDialog(R.string.setting_ai_title, message)
     }
 
     private fun showDisplaySettingsDialog() {
@@ -201,11 +192,29 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showAboutDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_about_title)
-            .setMessage("Ark Mobile v1.0 (Build 1)\n\nOffline Knowledge, AI & Tactical Communications Suite.\n\nDisclaimer: Emergency-use tool for offline reference and field operations. Built with open-source components.")
-            .setPositiveButton("OK", null)
-            .show()
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        val version = info.versionName ?: "1.0"
+        showMessageDialog(R.string.setting_about_title, getString(R.string.setting_about_message, version))
+    }
+
+    private fun showMessageDialog(title: Int, message: String) {
+        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener {
+            styleDisplayDialog(dialog)
+            dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(
+                ContextCompat.getColor(this, R.color.text_primary),
+            )
+        }
+        dialog.show()
     }
 
     private fun applyThemeColors() {
@@ -223,7 +232,6 @@ class SettingsActivity : AppCompatActivity() {
         val cards = listOf(
             findViewById<MaterialCardView>(R.id.card_ai_settings),
             findViewById<MaterialCardView>(R.id.card_storage_settings),
-            findViewById<MaterialCardView>(R.id.card_performance_settings),
             findViewById<MaterialCardView>(R.id.card_library_settings),
             findViewById<MaterialCardView>(R.id.card_import_settings),
             findViewById<MaterialCardView>(R.id.card_privacy_settings),
@@ -239,7 +247,6 @@ class SettingsActivity : AppCompatActivity() {
         val icons = listOf(
             findViewById<ImageView>(R.id.iv_ai_icon),
             findViewById<ImageView>(R.id.iv_storage_icon),
-            findViewById<ImageView>(R.id.iv_performance_icon),
             findViewById<ImageView>(R.id.iv_library_icon),
             findViewById<ImageView>(R.id.iv_import_icon),
             findViewById<ImageView>(R.id.iv_privacy_icon),
@@ -254,7 +261,6 @@ class SettingsActivity : AppCompatActivity() {
         val titles = listOf(
             findViewById<TextView>(R.id.tv_ai_title),
             findViewById<TextView>(R.id.tv_storage_title),
-            findViewById<TextView>(R.id.tv_performance_title),
             findViewById<TextView>(R.id.tv_library_title),
             findViewById<TextView>(R.id.tv_import_title),
             findViewById<TextView>(R.id.tv_privacy_title),

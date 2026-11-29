@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
-import java.io.InputStream
 
 /**
  * Identifies document file types by content URI metadata, extension, and header magic bytes.

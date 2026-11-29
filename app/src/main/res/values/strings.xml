@@ -55,7 +55,11 @@
 
     <!-- 1. AI & Model Settings -->
     <string name="setting_ai_title">AI &amp; Model Settings</string>
-    <string name="setting_ai_subtitle">Choose AI model, response style, and AI performance settings.</string>
+    <string name="setting_ai_subtitle">Shows whether a local model file is installed.</string>
+    <string name="setting_ai_missing">No .litertlm model is installed.\nExpected name: %1$s\nPlace the file in:\n%2$s</string>
+    <string name="setting_ai_ready">Installed model: %1$s\n%2$s</string>
+    <string name="setting_ai_loading">The local model is loading.</string>
+    <string name="setting_ai_error">The local model could not start.\n%1$s</string>
 
     <!-- 2. Storage & Downloads -->
     <string name="setting_storage_title">Storage &amp; Downloads</string>
@@ -128,11 +132,7 @@
         <item quantity="other">Delete %d items? Everything inside a folder is deleted too.</item>
     </plurals>
 
-    <!-- 3. Performance & Power -->
-    <string name="setting_performance_title">Performance &amp; Power</string>
-    <string name="setting_performance_subtitle">Battery-saving mode, AI speed, background activity, and device temperature guidance.</string>
-
-    <!-- 4. Library -->
+    <!-- 3. Library -->
     <string name="setting_library_title">Library</string>
     <string name="setting_library_subtitle">Search, sort, and delete files this app has saved.</string>
     <string name="library_select_all">Select all</string>
@@ -209,7 +209,8 @@
 
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
-    <string name="setting_about_subtitle">App version, credits, licenses, and emergency-use disclaimer.</string>
+    <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>
+    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
 
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>

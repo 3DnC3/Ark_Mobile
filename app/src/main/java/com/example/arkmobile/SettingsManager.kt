@@ -29,18 +29,6 @@ class SettingsManager(context: Context) {
             )
             .apply()
 
-    var isHardwareAccelEnabled: Boolean
-        get() = prefs.getBoolean(KEY_HARDWARE_ACCEL, true)
-        set(value) = prefs.edit().putBoolean(KEY_HARDWARE_ACCEL, value).apply()
-
-    var isLowPowerModeEnabled: Boolean
-        get() = prefs.getBoolean(KEY_LOW_POWER_MODE, false)
-        set(value) = prefs.edit().putBoolean(KEY_LOW_POWER_MODE, value).apply()
-
-    var isAutoIndexEnabled: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_INDEX, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTO_INDEX, value).apply()
-
     /** Empty keeps imports in the documents and maps folders. Otherwise a library category id. */
     var importCategoryId: String
         get() {
@@ -117,17 +105,9 @@ class SettingsManager(context: Context) {
             .apply()
     }
 
-    var githubUrl: String
-        get() = prefs.getString(KEY_GITHUB_URL, AppConstants.GITHUB_REPOSITORY_DATABASE_URL)
-            ?: AppConstants.GITHUB_REPOSITORY_DATABASE_URL
-        set(value) = prefs.edit().putString(KEY_GITHUB_URL, value).apply()
-
     companion object {
         private const val KEY_RED_FILTER = "key_red_filter"
         private const val KEY_RED_FILTER_BRIGHTNESS = "key_red_filter_brightness"
-        private const val KEY_HARDWARE_ACCEL = "key_hardware_accel"
-        private const val KEY_LOW_POWER_MODE = "key_low_power_mode"
-        private const val KEY_AUTO_INDEX = "key_auto_index"
         private const val KEY_IMPORT_CATEGORY = "key_import_category"
         private const val KEY_IMPORT_ASK_CATEGORY = "key_import_ask_category"
         private const val KEY_IMPORT_SKIP_DUPLICATES = "key_import_skip_duplicates"
@@ -137,6 +117,5 @@ class SettingsManager(context: Context) {
         private const val KEY_STORAGE_KIND = "key_storage_kind"
         private const val KEY_STORAGE_SORT = "key_storage_sort"
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
-        private const val KEY_GITHUB_URL = "key_github_url"
     }
 }
