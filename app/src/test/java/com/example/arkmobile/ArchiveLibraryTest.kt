@@ -24,15 +24,15 @@ class ArchiveLibraryTest {
     @Test
     fun downloadCategoryLabelsMapToLibraryFolders() {
         val expected = listOf(
-            "01_Preparedness_Survival" to "Preparedness & Survival",
-            "02_Medical_Health" to "Medical & Health",
-            "03_Food_Cooking" to "Food & Cooking",
             "04_Engineering_Technology" to "Engineering & Technology",
-            "05_Science_Education" to "Science & Education",
-            "06_Nature_Outdoor_Geography" to "Nature, Outdoor & Geography",
-            "07_Security_Privacy" to "Security & Privacy",
+            "03_Food_Cooking" to "Food & Cooking",
             "08_General_Reference" to "General Reference",
+            "02_Medical_Health" to "Medical & Health",
+            "06_Nature_Outdoor_Geography" to "Nature, Outdoor & Geography",
             "09_Other_Interests" to "Other Interests",
+            "01_Preparedness_Survival" to "Preparedness & Survival",
+            "05_Science_Education" to "Science & Education",
+            "07_Security_Privacy" to "Security & Privacy",
         )
         assertEquals(expected, LibraryPaths.categoryLabels)
         assertTrue(LibraryPaths.categoryLabels.all { (id, _) -> id in LibraryPaths.categories })

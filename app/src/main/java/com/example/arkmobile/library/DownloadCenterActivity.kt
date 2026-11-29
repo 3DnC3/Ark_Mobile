@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -35,10 +36,25 @@ import kotlinx.coroutines.withContext
 
 class DownloadCenterActivity : AppCompatActivity() {
 
+    enum class ProviderMode {
+        INTERNET_ARCHIVE,
+        KIWIX_CATALOG,
+    }
+
+    private var currentMode = ProviderMode.INTERNET_ARCHIVE
     private var redFilterActive = false
+
+    // Internet Archive state
     private var archiveItem: ArchiveItem? = null
     private var selectedFile: ArchiveFile? = null
     private var fileRows: List<Pair<ArchiveFile, View>> = emptyList()
+
+    // Kiwix state
+    private var kiwixEntries: List<KiwixEntry> = emptyList()
+    private var selectedKiwixEntry: KiwixEntry? = null
+    private var kiwixStart = 0
+    private var kiwixTotalResults = 0
+
     private var lookupJob: Job? = null
     private var searchQuery = ""
     private var searchPage = 1
@@ -55,12 +71,18 @@ class DownloadCenterActivity : AppCompatActivity() {
         setContentView(R.layout.activity_download_center)
         storage = LibraryStorageManager(this)
         redFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
+
         findViewById<View>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<View>(R.id.btn_lookup).setOnClickListener { lookup() }
         findViewById<View>(R.id.btn_load_more).setOnClickListener { loadMore() }
         findViewById<View>(R.id.btn_download).setOnClickListener { beginDownload() }
         findViewById<View>(R.id.btn_cancel_download).setOnClickListener {
             LibraryDownloadService.cancel(this)
+        }
+        findViewById<View>(R.id.btn_refresh_catalog).setOnClickListener {
+            if (currentMode == ProviderMode.KIWIX_CATALOG) {
+                lookupKiwix(forceRefresh = true)
+            }
         }
         findViewById<EditText>(R.id.et_archive_query).setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -70,23 +92,12 @@ class DownloadCenterActivity : AppCompatActivity() {
                 false
             }
         }
-        val choices = LibraryPaths.categoryLabels.map { (id, label) -> CategoryChoice(id, label) }
-        val categories = ArrayAdapter(
-            this,
-            R.layout.item_category_spinner,
-            R.id.tv_category_name,
-            choices,
-        )
-        categories.setDropDownViewResource(R.layout.item_category_dropdown)
-        val categorySpinner = findViewById<Spinner>(R.id.spinner_category)
-        categorySpinner.adapter = categories
-        categorySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                showCategoryFiles()
-            }
 
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
+        setupProviderSpinner()
+        setupCategorySpinner()
+        setupKiwixFilterSpinners()
+        updateStorageInfoDisplay()
+
         updateDownloadButton(running = false)
         val root = findViewById<View>(R.id.root_download)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -104,9 +115,131 @@ class DownloadCenterActivity : AppCompatActivity() {
         super.onResume()
         applyWindow()
         showCategoryFiles()
+        updateStorageInfoDisplay()
+    }
+
+    private fun setupProviderSpinner() {
+        val providers = listOf(
+            getString(R.string.download_provider_archive),
+            getString(R.string.download_provider_kiwix),
+        )
+        val adapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, providers)
+        adapter.setDropDownViewResource(R.layout.item_category_dropdown)
+        val spinner = findViewById<Spinner>(R.id.spinner_provider)
+        spinner.adapter = adapter
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val newMode = if (position == 1) ProviderMode.KIWIX_CATALOG else ProviderMode.INTERNET_ARCHIVE
+                if (newMode != currentMode) {
+                    currentMode = newMode
+                    onProviderChanged()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun onProviderChanged() {
+        val queryLabel = findViewById<TextView>(R.id.tv_query_label)
+        val queryInput = findViewById<EditText>(R.id.et_archive_query)
+        val kiwixFilters = findViewById<View>(R.id.layout_kiwix_filters)
+        val refreshBtn = findViewById<View>(R.id.btn_refresh_catalog)
+
+        archiveItem = null
+        selectedFile = null
+        selectedKiwixEntry = null
+        fileRows = emptyList()
+        kiwixEntries = emptyList()
+        findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
+        findViewById<TextView>(R.id.tv_results_label).text = ""
+        findViewById<View>(R.id.btn_load_more).visibility = View.GONE
+
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            queryLabel.text = getString(R.string.download_provider_kiwix)
+            queryInput.hint = getString(R.string.download_kiwix_query_hint)
+            kiwixFilters.visibility = View.VISIBLE
+            refreshBtn.visibility = View.VISIBLE
+            setStatus("Browse or search Kiwix ZIM catalog.", failed = false, succeeded = false)
+            lookupKiwix(forceRefresh = false)
+        } else {
+            queryLabel.text = getString(R.string.download_query_label)
+            queryInput.hint = getString(R.string.download_query_hint)
+            kiwixFilters.visibility = View.GONE
+            refreshBtn.visibility = View.GONE
+            setStatus("Look up an Internet Archive item or search.", failed = false, succeeded = false)
+        }
+        renderSelection()
+    }
+
+    private fun setupCategorySpinner() {
+        val choices = LibraryPaths.categoryLabels.map { (id, label) -> CategoryChoice(id, label) }
+        val categories = ArrayAdapter(
+            this,
+            R.layout.item_category_spinner,
+            R.id.tv_category_name,
+            choices,
+        )
+        categories.setDropDownViewResource(R.layout.item_category_dropdown)
+        val categorySpinner = findViewById<Spinner>(R.id.spinner_category)
+        categorySpinner.adapter = categories
+        categorySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                showCategoryFiles()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun setupKiwixFilterSpinners() {
+        val languages = listOf(
+            CategoryChoice("", getString(R.string.download_lang_all)),
+            CategoryChoice("eng", getString(R.string.download_lang_en)),
+            CategoryChoice("spa", getString(R.string.download_lang_es)),
+            CategoryChoice("fra", getString(R.string.download_lang_fr)),
+            CategoryChoice("deu", getString(R.string.download_lang_de)),
+        )
+        val langAdapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, languages)
+        langAdapter.setDropDownViewResource(R.layout.item_category_dropdown)
+        val langSpinner = findViewById<Spinner>(R.id.spinner_language)
+        langSpinner.adapter = langAdapter
+        langSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (currentMode == ProviderMode.KIWIX_CATALOG) lookupKiwix()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val sortOptions = listOf(
+            CategoryChoice("title", getString(R.string.download_sort_title)),
+            CategoryChoice("size", getString(R.string.download_sort_size)),
+        )
+        val sortAdapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, sortOptions)
+        sortAdapter.setDropDownViewResource(R.layout.item_category_dropdown)
+        val sortSpinner = findViewById<Spinner>(R.id.spinner_sort)
+        sortSpinner.adapter = sortAdapter
+        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (currentMode == ProviderMode.KIWIX_CATALOG && kiwixEntries.isNotEmpty()) {
+                    sortAndRenderKiwixEntries()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
     }
 
     private fun lookup() {
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            lookupKiwix(forceRefresh = false)
+        } else {
+            lookupInternetArchive()
+        }
+    }
+
+    private fun lookupInternetArchive() {
         if (lookupJob?.isActive == true) return
         val queryField = findViewById<EditText>(R.id.et_archive_query)
         val query = queryField.text.toString()
@@ -136,25 +269,149 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadMore() {
-        if (lookupJob?.isActive == true || searchQuery.isBlank()) return
-        val nextPage = searchPage + 1
-        val moreButton = findViewById<MaterialButton>(R.id.btn_load_more)
-        moreButton.isEnabled = false
-        moreButton.text = getString(R.string.download_load_more_busy)
+    private fun lookupKiwix(forceRefresh: Boolean = false, append: Boolean = false) {
+        if (lookupJob?.isActive == true) return
+        val queryField = findViewById<EditText>(R.id.et_archive_query)
+        val query = queryField.text.toString().trim()
+        val langSpinner = findViewById<Spinner>(R.id.spinner_language)
+        val selectedLang = (langSpinner.selectedItem as? CategoryChoice)?.id.orEmpty()
+        val lookupButton = findViewById<MaterialButton>(R.id.btn_lookup)
+
+        getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(queryField.windowToken, 0)
+
+        if (!append) kiwixStart = 0
+        setStatus(getString(R.string.download_lookup_busy), failed = false, succeeded = false)
+        lookupButton.isEnabled = false
+        lookupButton.text = getString(R.string.download_lookup_busy)
+
         lookupJob = lifecycleScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { InternetArchive.searchPage(searchQuery, nextPage) }
+                val result = withContext(Dispatchers.IO) {
+                    KiwixCatalog.fetchEntries(
+                        context = this@DownloadCenterActivity,
+                        query = query,
+                        language = selectedLang,
+                        start = kiwixStart,
+                        count = KiwixCatalog.DEFAULT_PAGE_SIZE,
+                        forceRefresh = forceRefresh,
+                    )
+                }
                 if (isDestroyed) return@launch
                 when (result) {
-                    is LookupResult.Failed -> setStatus(result.message, failed = true, succeeded = false)
-                    is LookupResult.Hits -> showHits(result, append = true)
-                    is LookupResult.Item -> showItem(result.item)
+                    is KiwixResult.Failed -> showLookupFailure(result.message)
+                    is KiwixResult.Success -> showKiwixFeed(result.feed, append = append)
                 }
             } finally {
                 if (!isDestroyed) {
-                    moreButton.isEnabled = true
-                    moreButton.text = getString(R.string.download_load_more)
+                    lookupButton.isEnabled = true
+                    lookupButton.text = getString(R.string.download_lookup)
+                }
+            }
+        }
+    }
+
+    private fun showKiwixFeed(feed: KiwixFeed, append: Boolean) {
+        archiveItem = null
+        selectedFile = null
+
+        if (append) {
+            kiwixEntries = kiwixEntries + feed.entries
+        } else {
+            kiwixEntries = feed.entries
+            selectedKiwixEntry = null
+        }
+        kiwixTotalResults = feed.totalResults
+
+        if (kiwixEntries.isEmpty()) {
+            setStatus("No Kiwix ZIM archives matched.", failed = true, succeeded = false)
+            findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
+            findViewById<TextView>(R.id.tv_results_label).text = ""
+            findViewById<View>(R.id.btn_load_more).visibility = View.GONE
+            renderSelection()
+            return
+        }
+
+        setStatus("Choose a Kiwix ZIM archive.", failed = false, succeeded = false)
+        sortAndRenderKiwixEntries()
+    }
+
+    private fun sortAndRenderKiwixEntries() {
+        val sortSpinner = findViewById<Spinner>(R.id.spinner_sort)
+        val sortBy = (sortSpinner.selectedItem as? CategoryChoice)?.id ?: "title"
+
+        val sorted = if (sortBy == "size") {
+            kiwixEntries.sortedByDescending { it.sizeBytes }
+        } else {
+            kiwixEntries.sortedBy { it.title.lowercase() }
+        }
+
+        val rows = findViewById<LinearLayout>(R.id.download_rows)
+        rows.removeAllViews()
+
+        sorted.forEach { entry ->
+            val sizeStr = if (entry.sizeBytes > 0L) {
+                LibraryDownloadService.formatBytes(entry.sizeBytes)
+            } else {
+                getString(R.string.download_size_unknown)
+            }
+
+            val detail = listOf(
+                "Variant: ${entry.variant}",
+                sizeStr,
+                entry.language.uppercase(),
+                entry.category,
+                entry.license,
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+
+            val row = inflateRow(entry.title, "${entry.summary}\n$detail")
+            row.tag = entry
+            row.setOnClickListener { selectKiwixEntry(entry) }
+            rows.addView(row)
+        }
+
+        findViewById<TextView>(R.id.tv_results_label).text = getString(
+            R.string.download_results_count,
+            sorted.size,
+            kiwixTotalResults.coerceAtLeast(sorted.size),
+        )
+
+        val more = findViewById<View>(R.id.btn_load_more)
+        more.visibility = if (sorted.size < kiwixTotalResults) View.VISIBLE else View.GONE
+        renderSelection()
+    }
+
+    private fun selectKiwixEntry(entry: KiwixEntry) {
+        selectedKiwixEntry = entry
+        renderSelection()
+        checkStorageForEntry(entry.sizeBytes)
+    }
+
+    private fun loadMore() {
+        if (lookupJob?.isActive == true) return
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            kiwixStart += KiwixCatalog.DEFAULT_PAGE_SIZE
+            lookupKiwix(forceRefresh = false, append = true)
+        } else {
+            if (searchQuery.isBlank()) return
+            val nextPage = searchPage + 1
+            val moreButton = findViewById<MaterialButton>(R.id.btn_load_more)
+            moreButton.isEnabled = false
+            moreButton.text = getString(R.string.download_load_more_busy)
+            lookupJob = lifecycleScope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) { InternetArchive.searchPage(searchQuery, nextPage) }
+                    if (isDestroyed) return@launch
+                    when (result) {
+                        is LookupResult.Failed -> setStatus(result.message, failed = true, succeeded = false)
+                        is LookupResult.Hits -> showHits(result, append = true)
+                        is LookupResult.Item -> showItem(result.item)
+                    }
+                } finally {
+                    if (!isDestroyed) {
+                        moreButton.isEnabled = true
+                        moreButton.text = getString(R.string.download_load_more)
+                    }
                 }
             }
         }
@@ -163,7 +420,9 @@ class DownloadCenterActivity : AppCompatActivity() {
     private fun showLookupFailure(message: String) {
         archiveItem = null
         selectedFile = null
+        selectedKiwixEntry = null
         fileRows = emptyList()
+        kiwixEntries = emptyList()
         findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
         findViewById<TextView>(R.id.tv_results_label).text = ""
         findViewById<View>(R.id.btn_load_more).visibility = View.GONE
@@ -269,12 +528,54 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         selectedFile = file
         renderSelection()
+        checkStorageForEntry(file.sizeBytes)
     }
 
     private fun renderSelection() {
+        val label = findViewById<TextView>(R.id.tv_selected_file)
+
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            val entry = selectedKiwixEntry
+            if (entry == null) {
+                label.text = getString(R.string.download_choose_file)
+                updateDownloadButton(LibraryDownloads.ui.value.running)
+                return
+            }
+            val size = if (entry.sizeBytes > 0L) {
+                LibraryDownloadService.formatBytes(entry.sizeBytes)
+            } else {
+                getString(R.string.download_size_unknown)
+            }
+
+            val fileName = entry.downloadUrl.substringAfterLast('/')
+            val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), fileName, "zim")
+            val extra = when {
+                placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
+                placed?.partial?.exists() == true -> getString(R.string.download_resume_note)
+                else -> getString(R.string.download_zim_note)
+            }
+
+            val details = getString(
+                R.string.download_kiwix_details,
+                entry.publisher.ifBlank { "Kiwix" },
+                entry.updated.ifBlank { "N/A" },
+                entry.license.ifBlank { "Open Access" },
+            )
+            val variantInfo = getString(R.string.download_kiwix_variant, entry.variant)
+
+            label.text = listOf(
+                "ZIM · ${entry.title} ($variantInfo, $size)",
+                details,
+                extra,
+            ).filter { it.isNotBlank() }.joinToString("\n")
+
+            updateDownloadButton(LibraryDownloads.ui.value.running)
+            return
+        }
+
+        // Internet Archive selection mode
         val file = selectedFile
         val item = archiveItem
-        val label = findViewById<TextView>(R.id.tv_selected_file)
         if (file == null || item == null) {
             label.text = if (item != null) item.identifier else getString(R.string.download_choose_file)
             paintFileRows()
@@ -302,6 +603,32 @@ class DownloadCenterActivity : AppCompatActivity() {
         updateDownloadButton(LibraryDownloads.ui.value.running)
     }
 
+    private fun checkStorageForEntry(sizeBytes: Long) {
+        if (sizeBytes <= 0L) return
+        val available = getAvailableStorageBytes()
+        if (available < sizeBytes) {
+            val reqStr = LibraryDownloadService.formatBytes(sizeBytes)
+            val freeStr = LibraryDownloadService.formatBytes(available)
+            val warnMsg = getString(R.string.download_storage_warning, reqStr, freeStr)
+            setStatus(warnMsg, failed = true, succeeded = false)
+        }
+    }
+
+    private fun getAvailableStorageBytes(): Long {
+        return try {
+            val stat = StatFs(storage.libraryDir.path)
+            stat.availableBytes
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
+    }
+
+    private fun updateStorageInfoDisplay() {
+        val available = getAvailableStorageBytes()
+        val infoText = findViewById<TextView>(R.id.tv_storage_info)
+        infoText.text = getString(R.string.download_storage_info, LibraryDownloadService.formatBytes(available))
+    }
+
     private fun paintFileRows() {
         val selected = selectedFile
         val normal = ContextCompat.getColor(this, R.color.card_bg)
@@ -312,10 +639,15 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun updateDownloadButton(running: Boolean) {
-        val file = selectedFile
-        val extension = file?.name?.substringAfterLast('.', "").orEmpty()
-        val ready = archiveItem != null && file != null && LibraryPaths.canStore(extension) && !running
-        findViewById<View>(R.id.btn_download).isEnabled = ready
+        val btn = findViewById<View>(R.id.btn_download)
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            btn.isEnabled = selectedKiwixEntry != null && !running
+        } else {
+            val file = selectedFile
+            val extension = file?.name?.substringAfterLast('.', "").orEmpty()
+            val ready = archiveItem != null && file != null && LibraryPaths.canStore(extension) && !running
+            btn.isEnabled = ready
+        }
     }
 
     private fun beginDownload() {
@@ -330,14 +662,42 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun startSelectedDownload() {
+        if (LibraryDownloads.ui.value.running) {
+            setStatus("A download is already running.", failed = true, succeeded = false)
+            return
+        }
+
+        if (currentMode == ProviderMode.KIWIX_CATALOG) {
+            val entry = selectedKiwixEntry
+            if (entry == null) {
+                setStatus(getString(R.string.download_choose_file), failed = true, succeeded = false)
+                return
+            }
+            val fileName = entry.downloadUrl.substringAfterLast('/')
+            val category = selectedCategory()
+            if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
+                setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+                return
+            }
+
+            LibraryDownloadService.start(
+                context = this,
+                identifier = entry.id,
+                fileName = fileName,
+                extension = "zim",
+                category = category,
+                url = entry.downloadUrl,
+                expectedBytes = entry.sizeBytes,
+                sha256Url = entry.sha256Url.orEmpty(),
+            )
+            return
+        }
+
+        // Internet Archive mode
         val item = archiveItem
         val file = selectedFile
         if (item == null || file == null) {
             setStatus(getString(R.string.download_choose_file), failed = true, succeeded = false)
-            return
-        }
-        if (LibraryDownloads.ui.value.running) {
-            setStatus("A download is already running.", failed = true, succeeded = false)
             return
         }
         val extension = file.name.substringAfterLast('.', "")
@@ -384,7 +744,10 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btn_cancel_download).visibility = if (state.running) View.VISIBLE else View.GONE
         updateDownloadButton(state.running)
-        if (state.succeeded) showCategoryFiles()
+        if (state.succeeded) {
+            showCategoryFiles()
+            updateStorageInfoDisplay()
+        }
     }
 
     private fun showCategoryFiles() {

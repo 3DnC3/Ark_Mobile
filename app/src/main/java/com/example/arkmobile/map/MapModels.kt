@@ -25,6 +25,24 @@ data class BoundingBoxData(
             latitude = (minLatitude + maxLatitude) / 2.0,
             longitude = (minLongitude + maxLongitude) / 2.0
         )
+
+    val spanArea: Double
+        get() = (maxLatitude - minLatitude).coerceAtLeast(0.0) * (maxLongitude - minLongitude).coerceAtLeast(0.0)
+
+    fun contains(latitude: Double, longitude: Double): Boolean {
+        return latitude in minLatitude..maxLatitude && longitude in minLongitude..maxLongitude
+    }
+
+    fun expanded(fraction: Double = 0.05, minimum: Double = 0.01): BoundingBoxData {
+        val latPad = ((maxLatitude - minLatitude) * fraction).coerceAtLeast(minimum)
+        val lonPad = ((maxLongitude - minLongitude) * fraction).coerceAtLeast(minimum)
+        return BoundingBoxData(
+            minLatitude = (minLatitude - latPad).coerceAtLeast(-90.0),
+            maxLatitude = (maxLatitude + latPad).coerceAtMost(90.0),
+            minLongitude = (minLongitude - lonPad).coerceAtLeast(-180.0),
+            maxLongitude = (maxLongitude + lonPad).coerceAtMost(180.0),
+        )
+    }
 }
 
 /**
@@ -36,6 +54,7 @@ data class WaypointData(
     val description: String? = null,
     val position: GeoPointData,
     val category: String = "Waypoint",
+    val layer: MapLayer = MapLayer.NAMES,
 )
 
 /**
@@ -46,6 +65,8 @@ data class TrackData(
     val name: String,
     val points: List<GeoPointData>,
     val colorHex: String = "#FF9900",
+    val layer: MapLayer = MapLayer.STREETS,
+    val flowDir: Int? = null,
 )
 
 /**

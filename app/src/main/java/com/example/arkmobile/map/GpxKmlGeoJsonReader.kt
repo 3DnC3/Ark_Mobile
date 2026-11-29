@@ -57,8 +57,15 @@ class GpxKmlGeoJsonReader(private val context: Context) {
                     val feat = features.getJSONObject(i)
                     val geom = feat.optJSONObject("geometry") ?: continue
                     val props = feat.optJSONObject("properties")
-                    val name = props?.optString("name") ?: "Feature ${i + 1}"
+                    val name = props?.optString("name")?.takeIf { it.isNotBlank() } ?: "Feature ${i + 1}"
                     val geomType = geom.optString("type")
+                    val layerToken = props?.optString("layer")?.takeIf { it.isNotBlank() }
+                    val flowDir = when {
+                        props == null -> null
+                        props.has("FlowDir") -> props.optInt("FlowDir")
+                        props.has("flowDir") -> props.optInt("flowDir")
+                        else -> null
+                    }
 
                     if (geomType == "Point") {
                         val coords = geom.optJSONArray("coordinates")
@@ -68,6 +75,7 @@ class GpxKmlGeoJsonReader(private val context: Context) {
                                     id = "geojson_pt_${waypoints.size + 1}",
                                     name = name,
                                     position = GeoPointData(coords.getDouble(1), coords.getDouble(0)),
+                                    layer = MapLayers.classify(name, layerToken, MapLayer.NAMES),
                                 ),
                             )
                         }
@@ -87,6 +95,8 @@ class GpxKmlGeoJsonReader(private val context: Context) {
                                         id = "geojson_trk_${tracks.size + 1}",
                                         name = name,
                                         points = trackPts,
+                                        layer = MapLayers.classify(name, layerToken, MapLayer.STREETS),
+                                        flowDir = flowDir,
                                     ),
                                 )
                             }
