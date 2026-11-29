@@ -19,10 +19,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Downloads one library file on a foreground service so the transfer continues in the background.
- * The catalog is updated only after the file is complete and the size checks pass.
+ * The catalog is updated only after the file is complete, size checks pass, and SHA-256 (if provided) is verified.
  */
 class LibraryDownloadService : Service() {
 
@@ -135,6 +136,17 @@ class LibraryDownloadService : Service() {
         }
         when (result) {
             is TransferResult.Success -> {
+                if (spec.sha256Url.isNotBlank()) {
+                    val expectedHash = KiwixCatalog.fetchSha256Checksum(spec.sha256Url)
+                    if (expectedHash != null) {
+                        val actualHash = calculateSha256(placed.partial)
+                        if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                            finishFailure("SHA-256 checksum verification failed.", deletePartial = placed.partial)
+                            return
+                        }
+                    }
+                }
+
                 val error = LibraryCatalog.install(
                     catalogFile = catalogFile(),
                     partial = placed.partial,
@@ -148,6 +160,19 @@ class LibraryDownloadService : Service() {
                 finishFailure(result.message, deletePartial = null)
             }
         }
+    }
+
+    private fun calculateSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count <= 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { String.format("%02x", it) }
     }
 
     private fun catalogFile(): File = File(LibraryStorageManager(this).libraryDir, "04_CATALOG/library_catalog.json")
@@ -217,13 +242,15 @@ class LibraryDownloadService : Service() {
     }
 
     private fun createChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.download_notification_channel),
-            NotificationManager.IMPORTANCE_LOW,
-        )
-        manager.createNotificationChannel(channel)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.download_notification_channel),
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            manager?.createNotificationChannel(channel)
+        }
     }
 
     private fun specFrom(intent: Intent?): DownloadSpec? {
@@ -233,7 +260,8 @@ class LibraryDownloadService : Service() {
         val extension = intent.getStringExtra(EXTRA_EXTENSION).orEmpty()
         val category = intent.getStringExtra(EXTRA_CATEGORY).orEmpty()
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
-        if (!InternetArchive.isIdentifier(identifier) || url.isBlank() || fileName.isBlank()) return null
+        val sha256Url = intent.getStringExtra(EXTRA_SHA256_URL).orEmpty()
+        if (!isValidIdentifier(identifier) || url.isBlank() || fileName.isBlank()) return null
         return DownloadSpec(
             identifier = identifier,
             fileName = fileName,
@@ -241,7 +269,12 @@ class LibraryDownloadService : Service() {
             category = category,
             url = url,
             expectedBytes = intent.getLongExtra(EXTRA_SIZE, -1L),
+            sha256Url = sha256Url,
         )
+    }
+
+    private fun isValidIdentifier(value: String): Boolean {
+        return value.isNotBlank() && value.all { it.isLetterOrDigit() || it in "-_." }
     }
 
     data class DownloadSpec(
@@ -251,6 +284,7 @@ class LibraryDownloadService : Service() {
         val category: String,
         val url: String,
         val expectedBytes: Long,
+        val sha256Url: String = "",
     )
 
     companion object {
@@ -263,6 +297,7 @@ class LibraryDownloadService : Service() {
         private const val EXTRA_CATEGORY = "category"
         private const val EXTRA_URL = "url"
         private const val EXTRA_SIZE = "size"
+        private const val EXTRA_SHA256_URL = "sha256_url"
 
         fun start(
             context: Context,
@@ -272,6 +307,7 @@ class LibraryDownloadService : Service() {
             category: String,
             url: String,
             expectedBytes: Long,
+            sha256Url: String = "",
         ) {
             val intent = Intent(context, LibraryDownloadService::class.java)
                 .putExtra(EXTRA_IDENTIFIER, identifier)
@@ -280,6 +316,7 @@ class LibraryDownloadService : Service() {
                 .putExtra(EXTRA_CATEGORY, category)
                 .putExtra(EXTRA_URL, url)
                 .putExtra(EXTRA_SIZE, expectedBytes)
+                .putExtra(EXTRA_SHA256_URL, sha256Url)
             ContextCompat.startForegroundService(context, intent)
         }
 

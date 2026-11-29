@@ -23,6 +23,7 @@ class AiChatActivity : AppCompatActivity() {
     private lateinit var localAiManager: LocalAiManager
     private lateinit var storageManager: LibraryStorageManager
     private var isRedFilterActive = false
+    private var generating = false
 
     private val messages = mutableListOf<ChatMessage>()
     private lateinit var chatAdapter: ChatAdapter
@@ -36,7 +37,12 @@ class AiChatActivity : AppCompatActivity() {
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
 
         setupUI()
-        updateModelStatusDisplay()
+        lifecycleScope.launch {
+            localAiManager.statuses.collect { status ->
+                if (!isDestroyed) showModelStatus(status)
+            }
+        }
+        localAiManager.start()
         applyThemeColors()
         if (savedInstanceState == null) {
             intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)?.let { photoPath ->
@@ -60,6 +66,10 @@ class AiChatActivity : AppCompatActivity() {
         val btnSend = findViewById<MaterialButton>(R.id.btn_send_prompt)
 
         btnSend.setOnClickListener {
+            if (generating) {
+                localAiManager.cancelGeneration()
+                return@setOnClickListener
+            }
             val promptText = etInput.text.toString().trim()
             if (promptText.isNotEmpty()) {
                 etInput.setText("")
@@ -80,9 +90,8 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateModelStatusDisplay() {
+    private fun showModelStatus(status: AiModelStatus) {
         val tvStatus = findViewById<TextView>(R.id.tv_model_status)
-        val status = localAiManager.getModelStatus()
 
         when (status) {
             is AiModelStatus.NotInstalled -> {
@@ -109,6 +118,17 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 
+    private fun setGenerating(active: Boolean) {
+        generating = active
+        findViewById<EditText>(R.id.et_prompt_input).isEnabled = !active
+        findViewById<MaterialButton>(R.id.btn_quick_water).isEnabled = !active
+        findViewById<MaterialButton>(R.id.btn_quick_first_aid).isEnabled = !active
+        findViewById<MaterialButton>(R.id.btn_quick_shelter).isEnabled = !active
+        findViewById<MaterialButton>(R.id.btn_send_prompt).text = getString(
+            if (active) R.string.btn_stop else R.string.btn_send,
+        )
+    }
+
     private fun sendIdentification(photoPath: String) {
         messages.add(ChatMessage(MessageSender.USER, getString(R.string.identify_user_prompt), photoPath))
         val aiMessageIndex = messages.size
@@ -121,16 +141,17 @@ class AiChatActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.Main) {
             var fullResponse = ""
             localAiManager.identifyPhoto(photoPath).collect { token ->
+                if (isDestroyed) return@collect
                 fullResponse += token
                 aiMessage.text = fullResponse
                 chatAdapter.notifyItemChanged(aiMessageIndex)
                 recyclerView.scrollToPosition(aiMessageIndex)
             }
-            updateModelStatusDisplay()
         }
     }
 
     private fun sendPrompt(prompt: String) {
+        if (generating) return
         // Add User Message
         messages.add(ChatMessage(MessageSender.USER, prompt))
         chatAdapter.notifyItemInserted(messages.size - 1)
@@ -144,18 +165,68 @@ class AiChatActivity : AppCompatActivity() {
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.smoothScrollToPosition(aiMessageIndex)
 
-        // Collect Streaming Tokens off Main Thread
+        setGenerating(true)
         lifecycleScope.launch(Dispatchers.Main) {
-            var fullResponse = ""
-            localAiManager.generateResponseStream(prompt).collect { token ->
-                fullResponse += token
-                aiMessage.text = fullResponse
-                chatAdapter.notifyItemChanged(aiMessageIndex)
-                recyclerView.smoothScrollToPosition(aiMessageIndex)
+            val answer = StringBuilder()
+            val channels = linkedMapOf<String, StringBuilder>()
+            try {
+                localAiManager.generateResponseStream(prompt).collect { event ->
+                    if (isDestroyed) return@collect
+                    when (event) {
+                        is AiResponseEvent.Text -> answer.append(event.text)
+                        is AiResponseEvent.Channel -> {
+                            channels.getOrPut(event.name) { StringBuilder() }.append(event.text)
+                        }
+                        AiResponseEvent.ModelMissing -> {
+                            aiMessage.text = getString(
+                                R.string.setting_ai_missing,
+                                AppConstants.AI_MODEL_FILENAME,
+                                storageManager.modelsDir.absolutePath,
+                            )
+                        }
+                        AiResponseEvent.Stopped -> {
+                            val partial = renderResponse(channels, answer)
+                            aiMessage.text = if (partial.isBlank()) {
+                                getString(R.string.ai_response_stopped)
+                            } else {
+                                partial + "\n\n" + getString(R.string.ai_response_stopped)
+                            }
+                        }
+                        is AiResponseEvent.Failed -> {
+                            aiMessage.text = getString(R.string.setting_ai_error, event.message)
+                        }
+                    }
+                    if (event is AiResponseEvent.Text || event is AiResponseEvent.Channel) {
+                        val rendered = renderResponse(channels, answer)
+                        if (rendered.isNotEmpty()) aiMessage.text = rendered
+                    }
+                    chatAdapter.notifyItemChanged(aiMessageIndex)
+                    recyclerView.smoothScrollToPosition(aiMessageIndex)
+                }
+            } finally {
+                if (!isDestroyed) setGenerating(false)
             }
-            // Update model status card after response collection
-            updateModelStatusDisplay()
         }
+    }
+
+    private fun renderResponse(
+        channels: Map<String, StringBuilder>,
+        answer: StringBuilder,
+    ): String {
+        val rendered = StringBuilder()
+        for ((name, text) in channels) {
+            if (text.isEmpty()) continue
+            val label = if (name.equals("thought", ignoreCase = true)) "Thinking" else name
+            rendered.append(label).append('\n').append(text).append("\n\n")
+        }
+        rendered.append(answer)
+        return rendered.toString().trimEnd()
+    }
+
+    override fun onDestroy() {
+        generating = false
+        localAiManager.dispose()
+        super.onDestroy()
     }
 
     private fun applyThemeColors() {

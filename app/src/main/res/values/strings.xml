@@ -1,9 +1,5 @@
 <resources>
     <string name="app_name">Ark Mobile</string>
-    <string name="home_dashboard">Home Dashboard</string>
-    <string name="home_title">ARK MOBILE</string>
-    <string name="home_tagline">Prepared. Equipped. Ready.</string>
-    <string name="home_wordmark">ARK</string>
     <string name="status_field_mode">FIELD MODE • OFFLINE</string>
     <string name="status_battery">BATTERY %1$d%%</string>
     <string name="logo_content_description">Ark Mobile Logo</string>
@@ -11,9 +7,7 @@
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>
-    <string name="menu_offline_maps">OFFLINE MAPS</string>
     <string name="menu_maps">MAPS</string>
-    <string name="menu_meshtastic">MESHTASTIC</string>
     <string name="menu_comms">COMMS</string>
     <string name="menu_identify">IDENTIFY</string>
     <string name="identify_user_prompt">Identify this photo.</string>
@@ -46,6 +40,8 @@
     <string name="sender_ai">OFFLINE AI</string>
     <string name="prompt_hint">Type prompt for local AI&#8230;</string>
     <string name="btn_send">SEND</string>
+    <string name="btn_stop">STOP</string>
+    <string name="ai_response_stopped">Response stopped.</string>
     <string name="quick_water">Water Purification</string>
     <string name="quick_first_aid">First Aid</string>
     <string name="quick_shelter">Emergency Shelter</string>
@@ -156,6 +152,28 @@
         <item quantity="other">%d files</item>
     </plurals>
 
+    <!-- Document Readers & Opener -->
+    <string name="library_file_unavailable">The file is unavailable or missing.</string>
+    <string name="library_zim_reader_unavailable">ZIM reader is unavailable in this app version.</string>
+    <string name="library_no_external_viewer">No viewer application found on this device for this file type.</string>
+    <string name="library_pdf_empty">The PDF file is empty or invalid.</string>
+    <string name="library_zoom_out">Zoom out</string>
+    <string name="library_zoom_in">Zoom in</string>
+    <string name="library_pdf_open_failed">Failed to open PDF: %1$s</string>
+    <string name="library_page_number_hint">Page number</string>
+    <string name="library_page_jump_title">Jump to page (1 to %1$d)</string>
+    <string name="library_page_number_invalid">Invalid page number</string>
+    <string name="library_page_of">Page %1$d of %2$d ▾</string>
+    <string name="library_pdf_page_content_description">PDF Page</string>
+    <string name="library_pdf_render_failed">Failed to render page</string>
+    <string name="library_reader_loading">Loading document…</string>
+    <string name="library_open_original">Open Original File</string>
+    <string name="library_text_unavailable">Text content is unavailable.</string>
+    <string name="library_docx_extraction_missing">DOCX text extraction is missing.</string>
+    <string name="library_docx_extraction_invalid">DOCX text extraction is invalid or corrupted.</string>
+    <string name="library_docx_extracted_notice">Showing extracted text from DOCX.</string>
+    <string name="library_reader_truncated_notice">Document preview truncated due to size limits.</string>
+
     <!-- 5. Import -->
     <string name="setting_import_title">Import</string>
     <string name="setting_import_subtitle">Folder, duplicate names, and opening a file after one import.</string>
@@ -221,15 +239,7 @@
     <string name="label_screen_brightness">Brightness · %1$d%%</string>
     <string name="label_screen_brightness_cd">Brightness</string>
     <string name="sublabel_screen_brightness">Used when the red filter is off.</string>
-    <string name="label_storage_used">Total Storage Used</string>
-    <string name="btn_clear_repositories">Clear Downloaded Repositories</string>
-    <string name="label_github_url">GitHub Repository Database Link</string>
-    <string name="dialog_clear_title">Clear Repositories?</string>
-    <string name="dialog_clear_message">This will delete all downloaded repository files from local storage.</string>
-    <string name="dialog_confirm">Delete</string>
     <string name="dialog_cancel">Cancel</string>
-    <string name="app_version_label">Version 1.0 (Build 1)</string>
-    <string name="app_description">Offline Knowledge, AI &amp; Tactical Communications Suite</string>
     <string name="btn_import_document">Import files</string>
     <string name="menu_import_files">Import files</string>
     <string name="import_formats">Tested documents: TXT, Markdown, PDF, DOCX. Tested maps: MBTiles, GPX, KML. Other files are rejected with an error.</string>
@@ -288,4 +298,74 @@
     <string name="download_no_direct_url">This item did not include a direct file address.</string>
     <string name="download_notification_title">Library download</string>
     <string name="download_notification_channel">Library downloads</string>
+    <string name="download_provider_label">Content Provider</string>
+    <string name="download_provider_archive">Internet Archive</string>
+    <string name="download_provider_kiwix">Kiwix ZIM Catalog</string>
+    <string name="download_kiwix_query_hint">Search Kiwix ZIM archives (e.g. Wikipedia, Medical)</string>
+    <string name="download_language_filter">Language</string>
+    <string name="download_lang_all">All languages</string>
+    <string name="download_lang_en">English (eng)</string>
+    <string name="download_lang_es">Spanish (spa)</string>
+    <string name="download_lang_fr">French (fra)</string>
+    <string name="download_lang_de">German (deu)</string>
+    <string name="download_sort">Sort by</string>
+    <string name="download_sort_title">Title</string>
+    <string name="download_sort_size">File size</string>
+    <string name="download_refresh_catalog">Refresh Catalog</string>
+    <string name="download_storage_info">Available storage: %1$s</string>
+    <string name="download_storage_warning">Warning: Low or insufficient storage (%1$s needed, %2$s free).</string>
+    <string name="download_kiwix_details">Publisher: %1$s · Updated: %2$s · License: %3$s</string>
+    <string name="download_kiwix_variant">Variant: %1$s</string>
+
+    <string name="map_layers">Layers</string>
+    <string name="map_memory">Memory</string>
+    <string name="map_gps_pin">GPS pin</string>
+    <string name="map_regions">Regions</string>
+    <string name="map_remove">Remove map</string>
+    <string name="map_layers_title">Map layers</string>
+    <string name="map_layer_streets">Streets and roads</string>
+    <string name="map_layer_buildings">Buildings and structures</string>
+    <string name="map_layer_waterways">Waterways</string>
+    <string name="map_layer_railroad">Railroad tracks</string>
+    <string name="map_layer_power">Electrical power grid</string>
+    <string name="map_layer_names">Names and boundaries</string>
+    <string name="map_flow_disclaimer">Waterway arrows are drawn only when FlowDir is 1 (with the line) or 2 (against the line). FlowDir 0 or a missing value draws the line with no arrow.</string>
+    <string name="map_memory_title">Map Memory</string>
+    <string name="map_memory_empty">No saved pins.</string>
+    <string name="map_search_hint">Search</string>
+    <string name="map_pin_new">Save location</string>
+    <string name="map_pin_edit">Edit pin</string>
+    <string name="map_pin_title">Title</string>
+    <string name="map_pin_notes">Notes</string>
+    <string name="map_pin_title_required">Enter a title.</string>
+    <string name="map_pin_save">Save</string>
+    <string name="map_pin_delete">Delete pin</string>
+    <string name="map_pin_center">Center on map</string>
+    <string name="map_pin_coords">%1$.5f, %2$.5f</string>
+    <string name="map_pin_accuracy">Accuracy %1$.0f m</string>
+    <string name="map_pin_saved">Saved %1$s at %2$.5f, %3$.5f</string>
+    <string name="map_pin_deleted">Deleted %1$s. Map files were not changed.</string>
+    <string name="map_delete_pin_title">Delete pin</string>
+    <string name="map_delete_pin_message">Delete %1$s? This removes the pin from Map Memory. Map files stay in place.</string>
+    <string name="map_source_tap">Map tap</string>
+    <string name="map_source_gps">GPS</string>
+    <string name="map_tap_coordinates">Tapped %1$.5f, %2$.5f</string>
+    <string name="map_gps_permission">Location permission is required to drop a GPS pin.</string>
+    <string name="map_gps_unavailable">Location is turned off, or no fix is available.</string>
+    <string name="map_gps_waiting">Waiting for a GPS fix.</string>
+    <string name="map_regions_title">Map regions</string>
+    <string name="map_regions_missing">The region list could not be read.</string>
+    <string name="map_region_poc">Maryland sample</string>
+    <string name="map_region_open_sample">Open offline sample</string>
+    <string name="map_region_download">Download</string>
+    <string name="map_region_download_started">Downloading the %1$s map package.</string>
+    <string name="map_region_no_url">No download link is configured for this region. Maryland can be opened from the packaged offline sample.</string>
+    <string name="map_region_bounds">Lat %1$.3f to %2$.3f, Lon %3$.3f to %4$.3f</string>
+    <string name="map_region_sample_failed">The offline sample could not be opened.</string>
+    <string name="map_remove_title">Remove map</string>
+    <string name="map_remove_message">Remove this map file from the maps folder? Saved Map Memory pins stay.</string>
+    <string name="map_remove_confirm">Remove</string>
+    <string name="map_remove_failed">The map file was not removed.</string>
+    <string name="map_remove_kept_pins">The map file was removed. Saved Map Memory pins are still here.</string>
+    <string name="map_empty_hint">No map is open. Import MBTiles, GPX, or KML, or open the Maryland sample from Regions.</string>
 </resources>

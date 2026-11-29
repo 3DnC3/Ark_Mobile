@@ -20,8 +20,11 @@ import androidx.core.graphics.drawable.toDrawable
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.importing.ImportActivity
+import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.DownloadCenterActivity
 import com.example.arkmobile.library.LibraryFileIndex
+import com.example.arkmobile.library.LibraryFileVisibility
+import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
@@ -94,14 +97,12 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun loadRepositories() {
         val categoryId = selectedCategoryId()
-        val allFiles = if (categoryId.isBlank()) {
-            storageManager.getDownloadedFiles().filter { file ->
-                !file.name.endsWith(".partial") &&
-                    !file.name.endsWith(".extracted.txt") &&
-                    file.parentFile?.name != "extracted"
-            }
+        val allFiles = (if (categoryId.isBlank()) {
+            storageManager.getDownloadedFiles()
         } else {
             LibraryPaths.filesInCategory(storageManager.libraryDir, categoryId)
+        }).filter { file ->
+            LibraryFileVisibility.isUserContent(storageManager.libraryDir, file)
         }.sortedBy { it.name.lowercase() }
         val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
         val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
@@ -176,7 +177,9 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun deleteFiles(files: List<File>) {
-        val error = LibraryFileIndex.delete(storageManager.libraryDir, files)
+        val error = DocumentIndexRepository(this, storageManager.libraryDir).use { index ->
+            LibraryFileIndex.delete(storageManager.libraryDir, files, index)
+        }
         if (error != null) {
             Toast.makeText(this, error, Toast.LENGTH_LONG).show()
         }
@@ -184,15 +187,7 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun openFile(file: File) {
-        if (LibraryPaths.opensInMapViewer(file.extension)) {
-            startActivity(MapViewerActivity.createIntent(this, isRedFilterActive, file.absolutePath))
-        } else {
-            Toast.makeText(
-                this,
-                "Document: ${file.name} (${file.length() / 1024} KB)",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
+        LibraryDocumentOpener.open(this, storageManager.libraryDir, file, isRedFilterActive)
     }
 
     private fun openDownloadCenter() {

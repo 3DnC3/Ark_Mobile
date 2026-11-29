@@ -33,6 +33,7 @@ import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryDownloadService
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.map.MapViewerActivity
@@ -487,20 +488,32 @@ class StorageBrowserActivity : AppCompatActivity() {
                     val roots = StorageLocations.roots(this)
                     val block = library?.let { StorageMaintenance.catalogBlocks(it, files) }
                     if (block != null) return@runStorage block
-                    var kept = false
-                    for (file in files) {
-                        val error = if (library == null) {
-                            StorageBrowser.deleteTree(file, roots)
-                        } else {
-                            StorageMaintenance.deleteEntry(library, file, roots)
-                        }
-                        when (error) {
-                            null -> Unit
-                            StorageMaintenance.KEPT_CATALOG -> kept = true
-                            else -> return@runStorage error
-                        }
+                    val documentIndex = library?.let {
+                        DocumentIndexRepository(applicationContext, it)
                     }
-                    if (kept) StorageMaintenance.KEPT_CATALOG else null
+                    try {
+                        var kept = false
+                        for (file in files) {
+                            val error = if (library == null) {
+                                StorageBrowser.deleteTree(file, roots)
+                            } else {
+                                StorageMaintenance.deleteEntry(
+                                    library,
+                                    file,
+                                    roots,
+                                    requireNotNull(documentIndex),
+                                )
+                            }
+                            when (error) {
+                                null -> Unit
+                                StorageMaintenance.KEPT_CATALOG -> kept = true
+                                else -> return@runStorage error
+                            }
+                        }
+                        if (kept) StorageMaintenance.KEPT_CATALOG else null
+                    } finally {
+                        documentIndex?.close()
+                    }
                 }
             }
             .create()

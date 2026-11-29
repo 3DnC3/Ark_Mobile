@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.importing.FileStreams
+import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.importing.ImportDisposition
 import com.example.arkmobile.importing.ImportSniffer
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +139,48 @@ class OfflineMapManager(private val context: Context) {
 
     fun getImportedMapFiles(): List<File> = storageManager.getDownloadedMaps()
 
+    fun installBundledSample(region: MapRegion): Result<File> {
+        val assetName = region.sampleAsset?.trim().orEmpty()
+        if (assetName.isEmpty() || !assetName.matches(SAMPLE_NAME)) {
+            return Result.failure(
+                MapException("No offline sample is packaged for ${region.name}.", MapFileType.GPX),
+            )
+        }
+        return try {
+            val dest = File(storageManager.mapsDir, assetName)
+            context.assets.open("map_samples/$assetName").use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!dest.isFile || dest.length() <= 0L) {
+                dest.delete()
+                Result.failure(MapException("The offline sample could not be saved.", MapFileType.GPX))
+            } else {
+                Result.success(dest)
+            }
+        } catch (e: Exception) {
+            Result.failure(MapException("The offline sample could not be opened.", MapFileType.GPX, e))
+        }
+    }
+
+    fun canDeleteImportedMap(file: File): Boolean = importedMapOrNull(file) != null
+
+    /** Deletes a map file stored in the maps folder. Map Memory pins are left untouched. */
+    fun deleteImportedMap(file: File): Boolean {
+        val target = importedMapOrNull(file) ?: return false
+        return target.delete()
+    }
+
+    private fun importedMapOrNull(file: File): File? {
+        return try {
+            if (!file.isFile) return null
+            val target = file.canonicalFile
+            if (!LibraryPaths.isInside(storageManager.mapsDir, target)) return null
+            target
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun getGeographicSummaryForAi(mapFile: File, type: MapFileType): String = withContext(Dispatchers.IO) {
         if (type == MapFileType.GPX || type == MapFileType.KML) {
             val overlay = overlayReader.readOverlay(Uri.fromFile(mapFile), type).getOrNull()
@@ -198,5 +241,9 @@ class OfflineMapManager(private val context: Context) {
                 "category" to type.category.name,
             ),
         )
+    }
+
+    companion object {
+        private val SAMPLE_NAME = Regex("^[A-Za-z0-9._-]+$")
     }
 }

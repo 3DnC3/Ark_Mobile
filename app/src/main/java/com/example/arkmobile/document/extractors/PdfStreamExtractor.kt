@@ -4,6 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.zip.Inflater
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlin.math.min
 
 /**
@@ -19,14 +22,18 @@ object PdfStreamExtractor {
 
     data class Summary(val pageCount: Int)
 
-    fun read(file: File, onPage: (pageNumber: Int, text: String) -> Unit): Result<Summary> {
+    suspend fun read(file: File, onPage: (pageNumber: Int, text: String) -> Unit): Result<Summary> {
+        val context = currentCoroutineContext()
+        val checkCancellation = { context.ensureActive() }
         RandomAccessFile(file, "r").use { raf ->
             val source = FileSource(raf)
             return try {
-                val session = PdfSession(source)
+                checkCancellation()
+                val session = PdfSession(source, checkCancellation)
                 session.open()
                 var count = 0
                 session.forEachPage { text ->
+                    checkCancellation()
                     count += 1
                     onPage(count, text)
                 }
@@ -35,6 +42,8 @@ object PdfStreamExtractor {
                 } else {
                     Result.success(Summary(count))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(IllegalStateException(e.message ?: "Unreadable PDF", e))
             }
@@ -100,7 +109,10 @@ private object PdfBoolFalse : PdfValue()
 
 private data class XrefEntry(val type: Int, val field2: Long, val field3: Int)
 
-private class PdfSession(private val source: SeekSource) {
+private class PdfSession(
+    private val source: SeekSource,
+    private val checkCancellation: () -> Unit,
+) {
     private val xref = HashMap<Int, XrefEntry>()
     private val cache = HashMap<Int, PdfValue>()
     private var trailer = PdfDict(emptyMap())
@@ -131,6 +143,7 @@ private class PdfSession(private val source: SeekSource) {
         if (depth > 40) throw IllegalStateException("PDF page tree is too deep.")
         val type = node.name("Type")
         val kids = node.entries["Kids"]
+        checkCancellation()
         if (type == "Page" || (kids == null && node.entries.containsKey("Contents"))) {
             onText(pageText(node))
             return
@@ -161,7 +174,10 @@ private class PdfSession(private val source: SeekSource) {
     private fun decodeContent(stream: PdfStream): String {
         if (stream.tooLarge) return "[content stream too large to extract safely] "
         return try {
-            extractShownText(decodeFilters(stream))
+            checkCancellation()
+            extractShownText(decodeFilters(stream, checkCancellation), checkCancellation)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             "[could not decode this page: ${e.message}] "
         }
@@ -220,7 +236,7 @@ private class PdfSession(private val source: SeekSource) {
             val nums = index.items.map { (it as PdfNum).value.toInt() }
             nums.chunked(2).map { it[0] to it[1] }
         }
-        val data = decodeFilters(stream)
+        val data = decodeFilters(stream, checkCancellation)
         var cursor = 0
         val width = widths[0] + widths[1] + widths[2]
         for ((start, count) in subsections) {
@@ -279,7 +295,7 @@ private class PdfSession(private val source: SeekSource) {
         if (first < 0 || first > PdfStreamExtractor.MAX_STREAM_BYTES) {
             throw IllegalStateException("PDF object stream header is too large.")
         }
-        val data = decodeFilters(stream)
+        val data = decodeFilters(stream, checkCancellation)
         if (first > data.size) throw IllegalStateException("PDF object stream header is outside the stream.")
         val header = String(data, 0, first, Charsets.ISO_8859_1).trim().split(Regex("\\s+"))
         if (header.size < count * 2) {
@@ -687,7 +703,7 @@ private class PdfCursor(private val source: SeekSource) {
 private fun PdfDict.name(key: String): String? = (entries[key] as? PdfName)?.value
 private fun PdfDict.num(key: String): Double? = (entries[key] as? PdfNum)?.value
 
-private fun decodeFilters(stream: PdfStream): ByteArray {
+private fun decodeFilters(stream: PdfStream, checkCancellation: () -> Unit): ByteArray {
     val filter = stream.dict.entries["Filter"] ?: return stream.bytes
     val name = when (filter) {
         is PdfName -> filter.value
@@ -696,21 +712,26 @@ private fun decodeFilters(stream: PdfStream): ByteArray {
     }
     return when (name) {
         null -> stream.bytes
-        "FlateDecode" -> inflateCapped(stream.bytes, PdfStreamExtractor.MAX_STREAM_BYTES)
+        "FlateDecode" -> inflateCapped(stream.bytes, PdfStreamExtractor.MAX_STREAM_BYTES, checkCancellation)
         else -> throw IllegalStateException("Unsupported PDF filter /$name.")
     }
 }
 
-private fun inflateCapped(input: ByteArray, cap: Int): ByteArray {
+private fun inflateCapped(input: ByteArray, cap: Int, checkCancellation: () -> Unit): ByteArray {
     val inflater = Inflater()
     inflater.setInput(input)
     val out = ByteArrayOutputStream()
     val buffer = ByteArray(8192)
     try {
         while (!inflater.finished()) {
+            checkCancellation()
             val n = inflater.inflate(buffer)
             if (n == 0) {
-                if (inflater.needsInput() || inflater.needsDictionary()) break
+                when {
+                    inflater.finished() -> break
+                    inflater.needsInput() || inflater.needsDictionary() -> break
+                    else -> throw IllegalStateException("PDF deflate stream made no progress.")
+                }
             } else {
                 if (out.size() + n > cap) {
                     throw IllegalStateException("Decompressed PDF stream exceeds $cap bytes.")
@@ -739,7 +760,7 @@ private fun decodePdfString(bytes: ByteArray): String {
     return String(bytes, Charsets.ISO_8859_1)
 }
 
-private fun extractShownText(data: ByteArray): String {
+private fun extractShownText(data: ByteArray, checkCancellation: () -> Unit): String {
     val text = StringBuilder()
     var i = 0
     var lastString: String? = null
@@ -754,6 +775,8 @@ private fun extractShownText(data: ByteArray): String {
     }
 
     while (i < data.size) {
+        if ((i and 0x3FFF) == 0) checkCancellation()
+        val iterationStart = i
         val b = data[i].toInt() and 0xFF
         when {
             b == '%'.code -> {
@@ -761,19 +784,19 @@ private fun extractShownText(data: ByteArray): String {
             }
             b <= 32 -> i++
             b == '('.code -> {
-                val parsed = readContentLiteral(data, i)
+                val parsed = readContentLiteral(data, i, checkCancellation)
                 lastString = parsed.first
                 lastArray = null
                 i = parsed.second
             }
             b == '<'.code && (i + 1 >= data.size || data[i + 1] != '<'.toByte()) -> {
-                val parsed = readContentHex(data, i + 1)
+                val parsed = readContentHex(data, i + 1, checkCancellation)
                 lastString = parsed.first
                 lastArray = null
                 i = parsed.second
             }
             b == '['.code -> {
-                val parsed = readContentArray(data, i + 1)
+                val parsed = readContentArray(data, i + 1, checkCancellation)
                 lastArray = parsed.first
                 lastString = null
                 i = parsed.second
@@ -783,8 +806,13 @@ private fun extractShownText(data: ByteArray): String {
                 while (i < data.size && !isContentDelimiter(data[i].toInt() and 0xFF)) i++
             }
             b == ']'.code || b == '>'.code -> i++
+            b == ')'.code || b == '{'.code || b == '}'.code ->
+                throw IllegalStateException("Unexpected PDF content delimiter '${b.toChar()}' at byte $i.")
             else -> {
                 val start = i
+                if (isContentDelimiter(b)) {
+                    throw IllegalStateException("Unexpected PDF content delimiter '${b.toChar()}' at byte $i.")
+                }
                 if (b == '+'.code || b == '-'.code || b == '.'.code || b in '0'.code..'9'.code) {
                     i++
                     while (i < data.size) {
@@ -801,15 +829,23 @@ private fun extractShownText(data: ByteArray): String {
                 }
             }
         }
+        if (i <= iterationStart) {
+            throw IllegalStateException("PDF content parser made no progress at byte $i.")
+        }
     }
     return text.toString()
 }
 
-private fun readContentLiteral(data: ByteArray, start: Int): Pair<String, Int> {
+private fun readContentLiteral(
+    data: ByteArray,
+    start: Int,
+    checkCancellation: () -> Unit,
+): Pair<String, Int> {
     val out = ByteArrayOutputStream()
     var i = start + 1
     var depth = 1
     while (i < data.size && depth > 0) {
+        if (((i - start) and 0x3FFF) == 0) checkCancellation()
         val b = data[i].toInt() and 0xFF
         if (b == '\\'.code && i + 1 < data.size) {
             val esc = data[i + 1].toInt() and 0xFF
@@ -854,10 +890,11 @@ private fun readContentLiteral(data: ByteArray, start: Int): Pair<String, Int> {
     return decodePdfString(out.toByteArray()) to i
 }
 
-private fun readContentHex(data: ByteArray, start: Int): Pair<String, Int> {
+private fun readContentHex(data: ByteArray, start: Int, checkCancellation: () -> Unit): Pair<String, Int> {
     val hex = StringBuilder()
     var i = start
     while (i < data.size) {
+        if (((i - start) and 0x3FFF) == 0) checkCancellation()
         val b = data[i].toInt() and 0xFF
         if (b == '>'.code) {
             i++
@@ -873,20 +910,21 @@ private fun readContentHex(data: ByteArray, start: Int): Pair<String, Int> {
     return decodePdfString(bytes) to i
 }
 
-private fun readContentArray(data: ByteArray, start: Int): Pair<List<String>, Int> {
+private fun readContentArray(data: ByteArray, start: Int, checkCancellation: () -> Unit): Pair<List<String>, Int> {
     val strings = ArrayList<String>()
     var i = start
     while (i < data.size) {
+        checkCancellation()
         val b = data[i].toInt() and 0xFF
         when {
             b == ']'.code -> return strings to (i + 1)
             b == '('.code -> {
-                val parsed = readContentLiteral(data, i)
+                val parsed = readContentLiteral(data, i, checkCancellation)
                 strings += parsed.first
                 i = parsed.second
             }
             b == '<'.code -> {
-                val parsed = readContentHex(data, i + 1)
+                val parsed = readContentHex(data, i + 1, checkCancellation)
                 strings += parsed.first
                 i = parsed.second
             }

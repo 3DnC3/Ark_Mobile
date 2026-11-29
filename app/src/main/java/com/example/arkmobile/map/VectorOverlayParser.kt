@@ -87,6 +87,16 @@ object VectorOverlayParser {
             return null
         }
 
+        protected fun attrIgnoreCase(attributes: Attributes, name: String): String? {
+            for (index in 0 until attributes.length) {
+                val localName = attributes.getLocalName(index).ifBlank {
+                    attributes.getQName(index).substringAfter(':')
+                }
+                if (localName.equals(name, ignoreCase = true)) return attributes.getValue(index)
+            }
+            return null
+        }
+
         protected fun boundsOf(): BoundingBoxData? {
             val points = waypoints.map { it.position } + tracks.flatMap { it.points }
             if (points.isEmpty()) return null
@@ -113,21 +123,27 @@ object VectorOverlayParser {
         private var hasPoint = false
         private var name: String? = null
         private var description: String? = null
+        private var wptLayer: String? = null
         private var trackName: String? = null
+        private var trackLayer: String? = null
+        private var trackFlow: Int? = null
         private val trackPoints = mutableListOf<GeoPointData>()
 
         override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
             resetText()
-            when (local(localName, qName)) {
+            when (local(localName, qName).lowercase()) {
                 "wpt" -> {
                     inWpt = true
                     name = null
                     description = null
+                    wptLayer = null
                     hasPoint = readLatLon(attributes)
                 }
                 "trk", "rte" -> {
                     inTrack = true
                     trackName = null
+                    trackLayer = null
+                    trackFlow = attrIgnoreCase(attributes, "flowDir")?.toIntOrNull()
                     trackPoints.clear()
                 }
                 "trkpt", "rtept" -> {
@@ -138,19 +154,34 @@ object VectorOverlayParser {
         }
 
         override fun endElement(uri: String, localName: String, qName: String) {
-            when (local(localName, qName)) {
+            when (local(localName, qName).lowercase()) {
                 "name" -> {
                     val value = text()
                     if (inWpt) name = value else if (inTrack && !inPoint) trackName = value
                 }
                 "desc" -> if (inWpt) description = text()
+                "layer" -> {
+                    val value = text()
+                    if (inWpt) wptLayer = value else if (inTrack && !inPoint) trackLayer = value
+                }
+                "type" -> {
+                    val value = text()
+                    if (inWpt && wptLayer == null) {
+                        wptLayer = value
+                    } else if (inTrack && !inPoint && trackLayer == null) {
+                        trackLayer = value
+                    }
+                }
+                "flowdir" -> if (inTrack && !inPoint) trackFlow = text().toIntOrNull()
                 "wpt" -> {
                     if (hasPoint && remember(GeoPointData(lat, lon))) {
+                        val label = name?.ifBlank { null } ?: "Waypoint ${waypoints.size + 1}"
                         waypoints += WaypointData(
                             id = "wpt_${waypoints.size + 1}",
-                            name = name?.ifBlank { null } ?: "Waypoint ${waypoints.size + 1}",
+                            name = label,
                             description = description,
                             position = GeoPointData(lat, lon),
+                            layer = MapLayers.classify(label, wptLayer, MapLayer.NAMES),
                         )
                     }
                     inWpt = false
@@ -163,10 +194,13 @@ object VectorOverlayParser {
                 }
                 "trk", "rte" -> {
                     if (trackPoints.isNotEmpty()) {
+                        val label = trackName?.ifBlank { null } ?: "Track ${tracks.size + 1}"
                         tracks += TrackData(
                             id = "trk_${tracks.size + 1}",
-                            name = trackName?.ifBlank { null } ?: "Track ${tracks.size + 1}",
+                            name = label,
                             points = trackPoints.toList(),
+                            layer = MapLayers.classify(label, trackLayer, MapLayer.STREETS),
+                            flowDir = trackFlow,
                         )
                     }
                     trackPoints.clear()
@@ -190,24 +224,46 @@ object VectorOverlayParser {
         private var inPlacemark = false
         private var name: String? = null
         private var coordinates: String? = null
+        private var dataName: String? = null
+        private var flowDir: Int? = null
+        private var layerToken: String? = null
 
         override fun startElement(uri: String, localName: String, qName: String, attributes: Attributes) {
             resetText()
-            if (local(localName, qName) == "Placemark") {
-                inPlacemark = true
-                name = null
-                coordinates = null
+            when (local(localName, qName).lowercase()) {
+                "placemark" -> {
+                    inPlacemark = true
+                    name = null
+                    coordinates = null
+                    dataName = null
+                    flowDir = null
+                    layerToken = null
+                }
+                "data", "simpledata" -> dataName = attrIgnoreCase(attributes, "name")
             }
         }
 
         override fun endElement(uri: String, localName: String, qName: String) {
-            when (local(localName, qName)) {
-                "name" -> if (inPlacemark && name == null) name = text()
+            when (local(localName, qName).lowercase()) {
+                "name" -> if (inPlacemark && name == null && dataName == null) name = text()
                 "coordinates" -> if (inPlacemark) coordinates = text()
-                "Placemark" -> {
+                "value" -> captureData(text())
+                "simpledata" -> {
+                    captureData(text())
+                    dataName = null
+                }
+                "data" -> dataName = null
+                "placemark" -> {
                     consumePlacemark()
                     inPlacemark = false
                 }
+            }
+        }
+
+        private fun captureData(value: String) {
+            when (dataName?.lowercase()) {
+                "flowdir" -> flowDir = value.toIntOrNull()
+                "layer" -> layerToken = value
             }
         }
 
@@ -227,13 +283,16 @@ object VectorOverlayParser {
                 GeoPointData(lat, lon, alt)
             }
             if (points.isEmpty()) return
+            val label = name?.ifBlank { null }
             if (points.size == 1) {
                 val point = points[0]
                 if (remember(point)) {
+                    val waypointName = label ?: "Placemark ${waypoints.size + 1}"
                     waypoints += WaypointData(
                         id = "kml_wpt_${waypoints.size + 1}",
-                        name = name?.ifBlank { null } ?: "Placemark ${waypoints.size + 1}",
+                        name = waypointName,
                         position = point,
+                        layer = MapLayers.classify(waypointName, layerToken, MapLayer.NAMES),
                     )
                 }
             } else {
@@ -243,10 +302,13 @@ object VectorOverlayParser {
                     kept += point
                 }
                 if (kept.isNotEmpty()) {
+                    val trackName = label ?: "KML Track ${tracks.size + 1}"
                     tracks += TrackData(
                         id = "kml_trk_${tracks.size + 1}",
-                        name = name?.ifBlank { null } ?: "KML Track ${tracks.size + 1}",
+                        name = trackName,
                         points = kept,
+                        layer = MapLayers.classify(trackName, layerToken, MapLayer.STREETS),
+                        flowDir = flowDir,
                     )
                 }
             }

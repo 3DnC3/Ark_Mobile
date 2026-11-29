@@ -12,6 +12,7 @@ android {
         applicationId = "com.example.arkmobile"
         minSdk = 26
         targetSdk = 37
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "1.0"
     }
@@ -30,25 +31,21 @@ android {
     }
 }
 
-tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
-    compilerOptions {
-        freeCompilerArgs.add("-Xskip-metadata-version-check")
-    }
-}
-
 dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
-    implementation(libs.litert.api)
-    implementation(libs.litert.gpu)
-    implementation(libs.litert.support)
+    implementation(libs.litertlm.android)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.image.labeling)
     implementation(platform(libs.meshtastic.sdk.bom))
     implementation(libs.meshtastic.sdk.core)
     implementation(libs.meshtastic.sdk.transport.ble)
     implementation(libs.kable.core)
+    implementation(libs.pdfbox.android)
     implementation(libs.meshtastic.sdk.storage)
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

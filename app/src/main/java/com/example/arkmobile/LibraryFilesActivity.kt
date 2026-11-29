@@ -20,8 +20,11 @@ import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryDownloadService
 import com.example.arkmobile.library.LibraryFileIndex
+import com.example.arkmobile.library.LibraryFileVisibility
+import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.map.MapViewerActivity
@@ -88,6 +91,7 @@ class LibraryFilesActivity : AppCompatActivity() {
 
     private fun reload() {
         cached = LibraryFileQuery.listed(storage.getDownloadedFiles())
+            .filter { LibraryFileVisibility.isUserContent(storage.libraryDir, it) }
         render()
     }
 
@@ -197,7 +201,9 @@ class LibraryFilesActivity : AppCompatActivity() {
     }
 
     private fun deleteFiles(files: List<File>) {
-        val error = LibraryFileIndex.delete(storage.libraryDir, files)
+        val error = DocumentIndexRepository(this, storage.libraryDir).use { index ->
+            LibraryFileIndex.delete(storage.libraryDir, files, index)
+        }
         if (error != null) {
             Toast.makeText(this, error, Toast.LENGTH_LONG).show()
         }
@@ -205,15 +211,7 @@ class LibraryFilesActivity : AppCompatActivity() {
     }
 
     private fun openFile(file: File) {
-        if (LibraryPaths.opensInMapViewer(file.extension)) {
-            startActivity(MapViewerActivity.createIntent(this, isRedFilterActive, file.absolutePath))
-        } else {
-            Toast.makeText(
-                this,
-                "Document: ${file.name} (${file.length() / 1024} KB)",
-                Toast.LENGTH_SHORT,
-            ).show()
-        }
+        LibraryDocumentOpener.open(this, storage.libraryDir, file, isRedFilterActive)
     }
 
     private fun bindSpinner(

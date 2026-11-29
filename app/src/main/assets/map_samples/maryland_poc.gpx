@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Ark Mobile">
+  <wpt lat="38.9784" lon="-76.4922">
+    <name>Annapolis</name>
+    <layer>names</layer>
+  </wpt>
+  <wpt lat="38.9788" lon="-76.4910">
+    <name>Maryland State House</name>
+    <layer>buildings</layer>
+  </wpt>
+  <trk>
+    <name>US-50</name>
+    <layer>streets</layer>
+    <trkseg>
+      <trkpt lat="38.9780" lon="-76.5600"/>
+      <trkpt lat="38.9784" lon="-76.4922"/>
+      <trkpt lat="38.9700" lon="-76.4500"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>Patapsco River</name>
+    <layer>waterways</layer>
+    <flowDir>1</flowDir>
+    <trkseg>
+      <trkpt lat="39.2200" lon="-76.7000"/>
+      <trkpt lat="39.2100" lon="-76.6200"/>
+      <trkpt lat="39.1900" lon="-76.5200"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>Unknown Run</name>
+    <layer>waterways</layer>
+    <flowDir>0</flowDir>
+    <trkseg>
+      <trkpt lat="39.1000" lon="-76.8000"/>
+      <trkpt lat="39.0800" lon="-76.7600"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>Herring Creek</name>
+    <layer>waterways</layer>
+    <flowDir>2</flowDir>
+    <trkseg>
+      <trkpt lat="39.2500" lon="-76.5800"/>
+      <trkpt lat="39.2700" lon="-76.5600"/>
+      <trkpt lat="39.2900" lon="-76.5400"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>B and O Railroad</name>
+    <layer>railroad</layer>
+    <trkseg>
+      <trkpt lat="39.2900" lon="-76.6200"/>
+      <trkpt lat="39.2000" lon="-76.7000"/>
+      <trkpt lat="39.0500" lon="-76.7800"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>Transmission Line</name>
+    <layer>power</layer>
+    <trkseg>
+      <trkpt lat="39.3000" lon="-76.8000"/>
+      <trkpt lat="39.1500" lon="-76.6500"/>
+      <trkpt lat="38.9800" lon="-76.5500"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>Anne Arundel County Line</name>
+    <layer>names</layer>
+    <trkseg>
+      <trkpt lat="39.0500" lon="-76.7200"/>
+      <trkpt lat="38.9000" lon="-76.7000"/>
+      <trkpt lat="38.8500" lon="-76.5200"/>
+    </trkseg>
+  </trk>
+  <trk>
+    <name>State House footprint</name>
+    <layer>buildings</layer>
+    <trkseg>
+      <trkpt lat="38.9786" lon="-76.4914"/>
+      <trkpt lat="38.9786" lon="-76.4906"/>
+      <trkpt lat="38.9790" lon="-76.4906"/>
+      <trkpt lat="38.9790" lon="-76.4914"/>
+      <trkpt lat="38.9786" lon="-76.4914"/>
+    </trkseg>
+  </trk>
+</gpx>

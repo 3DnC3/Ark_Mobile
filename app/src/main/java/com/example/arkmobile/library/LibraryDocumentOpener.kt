@@ -1,0 +1,66 @@
+package com.example.arkmobile.library
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.webkit.MimeTypeMap
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.appcompat.app.AppCompatActivity
+import com.example.arkmobile.R
+import com.example.arkmobile.map.MapViewerActivity
+import java.io.File
+
+/**
+ * Routes library taps to a reader appropriate for the selected file type.
+ */
+object LibraryDocumentOpener {
+    fun open(activity: AppCompatActivity, libraryDir: File, file: File, isRedFilterActive: Boolean) {
+        val relativePath = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }
+            .getOrElse {
+                Toast.makeText(activity, it.message ?: activity.getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
+                return
+            }
+        val extension = file.extension.lowercase()
+
+        when {
+            LibraryPaths.opensInMapViewer(extension) -> {
+                activity.startActivity(
+                    MapViewerActivity.createIntent(activity, isRedFilterActive, file.canonicalPath),
+                )
+            }
+            extension == "pdf" -> activity.startActivity(PdfReaderActivity.createIntent(activity, relativePath))
+            extension in setOf("txt", "md", "markdown", "mdown", "docx") ->
+                activity.startActivity(
+                    TextDocumentReaderActivity.createIntent(activity, relativePath, extractedDocx = extension == "docx"),
+                )
+            extension == "zim" -> Toast.makeText(
+                activity,
+                R.string.library_zim_reader_unavailable,
+                Toast.LENGTH_LONG,
+            ).show()
+            else -> openExternally(activity, file)
+        }
+    }
+
+    fun openExternally(activity: AppCompatActivity, file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(
+                activity,
+                "${activity.packageName}.storageprovider",
+                file.canonicalFile,
+            )
+            val mime = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.extension.lowercase()) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, mime)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(activity, R.string.library_no_external_viewer, Toast.LENGTH_LONG).show()
+        } catch (_: IllegalArgumentException) {
+            Toast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
+        }
+    }
+}

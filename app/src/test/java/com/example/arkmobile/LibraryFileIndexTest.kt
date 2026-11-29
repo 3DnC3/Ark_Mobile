@@ -1,7 +1,10 @@
 package com.example.arkmobile
 
 import com.example.arkmobile.library.CatalogEntry
+import com.example.arkmobile.library.DocumentExtractionStatus
+import com.example.arkmobile.library.IndexedDocument
 import com.example.arkmobile.library.LibraryCatalog
+import com.example.arkmobile.library.LibraryDocumentIndex
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
 import org.junit.Assert.assertEquals
@@ -10,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.UUID
 
 class LibraryFileIndexTest {
 
@@ -41,7 +45,7 @@ class LibraryFileIndexTest {
             ),
         )
 
-        assertNull(LibraryFileIndex.delete(library, listOf(file)))
+        assertNull(LibraryFileIndex.delete(library, listOf(file), FakeLibraryDocumentIndex()))
 
         assertFalse(file.exists())
         assertFalse(partial.exists())
@@ -68,7 +72,7 @@ class LibraryFileIndexTest {
         sidecar.parentFile?.mkdirs()
         sidecar.writeText("indexed field notes")
 
-        assertNull(LibraryFileIndex.delete(library, listOf(file)))
+        assertNull(LibraryFileIndex.delete(library, listOf(file), FakeLibraryDocumentIndex()))
 
         assertFalse(file.exists())
         assertFalse(sidecar.exists())
@@ -91,12 +95,158 @@ class LibraryFileIndexTest {
         catalog.parentFile?.mkdirs()
         catalog.writeText("{not json")
 
-        val error = LibraryFileIndex.delete(library, listOf(file))
+        val error = LibraryFileIndex.delete(library, listOf(file), FakeLibraryDocumentIndex())
 
         assertEquals("The library catalog could not be read. Nothing was deleted.", error)
         assertTrue(file.exists())
         assertTrue(sidecar.exists())
         assertEquals("{not json", catalog.readText())
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun deletingIndexedDocumentRemovesUuidLegacyPartialFilesAndOnlyItsRow() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val folder = File(library, "documents")
+        folder.mkdirs()
+        val file = File(folder, "Dentist - Part 01.pdf")
+        file.writeBytes("%PDF".toByteArray())
+        val index = FakeLibraryDocumentIndex().apply {
+            add("documents/Dentist - Part 01.pdf", extractionStatus = DocumentExtractionStatus.READY)
+            add("documents/keep.pdf")
+        }
+        val row = index.findByPath("documents/Dentist - Part 01.pdf")!!
+        val sidecar = File(library, "documents/extracted/by-id/${row.sidecarName}")
+        sidecar.parentFile?.mkdirs()
+        sidecar.writeText("extracted text")
+        val partial = File(sidecar.parentFile, "${row.documentId}.txt.partial")
+        partial.writeText("partial")
+        val legacy = LibraryFileIndex.extractedSidecar(library, file)
+        legacy.writeText("legacy text")
+        val adjacentPartial = File(folder, "${file.name}.partial")
+        adjacentPartial.writeText("copy partial")
+
+        assertNull(LibraryFileIndex.delete(library, listOf(file), index))
+
+        assertFalse(file.exists())
+        assertFalse(sidecar.exists())
+        assertFalse(partial.exists())
+        assertFalse(legacy.exists())
+        assertFalse(adjacentPartial.exists())
+        assertNull(index.findByPath("documents/Dentist - Part 01.pdf"))
+        assertTrue(index.findByPath("documents/keep.pdf") != null)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun deletingIndexedDocumentWithoutSidecarsRemovesItsRowAndFile() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val file = File(library, "documents/plain.txt")
+        file.parentFile?.mkdirs()
+        file.writeText("text")
+        val index = FakeLibraryDocumentIndex().apply { add("documents/plain.txt") }
+
+        assertNull(LibraryFileIndex.delete(library, listOf(file), index))
+
+        assertFalse(file.exists())
+        assertNull(index.findByPath("documents/plain.txt"))
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun recursiveStorageDeleteCleansEachIndexedDocument() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val folder = File(library, "documents/collection")
+        val first = File(folder, "one.pdf")
+        val second = File(folder, "two.txt")
+        first.parentFile?.mkdirs()
+        first.writeText("one")
+        second.writeText("two")
+        val index = FakeLibraryDocumentIndex().apply {
+            add("documents/collection/one.pdf")
+            add("documents/collection/two.txt")
+        }
+        val rows = listOf(
+            index.findByPath("documents/collection/one.pdf")!!,
+            index.findByPath("documents/collection/two.txt")!!,
+        )
+
+        assertNull(
+            com.example.arkmobile.storage.StorageMaintenance.deleteEntry(
+                library,
+                folder,
+                listOf(root),
+                index,
+            ),
+        )
+
+        assertFalse(folder.exists())
+        rows.forEach { row -> assertNull(index.findByPath(row.relativePath)) }
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun staleIndexRecoveryRemovesMissingDocumentRowAndOwnedSidecars() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val documentPath = "documents/Dentist - Part 01.pdf"
+        val absentFile = File(library, documentPath)
+        val index = FakeLibraryDocumentIndex().apply { add(documentPath, extractionStatus = DocumentExtractionStatus.EXTRACTING) }
+        val row = index.findByPath(documentPath)!!
+        val sidecar = File(library, "documents/extracted/by-id/${row.sidecarName}")
+        sidecar.parentFile?.mkdirs()
+        sidecar.writeText("obsolete text")
+        val partial = File(sidecar.parentFile, "${row.documentId}.txt.partial")
+        partial.writeText("partial")
+        val legacy = LibraryFileIndex.extractedSidecar(library, absentFile)
+        legacy.writeText("legacy")
+
+        assertNull(LibraryFileIndex.recoverStaleDocument(library, absentFile, index))
+
+        assertNull(index.findByPath(documentPath))
+        assertFalse(sidecar.exists())
+        assertFalse(partial.exists())
+        assertFalse(legacy.exists())
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun staleRecoveryPreservesExistingIndexedDocumentForDuplicateImport() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val file = File(library, "documents/existing.pdf")
+        file.parentFile?.mkdirs()
+        file.writeText("existing")
+        val index = FakeLibraryDocumentIndex().apply { add("documents/existing.pdf") }
+        val row = index.findByPath("documents/existing.pdf")!!
+
+        assertNull(LibraryFileIndex.recoverStaleDocument(library, file, index))
+
+        assertTrue(file.isFile)
+        assertEquals(row, index.findByPath("documents/existing.pdf"))
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun deletingDocumentWithActiveExtractionIsRefused() {
+        val root = tempDir()
+        val library = File(root, "library")
+        val file = File(library, "documents/active.pdf")
+        file.parentFile?.mkdirs()
+        file.writeText("active")
+        val index = FakeLibraryDocumentIndex().apply {
+            add("documents/active.pdf", extractionStatus = DocumentExtractionStatus.EXTRACTING, active = true)
+        }
+        val row = index.findByPath("documents/active.pdf")!!
+
+        val error = LibraryFileIndex.delete(library, listOf(file), index)
+
+        assertTrue(error.orEmpty().contains("still active"))
+        assertTrue(file.exists())
+        assertEquals(row, index.findByPath("documents/active.pdf"))
         root.deleteRecursively()
     }
 
@@ -143,7 +293,7 @@ class LibraryFileIndexTest {
         val catalog = LibraryFileIndex.catalogFile(library)
         LibraryCatalog.writeAtomically(catalog, listOf(entry("kept", "kept.pdf", "kept.pdf")))
 
-        val error = LibraryFileIndex.delete(library, listOf(outside))
+        val error = LibraryFileIndex.delete(library, listOf(outside), FakeLibraryDocumentIndex())
 
         assertEquals("That file is outside the library.", error)
         assertTrue(outside.exists())
@@ -164,4 +314,44 @@ class LibraryFileIndexTest {
 
     private fun tempDir(): File =
         File(System.getProperty("java.io.tmpdir"), "ark-library-files-${System.nanoTime()}").apply { mkdirs() }
+}
+
+internal class FakeLibraryDocumentIndex : LibraryDocumentIndex {
+    private val documents = LinkedHashMap<String, IndexedDocument>()
+    private val activeIds = HashSet<String>()
+
+    fun add(
+        relativePath: String,
+        extractionStatus: DocumentExtractionStatus = DocumentExtractionStatus.PENDING,
+        active: Boolean = false,
+    ) {
+        val id = UUID.randomUUID().toString()
+        val document = IndexedDocument(
+            documentId = id,
+            relativePath = relativePath,
+            displayName = File(relativePath).name,
+            extension = File(relativePath).extension,
+            mimeType = null,
+            sizeBytes = 1L,
+            lastModifiedMs = 0L,
+            extractionStatus = extractionStatus,
+            sidecarName = "$id.txt",
+            extractedSizeBytes = 0L,
+            extractedAtMs = null,
+            errorMessage = null,
+        )
+        documents[relativePath] = document
+        if (active) activeIds += id
+    }
+
+    override fun findByPath(path: String): IndexedDocument? = documents[path]
+
+    override fun removeDocument(documentId: String): Boolean {
+        val entry = documents.entries.firstOrNull { it.value.documentId == documentId } ?: return false
+        if (documentId in activeIds) return false
+        documents.remove(entry.key)
+        return true
+    }
+
+    override fun isExtractionActive(documentId: String): Boolean = documentId in activeIds
 }

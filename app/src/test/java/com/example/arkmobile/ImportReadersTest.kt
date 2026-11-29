@@ -9,6 +9,7 @@ import com.example.arkmobile.importing.ImportDisposition
 import com.example.arkmobile.importing.ImportSniffer
 import com.example.arkmobile.map.MbTilesCatalog
 import com.example.arkmobile.map.VectorOverlayParser
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -90,10 +91,33 @@ class ImportReadersTest {
                 ),
             )
             val pages = mutableListOf<String>()
-            val result = PdfStreamExtractor.read(file) { _, text -> pages += text }
+            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
             assertTrue(result.exceptionOrNull()?.message ?: "pdf read failed", result.isSuccess)
             assertEquals(2, result.getOrThrow().pageCount)
             assertEquals(listOf("Page one", "Flate page"), pages)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun pdfContentParserRejectsUnexpectedDelimitersWithoutStalling() {
+        val file = File.createTempFile("ark-delimiter", ".pdf")
+        try {
+            val pages = listOf(")", "{", "}").map { delimiter ->
+                delimiter.toByteArray(StandardCharsets.ISO_8859_1) to false
+            }
+            file.writeBytes(pdf(pages))
+
+            val extractedPages = mutableListOf<String>()
+            val result = runBlocking {
+                PdfStreamExtractor.read(file) { _, text -> extractedPages += text }
+            }
+
+            assertTrue(result.exceptionOrNull()?.message ?: "PDF parsing failed", result.isSuccess)
+            assertEquals(3, result.getOrThrow().pageCount)
+            assertEquals(3, extractedPages.size)
+            assertTrue(extractedPages.all { it.contains("Unexpected PDF content delimiter") })
         } finally {
             file.delete()
         }
@@ -106,8 +130,8 @@ class ImportReadersTest {
         try {
             encrypted.writeBytes(pdf(listOf("(Secret) Tj".toByteArray() to false), encrypt = true))
             truncated.writeBytes("%PDF-1.4\nnot a complete file".toByteArray())
-            val encryptedResult = PdfStreamExtractor.read(encrypted) { _, _ -> }
-            val truncatedResult = PdfStreamExtractor.read(truncated) { _, _ -> }
+            val encryptedResult = runBlocking { PdfStreamExtractor.read(encrypted) { _, _ -> } }
+            val truncatedResult = runBlocking { PdfStreamExtractor.read(truncated) { _, _ -> } }
             assertTrue(encryptedResult.exceptionOrNull()?.message.orEmpty().contains("encrypted"))
             assertTrue(truncatedResult.exceptionOrNull()?.message.orEmpty().contains("startxref"))
         } finally {
@@ -127,7 +151,7 @@ class ImportReadersTest {
                 ),
             )
             val pages = mutableListOf<String>()
-            val result = PdfStreamExtractor.read(file) { _, text -> pages += text }
+            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
             assertTrue(result.exceptionOrNull()?.message ?: "pdf read failed", result.isSuccess)
             assertEquals(listOf("Kept page"), pages)
         } finally {
@@ -141,7 +165,7 @@ class ImportReadersTest {
         try {
             file.writeBytes(pdf(listOf("BT ET".toByteArray() to false)))
             val pages = mutableListOf<String>()
-            val result = PdfStreamExtractor.read(file) { _, text -> pages += text }
+            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
             assertTrue(result.isSuccess)
             assertEquals(1, result.getOrThrow().pageCount)
             assertEquals("", pages.single())

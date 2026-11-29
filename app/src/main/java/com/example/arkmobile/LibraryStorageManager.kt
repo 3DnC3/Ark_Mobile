@@ -41,6 +41,14 @@ class LibraryStorageManager(private val context: Context) {
     val extractedDir: File
         get() = File(documentsDir, "extracted").also { if (!it.exists()) it.mkdirs() }
 
+    /** Directory for UUID-keyed extracted text, separate from legacy basename sidecars. */
+    val extractedByIdDir: File
+        get() = DocumentSidecarPaths.ensureByIdDirectory(libraryDir)
+
+    /** Returns the stable sidecar path for a registered document ID. */
+    fun extractedSidecarFile(documentId: String): File =
+        DocumentSidecarPaths.sidecarFile(libraryDir, documentId)
+
     val databaseDir: File
         get() = File(libraryDir, "databases").also { if (!it.exists()) it.mkdirs() }
 
@@ -85,5 +93,59 @@ class LibraryStorageManager(private val context: Context) {
 
     companion object {
         const val LIBRARY_FOLDER = "library"
+    }
+}
+
+internal object DocumentSidecarPaths {
+    private val uuidPattern = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    )
+
+    fun ensureByIdDirectory(libraryDir: File): File {
+        if (!libraryDir.exists()) {
+            require(libraryDir.mkdirs()) { "Could not create the library directory." }
+        }
+        require(libraryDir.isDirectory) { "The library path is not a directory." }
+
+        val root = libraryDir.canonicalFile
+        var current = root
+        for (segment in listOf("documents", "extracted", "by-id")) {
+            val child = File(current, segment)
+            if (!child.exists()) {
+                require(child.mkdir()) { "Could not create the ID-based extracted-text directory." }
+            }
+            require(child.isDirectory) { "An extracted-text path component is not a directory." }
+
+            current = child.canonicalFile
+            require(current != root && com.example.arkmobile.library.LibraryPaths.isInside(root, current)) {
+                "The ID-based extracted-text directory must stay inside the library."
+            }
+        }
+        return current
+    }
+
+    fun sidecarFile(libraryDir: File, documentId: String): File {
+        val normalizedId = normalizeDocumentId(documentId)
+        val directory = ensureByIdDirectory(libraryDir)
+        val expected = File(directory, "$normalizedId.txt").absoluteFile
+        val canonical = expected.canonicalFile
+        require(canonical == expected && canonical.parentFile == directory) {
+            "The ID-based sidecar path must remain directly inside its directory."
+        }
+        val root = libraryDir.canonicalFile
+        require(com.example.arkmobile.library.LibraryPaths.isInside(root, canonical)) {
+            "The ID-based sidecar path must stay inside the library."
+        }
+        return canonical
+    }
+
+    private fun normalizeDocumentId(documentId: String): String {
+        require(uuidPattern.matches(documentId)) { "Document ID must be a UUID." }
+        val uuid = try {
+            java.util.UUID.fromString(documentId)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("Document ID must be a UUID.", error)
+        }
+        return uuid.toString()
     }
 }

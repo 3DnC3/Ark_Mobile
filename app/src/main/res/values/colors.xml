@@ -4,20 +4,13 @@
     <color name="card_bg">#1B1D15</color>
     <color name="card_stroke">#3E4236</color>
     <color name="amber_accent">#C9C4B6</color>
-    <color name="amber_glow">#33C9C4B6</color>
     <color name="text_primary">#D5D0C4</color>
     <color name="text_secondary">#8E8A7E</color>
     <color name="field_green">#3DDC5A</color>
-    <color name="header_fill">#14160F</color>
     <color name="header_line">#6A6558</color>
-    <color name="header_line_dim">#3E3C34</color>
 
     <!-- Red Filter Mode Colors -->
     <color name="red_accent">#FF3333</color>
-    <color name="red_bg_dark">#0A0202</color>
-    <color name="red_card_bg">#1B0606</color>
-    <color name="red_card_stroke">#4D1010</color>
 
     <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
 </resources>

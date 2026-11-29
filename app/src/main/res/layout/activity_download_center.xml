@@ -37,12 +37,48 @@
                 android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_refresh_catalog"
+                style="@style/Widget.Material3.Button.Icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:backgroundTint="@color/card_bg"
+                android:minHeight="40dp"
+                android:text="@string/download_refresh_catalog"
+                android:textAllCaps="false"
+                android:textColor="@color/amber_accent"
+                android:textSize="12sp"
+                android:visibility="gone"
+                app:cornerRadius="8dp"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1dp" />
         </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
+            android:labelFor="@+id/spinner_provider"
+            android:text="@string/download_provider_label"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <Spinner
+            android:id="@+id/spinner_provider"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_spinner"
+            android:minHeight="48dp"
+            android:popupBackground="@color/card_bg"
+            android:spinnerMode="dropdown" />
+
+        <TextView
+            android:id="@+id/tv_query_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
             android:labelFor="@+id/et_archive_query"
             android:text="@string/download_query_label"
             android:textColor="@color/text_secondary"
@@ -52,7 +88,7 @@
             android:id="@+id/et_archive_query"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_input"
             android:hint="@string/download_query_hint"
             android:imeOptions="actionSearch"
@@ -68,6 +104,67 @@
             android:textColorHint="@color/text_secondary"
             android:textCursorDrawable="@drawable/text_cursor"
             android:textSize="16sp" />
+
+        <LinearLayout
+            android:id="@+id/layout_kiwix_filters"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/spinner_language"
+                    android:text="@string/download_language_filter"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinner_language"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_spinner"
+                    android:minHeight="44dp"
+                    android:popupBackground="@color/card_bg"
+                    android:spinnerMode="dropdown" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:labelFor="@+id/spinner_sort"
+                    android:text="@string/download_sort"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinner_sort"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_spinner"
+                    android:minHeight="44dp"
+                    android:popupBackground="@color/card_bg"
+                    android:spinnerMode="dropdown" />
+            </LinearLayout>
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_lookup"
@@ -87,7 +184,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
             android:labelFor="@+id/spinner_category"
             android:text="@string/download_category"
             android:textColor="@color/text_secondary"
@@ -97,17 +194,25 @@
             android:id="@+id/spinner_category"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:background="@drawable/bg_spinner"
             android:minHeight="48dp"
             android:popupBackground="@color/card_bg"
             android:spinnerMode="dropdown" />
 
         <TextView
+            android:id="@+id/tv_storage_info"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <TextView
             android:id="@+id/tv_category_files_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
@@ -121,7 +226,7 @@
             android:id="@+id/tv_download_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="12dp"
             android:textColor="@color/amber_accent"
             android:textSize="15sp" />
 

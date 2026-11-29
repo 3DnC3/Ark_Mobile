@@ -76,10 +76,10 @@ class StorageBrowserTest {
         assertEquals("maps\\note.txt", listed.single().relativePath)
         assertEquals("note.txt", listed.single().filename)
 
-        val removed = StorageMaintenance.deleteEntry(library, catalog, listOf(root))
+        val removed = StorageMaintenance.deleteEntry(library, catalog, listOf(root), FakeLibraryDocumentIndex())
         assertEquals(StorageMaintenance.KEPT_CATALOG, removed)
         assertTrue(catalog.exists())
-        assertNull(StorageMaintenance.deleteEntry(library, dest, listOf(root)))
+        assertNull(StorageMaintenance.deleteEntry(library, dest, listOf(root), FakeLibraryDocumentIndex()))
         assertFalse(dest.exists())
         assertTrue(LibraryCatalog.read(catalog).isEmpty())
         root.deleteRecursively()

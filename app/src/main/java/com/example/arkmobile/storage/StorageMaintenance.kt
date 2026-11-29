@@ -1,6 +1,8 @@
 package com.example.arkmobile.storage
 
 import com.example.arkmobile.library.LibraryCatalog
+import com.example.arkmobile.library.DocumentIndexRules
+import com.example.arkmobile.library.LibraryDocumentIndex
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
 import java.io.File
@@ -37,23 +39,30 @@ object StorageMaintenance {
         }
     }
 
-    fun deleteEntry(libraryDir: File, file: File, roots: List<File>): String? {
+    fun deleteEntry(
+        libraryDir: File,
+        file: File,
+        roots: List<File>,
+        documentIndex: LibraryDocumentIndex,
+    ): String? {
         if (isCatalogFile(libraryDir, file)) return KEPT_CATALOG
         if (file.isDirectory) {
             val children = file.listFiles() ?: return "Could not open ${file.name}."
             var kept = false
             for (child in children) {
-                when (val error = deleteEntry(libraryDir, child, roots)) {
+                when (val error = deleteEntry(libraryDir, child, roots, documentIndex)) {
                     null -> Unit
                     KEPT_CATALOG -> kept = true
                     else -> return error
                 }
             }
             if (kept) return KEPT_CATALOG
+        } else if (indexedDocument(libraryDir, file, documentIndex)) {
+            return LibraryFileIndex.delete(libraryDir, listOf(file), documentIndex)
+        } else if (isManagedExtractionPath(libraryDir, file)) {
+            return "Extracted-text sidecars are removed together with their document."
         } else if (indexedLibraryFile(libraryDir, file)) {
-            val error = LibraryFileIndex.delete(libraryDir, listOf(file))
-            if (error == null) return null
-            if (error != "That file is outside the library.") return error
+            return LibraryFileIndex.delete(libraryDir, listOf(file), documentIndex)
         }
         return StorageBrowser.deleteTree(file, roots)
     }
@@ -63,6 +72,28 @@ object StorageMaintenance {
         val source = canonical(from) ?: return null
         if (source != root && !LibraryPaths.isInside(root, source)) return null
         return LibraryCatalog.rewriteMoved(LibraryFileIndex.catalogFile(root), root, source, to)
+    }
+
+    private fun indexedDocument(
+        libraryDir: File,
+        file: File,
+        documentIndex: LibraryDocumentIndex,
+    ): Boolean {
+        val root = canonical(libraryDir) ?: return false
+        val target = canonical(file) ?: return false
+        if (!target.isFile || !LibraryPaths.isInside(root, target)) return false
+        val relativePath = runCatching {
+            DocumentIndexRules.normalizeRelativePath(target.relativeTo(root).path)
+        }.getOrNull() ?: return false
+        return documentIndex.findByPath(relativePath) != null
+    }
+
+    private fun isManagedExtractionPath(libraryDir: File, file: File): Boolean {
+        val root = canonical(libraryDir) ?: return false
+        val target = canonical(file) ?: return false
+        if (!LibraryPaths.isInside(root, target)) return false
+        val extractionRoot = canonical(File(root, "documents/extracted")) ?: return false
+        return target == extractionRoot || LibraryPaths.isInside(extractionRoot, target)
     }
 
     private fun indexedLibraryFile(libraryDir: File, file: File): Boolean {

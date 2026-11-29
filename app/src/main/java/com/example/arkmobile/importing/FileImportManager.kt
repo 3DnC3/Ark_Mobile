@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.library.DocumentIndexRepository
+import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.document.DocumentContent
 import com.example.arkmobile.document.DocumentExtractionManager
@@ -43,23 +45,32 @@ class FileImportManager(context: Context) {
     ) = coroutineScope {
         activeCategory = resolvedCategory(categoryOverride)
         val updates = Channel<ImportJob>(Channel.UNLIMITED)
-        val collector = launch(Dispatchers.Main.immediate) {
-            for (job in updates) onUpdate(job)
-        }
+        var repository: DocumentIndexRepository? = null
+        var collector: kotlinx.coroutines.Job? = null
         try {
+            val batchRepository = DocumentIndexRepository(appContext, storage.libraryDir)
+            repository = batchRepository
+            collector = launch(Dispatchers.Main.immediate) {
+                for (job in updates) onUpdate(job)
+            }
             for ((index, uri) in uris.withIndex()) {
                 ensureActive()
-                updates.trySend(importOne(index, uri) { updates.trySend(it) })
+                updates.trySend(importOne(index, uri, batchRepository) { updates.trySend(it) })
             }
         } finally {
             updates.close()
-            collector.join()
+            try {
+                collector?.join()
+            } finally {
+                repository?.close()
+            }
         }
     }
 
     private suspend fun importOne(
         index: Int,
         uri: Uri,
+        repository: DocumentIndexRepository,
         report: (ImportJob) -> Unit,
     ): ImportJob = withContext(Dispatchers.IO) {
         var displayName = uri.lastPathSegment ?: "File ${index + 1}"
@@ -78,7 +89,7 @@ class FileImportManager(context: Context) {
             when (val sniff = ImportSniffer.classify(displayName, header)) {
                 else -> when (sniff.disposition) {
                     ImportDisposition.DOCUMENT ->
-                        importDocument(index, uri, displayName, info.sizeBytes, sniff, report)
+                        importDocument(index, uri, displayName, info.sizeBytes, sniff, repository, report)
                     ImportDisposition.MAP -> importMap(index, uri, displayName, sniff, report)
                     ImportDisposition.CORRUPT, ImportDisposition.UNSUPPORTED ->
                         failed(index, displayName, sniff.message)
@@ -97,6 +108,7 @@ class FileImportManager(context: Context) {
         displayName: String,
         sizeBytes: Long,
         sniff: SniffResult,
+        repository: DocumentIndexRepository,
         report: (ImportJob) -> Unit,
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
@@ -106,9 +118,31 @@ class FileImportManager(context: Context) {
         if (skipDuplicates() && File(directory, safeName).isFile) {
             return skipped(index, safeName)
         }
-        val dest = FileStreams.uniqueFile(directory, safeName)
+        var dest = FileStreams.uniqueFile(directory, safeName)
+        var ownsDestination = false
         var keepFile = false
+        var registeredDocumentId: String? = null
+        var temporarySidecar: File? = null
+        var finalSidecar: File? = null
+        var publishedSidecarByAttempt = false
+        var extractionStarted = false
+        var extractionReady = false
+        var failureMessage: String? = null
         try {
+            val staleIndexError = LibraryFileIndex.recoverStaleDocument(
+                storage.libraryDir,
+                dest,
+                repository,
+            )
+            check(staleIndexError == null) {
+                staleIndexError ?: "Could not recover stale document-index data."
+            }
+            while (!ownsDestination) {
+                ownsDestination = dest.createNewFile()
+                if (!ownsDestination) {
+                    dest = FileStreams.uniqueFile(directory, safeName)
+                }
+            }
             report(working(index, safeName, 10, "Copying $safeName"))
             val copied = copyUri(uri, dest, sizeBytes) { percent ->
                 report(working(index, safeName, percent, "Copying $safeName"))
@@ -116,26 +150,94 @@ class FileImportManager(context: Context) {
             if (copied <= 0L) {
                 return failed(index, safeName, "$safeName is empty.")
             }
+
+            val indexedDocument = repository.registerDocument(dest, sniff.fileType?.mimeType)
+            registeredDocumentId = indexedDocument.documentId
+            finalSidecar = storage.extractedSidecarFile(indexedDocument.documentId)
+            temporarySidecar = File(
+                finalSidecar.parentFile,
+                "${indexedDocument.documentId}.txt.partial",
+            )
+
             report(working(index, safeName, 90, "Extracting text"))
-            val sidecar = File(storage.extractedDir, "${dest.nameWithoutExtension}.extracted.txt")
-            val extracted = documents.extractDocument(Uri.fromFile(dest), sidecar)
-            val content = extracted.getOrElse { error ->
-                sidecar.delete()
-                return failed(index, safeName, error.message ?: "Could not extract text from $safeName.")
+            if (!repository.markExtractionStarted(indexedDocument.documentId)) {
+                error("Could not start text extraction for $safeName.")
             }
-            keepFile = true
-            return success(
+            extractionStarted = true
+
+            val extracted = documents.extractDocument(
+                Uri.fromFile(dest),
+                requireNotNull(temporarySidecar),
+            )
+            val content = extracted.getOrElse { error ->
+                val message = error.message ?: "Could not extract text from $safeName."
+                failureMessage = message
+                return failed(index, safeName, message)
+            }
+
+            val staged = requireNotNull(temporarySidecar)
+            val published = requireNotNull(finalSidecar)
+            check(staged.isFile && staged.length() > 0L) {
+                "Extracted text for $safeName is empty or incomplete."
+            }
+            val expectedSize = staged.length()
+            val contentWithFinalSidecar = content.copy(sidecarPath = published.absolutePath)
+            val summary = documentSummary(contentWithFinalSidecar)
+            val preview = previewText(contentWithFinalSidecar)
+            val successJob = success(
                 index = index,
                 name = safeName,
                 kind = ImportKind.DOCUMENT,
                 outputPath = dest.absolutePath,
-                summary = documentSummary(content),
-                preview = previewText(content),
+                summary = summary,
+                preview = preview,
             )
+
+            // The existence check and rename are not atomic together on every Android filesystem.
+            // The UUID-based name makes an unrelated collision exceptionally unlikely.
+            check(!published.exists()) {
+                "The extracted-text destination already exists for $safeName."
+            }
+            check(staged.renameTo(published)) {
+                "Could not publish extracted text for $safeName."
+            }
+            publishedSidecarByAttempt = true
+            check(published.exists() && published.isFile &&
+                published.length() == expectedSize && expectedSize > 0L
+            ) {
+                "Published extracted text for $safeName failed verification."
+            }
+            check(repository.markExtractionReady(indexedDocument.documentId, expectedSize)) {
+                "Could not mark extracted text ready for $safeName."
+            }
+            extractionReady = true
+            keepFile = true
+            return successJob
         } catch (e: CancellationException) {
+            failureMessage = "Import cancelled."
+            throw e
+        } catch (e: Exception) {
+            failureMessage = e.message ?: "Could not import $safeName."
             throw e
         } finally {
-            if (!keepFile) dest.delete()
+            if (!keepFile) {
+                if (extractionStarted && !extractionReady) {
+                    runCatching {
+                        repository.markExtractionFailed(
+                            registeredDocumentId ?: return@runCatching false,
+                            failureMessage,
+                        )
+                    }
+                }
+                temporarySidecar?.let { runCatching { it.delete() } }
+                if (publishedSidecarByAttempt) {
+                    finalSidecar?.let { runCatching { it.delete() } }
+                }
+                if (ownsDestination) runCatching { dest.delete() }
+                registeredDocumentId?.let { id ->
+                    runCatching { repository.removeDocument(id) }
+                }
+            }
         }
     }
 
