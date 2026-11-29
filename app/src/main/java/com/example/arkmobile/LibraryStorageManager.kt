@@ -14,7 +14,7 @@ class LibraryStorageManager(private val context: Context) {
      */
     val libraryDir: File
         get() {
-            val dir = File(context.getExternalFilesDir(null), "library")
+            val dir = File(context.getExternalFilesDir(null), LIBRARY_FOLDER)
             if (!dir.exists()) {
                 dir.mkdirs()
             }
@@ -81,5 +81,9 @@ class LibraryStorageManager(private val context: Context) {
                 file.name != "library_catalog.json" &&
                 !file.name.endsWith(".json.tmp")
         }.toList()
+    }
+
+    companion object {
+        const val LIBRARY_FOLDER = "library"
     }
 }

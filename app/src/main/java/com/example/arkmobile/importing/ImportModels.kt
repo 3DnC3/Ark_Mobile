@@ -10,6 +10,7 @@ enum class ImportStatus {
     WORKING,
     SUCCESS,
     FAILED,
+    SKIPPED,
 }
 
 data class ImportJob(

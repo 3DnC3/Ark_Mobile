@@ -59,19 +59,149 @@
 
     <!-- 2. Storage & Downloads -->
     <string name="setting_storage_title">Storage &amp; Downloads</string>
-    <string name="setting_storage_subtitle">View storage used, manage downloaded files and models, delete content.</string>
+    <string name="setting_storage_subtitle">Browse internal storage and SD cards. Sort, move, copy, rename, and delete.</string>
+    <string name="storage_roots_title">Storage</string>
+    <string name="storage_internal">Internal storage</string>
+    <string name="storage_app_files">App files</string>
+    <string name="storage_app_storage">App storage</string>
+    <string name="storage_cache">Cache</string>
+    <string name="storage_free">%1$s free of %2$s</string>
+    <string name="storage_allow_access">Allow access</string>
+    <string name="storage_allow_subtitle">Internal storage and SD cards stay closed until this app is allowed to manage files.</string>
+    <string name="storage_locked_detail">Allow access to open this storage.</string>
+    <string name="storage_not_mounted">Not available</string>
+    <string name="storage_search_hint">Search this folder</string>
+    <string name="storage_empty">This folder is empty.</string>
+    <string name="storage_no_match">Nothing matches this search.</string>
+    <string name="storage_unreadable">This folder can\'t be opened.</string>
+    <string name="storage_outside">That folder is outside the open storage.</string>
+    <string name="storage_folder">Folder</string>
+    <string name="storage_item_detail">%1$s · %2$s</string>
+    <string name="storage_new_folder">New folder</string>
+    <string name="storage_rename">Rename</string>
+    <string name="storage_move">Move</string>
+    <string name="storage_copy">Copy</string>
+    <string name="storage_details">Details</string>
+    <string name="storage_move_here">Move here</string>
+    <string name="storage_copy_here">Copy here</string>
+    <string name="storage_name_hint">Name</string>
+    <string name="storage_working">Working…</string>
+    <string name="storage_grant_failed">This device has no page for storage access.</string>
+    <string name="storage_kept">The library catalog stays in place.</string>
+    <string name="storage_summary_shown">Showing %1$s of %2$s</string>
+    <string name="storage_delete_title">Delete</string>
+    <string name="storage_delete_one">Delete %1$s? Everything inside a folder is deleted too. A library catalog row for a saved file is removed with it.</string>
+    <string name="storage_kind_all">All</string>
+    <string name="storage_kind_folders">Folders</string>
+    <string name="storage_kind_documents">Documents</string>
+    <string name="storage_kind_maps">Maps</string>
+    <string name="storage_kind_pictures">Pictures</string>
+    <string name="storage_kind_audio">Audio</string>
+    <string name="storage_kind_video">Video</string>
+    <string name="storage_kind_other">Other</string>
+    <plurals name="storage_item_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <plurals name="storage_location_count">
+        <item quantity="one">%d location</item>
+        <item quantity="other">%d locations</item>
+    </plurals>
+    <plurals name="storage_moving">
+        <item quantity="one">Open a folder for %d item.</item>
+        <item quantity="other">Open a folder for %d items.</item>
+    </plurals>
+    <plurals name="storage_copying">
+        <item quantity="one">Open a folder for %d item.</item>
+        <item quantity="other">Open a folder for %d items.</item>
+    </plurals>
+    <plurals name="storage_move_confirm">
+        <item quantity="one">Move %1$d item into %2$s?</item>
+        <item quantity="other">Move %1$d items into %2$s?</item>
+    </plurals>
+    <plurals name="storage_copy_confirm">
+        <item quantity="one">Copy %1$d item into %2$s?</item>
+        <item quantity="other">Copy %1$d items into %2$s?</item>
+    </plurals>
+    <plurals name="storage_delete_many">
+        <item quantity="one">Delete %d item? Everything inside a folder is deleted too.</item>
+        <item quantity="other">Delete %d items? Everything inside a folder is deleted too.</item>
+    </plurals>
 
     <!-- 3. Performance & Power -->
     <string name="setting_performance_title">Performance &amp; Power</string>
     <string name="setting_performance_subtitle">Battery-saving mode, AI speed, background activity, and device temperature guidance.</string>
 
-    <!-- 4. Library & Import -->
-    <string name="setting_library_title">Library &amp; Import</string>
-    <string name="setting_library_subtitle">Default import location, document indexing, OCR options, and supported file types.</string>
+    <!-- 4. Library -->
+    <string name="setting_library_title">Library</string>
+    <string name="setting_library_subtitle">Search, sort, and delete files this app has saved.</string>
+    <string name="library_select_all">Select all</string>
+    <string name="library_clear_selection">Clear</string>
+    <string name="library_search_hint">Search file names</string>
+    <string name="library_filter_label">Show</string>
+    <string name="library_sort_label">Sort</string>
+    <string name="library_files_empty">No saved files yet.</string>
+    <string name="library_files_no_match">No files match this search.</string>
+    <string name="library_summary">%1$s · %2$s</string>
+    <string name="library_summary_shown">Showing %1$s of %2$s · %3$s</string>
+    <string name="library_sort_name_asc">Name A to Z</string>
+    <string name="library_sort_name_desc">Name Z to A</string>
+    <string name="library_sort_largest">Largest</string>
+    <string name="library_sort_smallest">Smallest</string>
+    <string name="library_sort_newest">Newest</string>
+    <string name="library_sort_oldest">Oldest</string>
+    <string name="library_sort_type">File type</string>
+    <plurals name="library_file_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+
+    <!-- 5. Import -->
+    <string name="setting_import_title">Import</string>
+    <string name="setting_import_subtitle">Folder, duplicate names, and opening a file after one import.</string>
+    <string name="import_settings_intro">Import files in My Library and on the map screen use these choices. Documents go to the documents folder and maps go to the maps folder until you pick a category.</string>
+    <string name="import_category_label">Default folder</string>
+    <string name="import_category_legacy">Documents and maps folders</string>
+    <string name="import_choose_folder_title">Choose a folder</string>
+    <string name="import_ask_category_title">Ask for a folder each time</string>
+    <string name="import_ask_category_subtitle">Show the folder list before the file picker. That choice applies to the current batch.</string>
+    <string name="import_skip_duplicates_title">Skip a file when that name is already saved</string>
+    <string name="import_skip_duplicates_subtitle">Leave the saved file in place. Off adds a number to the new file name.</string>
+    <string name="import_open_single_title">Open the file when a single import succeeds</string>
+    <string name="import_open_single_subtitle">Maps open in the map viewer. Documents show the extracted text.</string>
 
     <!-- 5. Privacy & Data -->
     <string name="setting_privacy_title">Privacy &amp; Data</string>
-    <string name="setting_privacy_subtitle">Confirm offline operation, manage app data, and clear search history.</string>
+    <string name="setting_privacy_subtitle">Turn airplane mode, Wi-Fi, Bluetooth, NFC, location, and mobile data off separately.</string>
+    <string name="privacy_intro">Each switch matches the radio on this device. Allow radios has to be on before a radio below can be turned on. Turning it off turns those radios off.</string>
+    <string name="privacy_master_title">Allow radios</string>
+    <string name="privacy_master_subtitle">On lets you turn the switches below on. Off turns airplane mode, Wi-Fi, Bluetooth, location, and mobile data off.</string>
+    <string name="privacy_master_required">Turn Allow radios on before turning a radio on.</string>
+    <string name="privacy_airplane_title">Airplane Mode</string>
+    <string name="privacy_airplane_subtitle">Opens airplane mode settings.</string>
+    <string name="privacy_airplane_subtitle_secure">This install can change airplane mode directly.</string>
+    <string name="privacy_wifi_title">Wi-Fi</string>
+    <string name="privacy_wifi_subtitle">Opens Wi-Fi settings.</string>
+    <string name="privacy_bluetooth_title">Bluetooth</string>
+    <string name="privacy_bluetooth_subtitle">Opens Bluetooth settings, or a system prompt to turn it off.</string>
+    <string name="privacy_nfc_title">NFC</string>
+    <string name="privacy_nfc_subtitle">Opens NFC settings.</string>
+    <string name="privacy_location_title">Location</string>
+    <string name="privacy_location_subtitle">Opens location settings.</string>
+    <string name="privacy_mobile_title">Mobile Data</string>
+    <string name="privacy_mobile_subtitle">Opens mobile network settings.</string>
+    <string name="privacy_go_dark_confirm">All radios set to off / Privacy mode activated</string>
+    <string name="privacy_go_dark_handoff">Opening system settings so each radio can be turned off.</string>
+    <string name="privacy_radios_still_on">Some radios are still on. Use the switches to finish turning them off.</string>
+    <string name="privacy_radios_unconfirmed">This app cannot confirm every radio is off. Check the system pages.</string>
+    <string name="privacy_open_failed">This device has no settings page for that radio.</string>
+    <string name="privacy_airplane_changed">Airplane mode updated.</string>
+    <string name="privacy_airplane_explain">Airplane mode has to be changed in system settings.</string>
+    <string name="privacy_wifi_explain">Wi-Fi has to be changed in system settings.</string>
+    <string name="privacy_bluetooth_explain">Bluetooth has to be changed in the system prompt or Bluetooth settings.</string>
+    <string name="privacy_nfc_explain">NFC has to be changed in system settings.</string>
+    <string name="privacy_location_explain">Location has to be changed in system settings.</string>
+    <string name="privacy_mobile_explain">Mobile data has to be changed in system settings.</string>
 
     <!-- 6. Display & Accessibility -->
     <string name="setting_display_title">Display &amp; Accessibility</string>

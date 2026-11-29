@@ -12,12 +12,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -30,6 +32,7 @@ class ImportActivity : AppCompatActivity() {
     private lateinit var adapter: ImportJobAdapter
     private var isRedFilterActive = false
     private var importing = false
+    private var categoryOverride: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNullOrEmpty()) return@registerForActivityResult
@@ -48,9 +51,7 @@ class ImportActivity : AppCompatActivity() {
         }
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<MaterialButton>(R.id.btn_choose_files).setOnClickListener {
-            if (!importing) {
-                picker.launch(arrayOf("*/*"))
-            }
+            if (!importing) chooseFiles()
         }
         applyThemeColors()
         updateBatchLabel()
@@ -73,7 +74,7 @@ class ImportActivity : AppCompatActivity() {
         updateBatchLabel()
         val manager = FileImportManager(this)
         lifecycleScope.launch {
-            manager.importAll(uris) { job ->
+            manager.importAll(uris, categoryOverride) { job ->
                 val position = start + job.index
                 if (position in jobs.indices) {
                     jobs[position] = job.copy(index = position)
@@ -85,6 +86,49 @@ class ImportActivity : AppCompatActivity() {
             importing = false
             findViewById<MaterialButton>(R.id.btn_choose_files).isEnabled = true
             updateBatchLabel()
+            val only = jobs.singleOrNull()
+            if (SettingsManager(this@ImportActivity).importOpenSingle &&
+                only?.status == ImportStatus.SUCCESS
+            ) {
+                openJob(only)
+            }
+        }
+    }
+
+    private fun chooseFiles() {
+        val settings = SettingsManager(this)
+        if (!settings.importAskCategory) {
+            categoryOverride = null
+            picker.launch(arrayOf("*/*"))
+            return
+        }
+        val ids = listOf("") + LibraryPaths.categoryLabels.map { it.first }
+        val labels = listOf(getString(R.string.import_category_legacy)) +
+            LibraryPaths.categoryLabels.map { it.second }
+        val checked = ids.indexOf(settings.importCategoryId).coerceAtLeast(0)
+        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(R.string.import_choose_folder_title)
+            .setSingleChoiceItems(labels.toTypedArray(), checked) { pickerDialog, which ->
+                categoryOverride = ids[which]
+                pickerDialog.dismiss()
+                picker.launch(arrayOf("*/*"))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener { styleDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun styleDialog(dialog: AlertDialog) {
+        val bg = ContextCompat.getColor(this, R.color.bg_dark)
+        val ink = ContextCompat.getColor(this, R.color.text_primary)
+        dialog.window?.setBackgroundDrawable(bg.toDrawable())
+        dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.setTextColor(ink)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(ink)
+        dialog.listView?.let { list ->
+            for (index in 0 until list.childCount) {
+                (list.getChildAt(index) as? TextView)?.setTextColor(ink)
+            }
         }
     }
 
@@ -108,7 +152,11 @@ class ImportActivity : AppCompatActivity() {
             label.text = getString(R.string.import_empty)
             return
         }
-        val done = jobs.count { it.status == ImportStatus.SUCCESS || it.status == ImportStatus.FAILED }
+        val done = jobs.count {
+            it.status == ImportStatus.SUCCESS ||
+                it.status == ImportStatus.FAILED ||
+                it.status == ImportStatus.SKIPPED
+        }
         val failed = jobs.count { it.status == ImportStatus.FAILED }
         label.text = getString(R.string.import_batch_status, done, jobs.size, failed)
     }

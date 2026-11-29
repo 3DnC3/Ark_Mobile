@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.document.DocumentContent
 import com.example.arkmobile.document.DocumentExtractionManager
 import com.example.arkmobile.document.FileType
@@ -36,8 +38,10 @@ class FileImportManager(context: Context) {
 
     suspend fun importAll(
         uris: List<Uri>,
+        categoryOverride: String? = null,
         onUpdate: (ImportJob) -> Unit,
     ) = coroutineScope {
+        activeCategory = resolvedCategory(categoryOverride)
         val updates = Channel<ImportJob>(Channel.UNLIMITED)
         val collector = launch(Dispatchers.Main.immediate) {
             for (job in updates) onUpdate(job)
@@ -75,7 +79,7 @@ class FileImportManager(context: Context) {
                 else -> when (sniff.disposition) {
                     ImportDisposition.DOCUMENT ->
                         importDocument(index, uri, displayName, info.sizeBytes, sniff, report)
-                    ImportDisposition.MAP -> importMap(index, uri, displayName, report)
+                    ImportDisposition.MAP -> importMap(index, uri, displayName, sniff, report)
                     ImportDisposition.CORRUPT, ImportDisposition.UNSUPPORTED ->
                         failed(index, displayName, sniff.message)
                 }
@@ -97,7 +101,12 @@ class FileImportManager(context: Context) {
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
         val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
-        val dest = FileStreams.uniqueFile(storage.documentsDir, safeName)
+        val directory = ImportPlacement.directory(storage.libraryDir, activeCategory, extension)
+            ?: return failed(index, safeName, "This file type cannot be stored.")
+        if (skipDuplicates() && File(directory, safeName).isFile) {
+            return skipped(index, safeName)
+        }
+        val dest = FileStreams.uniqueFile(directory, safeName)
         var keepFile = false
         try {
             report(working(index, safeName, 10, "Copying $safeName"))
@@ -134,9 +143,17 @@ class FileImportManager(context: Context) {
         index: Int,
         uri: Uri,
         displayName: String,
+        sniff: SniffResult,
         report: (ImportJob) -> Unit,
     ): ImportJob {
-        val imported = maps.importMap(uri) { percent, stage ->
+        val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
+        val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
+        val directory = ImportPlacement.directory(storage.libraryDir, activeCategory, extension)
+            ?: return failed(index, safeName, "This file type cannot be stored.")
+        if (skipDuplicates() && File(directory, safeName).isFile) {
+            return skipped(index, safeName)
+        }
+        val imported = maps.importMap(uri, directory) { percent, stage ->
             report(working(index, displayName, percent, stage))
         }
         val metadata = imported.getOrElse { error ->
@@ -259,6 +276,24 @@ class FileImportManager(context: Context) {
         outputPath = outputPath,
         summary = summary,
         preview = preview,
+    )
+
+    private var activeCategory: String = ""
+
+    private fun resolvedCategory(override: String?): String {
+        val raw = override ?: SettingsManager(appContext).importCategoryId
+        return raw.takeIf { it in LibraryPaths.categories }.orEmpty()
+    }
+
+    private fun skipDuplicates(): Boolean = SettingsManager(appContext).importSkipDuplicates
+
+    private fun skipped(index: Int, name: String) = ImportJob(
+        index = index,
+        displayName = name,
+        status = ImportStatus.SKIPPED,
+        progress = 0,
+        stage = "Skipped",
+        error = "Already in the library.",
     )
 
     private fun failed(index: Int, name: String, message: String) = ImportJob(

@@ -22,6 +22,7 @@ class OfflineMapManager(private val context: Context) {
 
     suspend fun importMap(
         uri: Uri,
+        destinationDir: File? = null,
         onProgress: (percent: Int, stage: String) -> Unit = { _, _ -> },
     ): Result<MapMetadata> = withContext(Dispatchers.IO) {
         var destFile: File? = null
@@ -43,7 +44,7 @@ class OfflineMapManager(private val context: Context) {
                 FileStreams.sanitizeFileName(uriInfo.displayName),
                 sniff.extension,
             )
-            destFile = FileStreams.uniqueFile(storageManager.mapsDir, safeName)
+            destFile = FileStreams.uniqueFile(destinationDir ?: storageManager.mapsDir, safeName)
             onProgress(10, "Copying ${destFile.name}")
             val copied = context.contentResolver.openInputStream(uri)?.use { input ->
                 destFile.outputStream().use { output ->

@@ -18,11 +18,29 @@ class RepositoryAdapter(
     private val files: List<File>,
     private val onOpen: (File) -> Unit,
     private val onSelectionChanged: (List<File>) -> Unit,
+    initialSelection: Set<String> = emptySet(),
 ) : RecyclerView.Adapter<RepositoryAdapter.ViewHolder>() {
 
-    private val selected = linkedSetOf<String>()
+    private val selected = linkedSetOf<String>().apply {
+        val present = files.map { it.absolutePath }.toSet()
+        addAll(initialSelection.intersect(present))
+    }
 
     fun selectedFiles(): List<File> = files.filter { selected.contains(it.absolutePath) }
+
+    fun selectAll() {
+        selected.clear()
+        files.forEach { selected.add(it.absolutePath) }
+        notifyDataSetChanged()
+        onSelectionChanged(selectedFiles())
+    }
+
+    fun clearSelection() {
+        if (selected.isEmpty()) return
+        selected.clear()
+        notifyDataSetChanged()
+        onSelectionChanged(emptyList())
+    }
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val card: MaterialCardView = view.findViewById(R.id.card_file)

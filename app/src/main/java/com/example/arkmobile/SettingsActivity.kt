@@ -4,18 +4,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
-import android.text.format.Formatter
 import android.view.View
 import android.widget.CheckBox
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.NestedScrollView
+import com.example.arkmobile.storage.StorageBrowserActivity
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
@@ -23,7 +22,6 @@ import kotlin.math.roundToInt
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var settingsManager: SettingsManager
-    private lateinit var storageManager: LibraryStorageManager
     private var isRedFilterActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,7 +29,6 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
 
         settingsManager = SettingsManager(this)
-        storageManager = LibraryStorageManager(this)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, settingsManager.isRedFilterActive)
 
         setupUI()
@@ -49,7 +46,7 @@ class SettingsActivity : AppCompatActivity() {
 
         // 2. Storage & Downloads
         findViewById<MaterialCardView>(R.id.card_storage_settings).setOnClickListener {
-            showStorageSettingsDialog()
+            startActivity(StorageBrowserActivity.createIntent(this, isRedFilterActive))
         }
 
         // 3. Performance & Power
@@ -57,14 +54,19 @@ class SettingsActivity : AppCompatActivity() {
             showPerformanceSettingsDialog()
         }
 
-        // 4. Library & Import
+        // 4. Library
         findViewById<MaterialCardView>(R.id.card_library_settings).setOnClickListener {
-            showLibrarySettingsDialog()
+            startActivity(LibraryFilesActivity.createIntent(this, isRedFilterActive))
+        }
+
+        // 5. Import
+        findViewById<MaterialCardView>(R.id.card_import_settings).setOnClickListener {
+            startActivity(ImportSettingsActivity.createIntent(this, isRedFilterActive))
         }
 
         // 5. Privacy & Data
         findViewById<MaterialCardView>(R.id.card_privacy_settings).setOnClickListener {
-            showPrivacySettingsDialog()
+            startActivity(PrivacyRadiosActivity.createIntent(this))
         }
 
         // 6. Display & Accessibility
@@ -86,23 +88,6 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showStorageSettingsDialog() {
-        val bytesUsed = storageManager.getTotalStorageUsedBytes()
-        val formattedSize = Formatter.formatShortFileSize(this, bytesUsed)
-        val repoPath = storageManager.repositoriesDir.absolutePath
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_storage_title)
-            .setMessage("Total Storage Used: $formattedSize\n\nRepository Directory:\n$repoPath\n\nGitHub Online Database Link:\n${settingsManager.githubUrl}")
-            .setPositiveButton("OK", null)
-            .setNeutralButton("Clear Repositories") { _, _ ->
-                storageManager.repositoriesDir.deleteRecursively()
-                storageManager.repositoriesDir.mkdirs()
-                Toast.makeText(this, "Downloaded repositories cleared", Toast.LENGTH_SHORT).show()
-            }
-            .show()
-    }
-
     private fun showPerformanceSettingsDialog() {
         val items = arrayOf("Low Power Mode (Battery Saver)", "Hardware Acceleration (NPU / GPU)")
         val checkedItems = booleanArrayOf(
@@ -115,32 +100,6 @@ class SettingsActivity : AppCompatActivity() {
             .setMultiChoiceItems(items, checkedItems) { _, which, isChecked ->
                 if (which == 0) settingsManager.isLowPowerModeEnabled = isChecked
                 if (which == 1) settingsManager.isHardwareAccelEnabled = isChecked
-            }
-            .setPositiveButton("Done", null)
-            .show()
-    }
-
-    private fun showLibrarySettingsDialog() {
-        val items = arrayOf("Auto-Index Downloaded Repositories")
-        val checkedItems = booleanArrayOf(settingsManager.isAutoIndexEnabled)
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_library_title)
-            .setMultiChoiceItems(items, checkedItems) { _, _, isChecked ->
-                settingsManager.isAutoIndexEnabled = isChecked
-            }
-            .setPositiveButton("Done", null)
-            .show()
-    }
-
-    private fun showPrivacySettingsDialog() {
-        val items = arrayOf("Strict Offline Mode (Block External Connections)")
-        val checkedItems = booleanArrayOf(settingsManager.isStrictOfflineModeEnabled)
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.setting_privacy_title)
-            .setMultiChoiceItems(items, checkedItems) { _, _, isChecked ->
-                settingsManager.isStrictOfflineModeEnabled = isChecked
             }
             .setPositiveButton("Done", null)
             .show()
@@ -266,6 +225,7 @@ class SettingsActivity : AppCompatActivity() {
             findViewById<MaterialCardView>(R.id.card_storage_settings),
             findViewById<MaterialCardView>(R.id.card_performance_settings),
             findViewById<MaterialCardView>(R.id.card_library_settings),
+            findViewById<MaterialCardView>(R.id.card_import_settings),
             findViewById<MaterialCardView>(R.id.card_privacy_settings),
             findViewById<MaterialCardView>(R.id.card_display_settings),
             findViewById<MaterialCardView>(R.id.card_about_app),
@@ -281,6 +241,7 @@ class SettingsActivity : AppCompatActivity() {
             findViewById<ImageView>(R.id.iv_storage_icon),
             findViewById<ImageView>(R.id.iv_performance_icon),
             findViewById<ImageView>(R.id.iv_library_icon),
+            findViewById<ImageView>(R.id.iv_import_icon),
             findViewById<ImageView>(R.id.iv_privacy_icon),
             findViewById<ImageView>(R.id.iv_display_icon),
             findViewById<ImageView>(R.id.iv_about_icon),
@@ -295,6 +256,7 @@ class SettingsActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tv_storage_title),
             findViewById<TextView>(R.id.tv_performance_title),
             findViewById<TextView>(R.id.tv_library_title),
+            findViewById<TextView>(R.id.tv_import_title),
             findViewById<TextView>(R.id.tv_privacy_title),
             findViewById<TextView>(R.id.tv_display_title),
             findViewById<TextView>(R.id.tv_about_title),

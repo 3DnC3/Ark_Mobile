@@ -175,8 +175,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Keeps the cropped banner and the eight original tiles at the same
-     * aspect as the source graphic, and shrinks that column if the screen is short.
+     * Keeps the square home mark at the original header height and the eight
+     * tiles at the same aspect as the source graphic. Shrinks that column if the screen is short.
      */
     private fun sizeHome() {
         val root = findViewById<View>(R.id.root_scroll_view)
@@ -213,17 +213,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         val bannerLp = banner.layoutParams as LinearLayout.LayoutParams
-        val bannerChanged = bannerLp.width != contentW ||
+        val bannerW = sized.bannerH
+        val bannerSide = ((availW - bannerW) / 2).coerceAtLeast(0)
+        val bannerChanged = bannerLp.width != bannerW ||
             bannerLp.height != sized.bannerH ||
             bannerLp.topMargin != topGap ||
-            bannerLp.marginStart != ((availW - contentW) / 2).coerceAtLeast(0)
+            bannerLp.marginStart != bannerSide
         if (bannerChanged) {
-            val side = ((availW - contentW) / 2).coerceAtLeast(0)
-            bannerLp.width = contentW
+            bannerLp.width = bannerW
             bannerLp.height = sized.bannerH
             bannerLp.topMargin = topGap
-            bannerLp.marginStart = side
-            bannerLp.marginEnd = (availW - contentW - side).coerceAtLeast(0)
+            bannerLp.marginStart = bannerSide
+            bannerLp.marginEnd = (availW - bannerW - bannerSide).coerceAtLeast(0)
             banner.layoutParams = bannerLp
         }
 

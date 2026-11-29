@@ -173,6 +173,52 @@ object LibraryCatalog {
         }
     }
 
+    /**
+     * Points catalog rows that lived under [from] at [to] after a move or rename.
+     * Rows that land outside [libraryDir] are dropped. A missing catalog is left alone.
+     */
+    fun rewriteMoved(catalogFile: File, libraryDir: File, from: File, to: File): String? = synchronized(lock) {
+        if (!catalogFile.isFile) return@synchronized null
+        val root = libraryDir.canonicalFile
+        val source = from.canonicalFile
+        val destination = to.canonicalFile
+        val existing = try {
+            read(catalogFile)
+        } catch (e: Exception) {
+            return@synchronized "The item moved, but the library catalog could not be read."
+        }
+        var changed = false
+        val updated = existing.mapNotNull { entry ->
+            val located = resolve(root, entry.relativePath).canonicalFile
+            if (located != source && !LibraryPaths.isInside(source, located)) return@mapNotNull entry
+            changed = true
+            val relocated = if (located == source) {
+                destination
+            } else {
+                File(destination, located.relativeTo(source).path)
+            }
+            if (relocated != root && !LibraryPaths.isInside(root, relocated)) return@mapNotNull null
+            val relative = relocated.relativeTo(root).path.replace('/', '\\')
+            entry.copy(
+                filename = relocated.name,
+                relativePath = relative,
+                category = LibraryPaths.categoryId(relative) ?: entry.category,
+            )
+        }
+        if (!changed) return@synchronized null
+        return@synchronized try {
+            writeAtomically(catalogFile, updated)
+            null
+        } catch (e: Exception) {
+            "The item moved, but the library catalog could not be updated."
+        }
+    }
+
+    private fun resolve(libraryDir: File, relativePath: String): File {
+        val parts = relativePath.split('\\', '/').filter { it.isNotBlank() }
+        return parts.fold(libraryDir) { parent, name -> File(parent, name) }
+    }
+
     fun writeAtomically(catalogFile: File, entries: List<CatalogEntry>) {
         catalogFile.parentFile?.mkdirs()
         val tmp = File(catalogFile.parentFile, catalogFile.name + ".tmp")
