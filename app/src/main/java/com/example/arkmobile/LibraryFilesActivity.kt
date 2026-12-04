@@ -236,12 +236,12 @@ class LibraryFilesActivity : AppCompatActivity() {
     }
 
     private fun filterOptions(): List<ListOption> {
-        return listOf(
-            ListOption(LibraryFileQuery.FILTER_ALL, getString(R.string.library_category_all)),
-            ListOption(LibraryFileQuery.FILTER_DOCUMENTS, getString(R.string.library_branch_documents)),
-            ListOption(LibraryFileQuery.FILTER_ZIM, getString(R.string.library_branch_zim)),
-            ListOption(LibraryFileQuery.FILTER_MAPS, getString(R.string.library_branch_maps)),
-        ) + LibraryPaths.categoryLabels.map { (id, label) -> ListOption(id, label) }
+        return LibraryFileQuery.filterChoices().map { id -> ListOption(id, filterLabel(id)) }
+    }
+
+    private fun filterLabel(id: String): String {
+        LibraryPaths.categoryLabels.firstOrNull { it.first == id }?.second?.let { return it }
+        return getString(LibraryFileQuery.filterLabelRes(id))
     }
 
     private fun sortOptions(): List<ListOption> {

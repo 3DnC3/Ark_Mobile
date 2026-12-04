@@ -23,6 +23,7 @@ import com.example.arkmobile.importing.ImportActivity
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.DownloadCenterActivity
 import com.example.arkmobile.library.LibraryFileIndex
+import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryFileVisibility
 import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryPaths
@@ -65,8 +66,9 @@ class LibraryActivity : AppCompatActivity() {
             if (files.isNotEmpty()) confirmDelete(files)
         }
 
-        val choices = listOf(LibraryCategoryOption("", getString(R.string.library_category_all))) +
-            LibraryPaths.categoryLabels.map { (id, label) -> LibraryCategoryOption(id, label) }
+        val choices = LibraryFileQuery.filterChoices().map { id ->
+            LibraryCategoryOption(id, filterLabel(id))
+        }
         val categories = ArrayAdapter(
             this,
             R.layout.item_category_spinner,
@@ -90,30 +92,29 @@ class LibraryActivity : AppCompatActivity() {
         if (::storageManager.isInitialized) loadRepositories()
     }
 
-    private fun selectedCategoryId(): String {
+    private fun selectedFilter(): LibraryCategoryOption {
         val spinner = findViewById<Spinner>(R.id.spinner_library_category)
-        return (spinner.selectedItem as? LibraryCategoryOption)?.id.orEmpty()
+        return spinner.selectedItem as? LibraryCategoryOption
+            ?: LibraryCategoryOption(LibraryFileQuery.FILTER_ALL, getString(R.string.library_category_all))
     }
 
     private fun loadRepositories() {
-        val categoryId = selectedCategoryId()
-        val allFiles = (if (categoryId.isBlank()) {
-            storageManager.getDownloadedFiles()
-        } else {
-            LibraryPaths.filesInCategory(storageManager.libraryDir, categoryId)
-        }).filter { file ->
-            LibraryFileVisibility.isUserContent(storageManager.libraryDir, file)
-        }.sortedBy { it.name.lowercase() }
+        val filter = selectedFilter()
+        val allFiles = LibraryFileQuery.listed(storageManager.getDownloadedFiles())
+            .filter { file ->
+                LibraryFileVisibility.isUserContent(storageManager.libraryDir, file) &&
+                    LibraryFileQuery.matchesFilter(storageManager.libraryDir, file, filter.id)
+            }
+            .sortedBy { it.name.lowercase() }
         val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
         val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
         val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
         val emptySubtitle = findViewById<TextView>(R.id.tv_empty_subtitle)
-        if (categoryId.isBlank()) {
+        if (filter.id.isEmpty()) {
             emptyTitle.setText(R.string.empty_library_title)
             emptySubtitle.setText(R.string.empty_library_subtitle)
         } else {
-            val label = LibraryPaths.categoryLabels.firstOrNull { it.first == categoryId }?.second ?: categoryId
-            emptyTitle.text = getString(R.string.library_empty_category, label)
+            emptyTitle.text = getString(R.string.library_empty_category, filter.label)
             emptySubtitle.setText(R.string.library_empty_category_subtitle)
         }
 
@@ -235,6 +236,11 @@ class LibraryActivity : AppCompatActivity() {
         btnImportDoc.strokeColor = ColorStateList.valueOf(accentColor)
 
         ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
+    }
+
+    private fun filterLabel(id: String): String {
+        LibraryPaths.categoryLabels.firstOrNull { it.first == id }?.second?.let { return it }
+        return getString(LibraryFileQuery.filterLabelRes(id))
     }
 
     private data class LibraryCategoryOption(val id: String, val label: String) {

@@ -281,6 +281,7 @@
     <string name="library_branch_documents">Documents</string>
     <string name="library_branch_zim">ZIM archives</string>
     <string name="library_branch_maps">Maps</string>
+    <string name="library_filter_uncategorized">Uncategorized</string>
     <string name="library_file_location">%1$s · %2$s</string>
     <string name="download_start">Download</string>
     <string name="download_cancel">Cancel</string>

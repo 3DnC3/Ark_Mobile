@@ -49,16 +49,11 @@ class SettingsManager(context: Context) {
         get() = prefs.getBoolean(KEY_IMPORT_OPEN_SINGLE, false)
         set(value) = prefs.edit().putBoolean(KEY_IMPORT_OPEN_SINGLE, value).apply()
 
-    /** Empty shows every downloaded file. Otherwise a branch filter or a category folder id. */
+    /** Empty shows every downloaded file. Otherwise a shared library filter id. */
     var libraryListFilter: String
         get() {
             val stored = prefs.getString(KEY_LIBRARY_FILTER, "").orEmpty()
-            val known = stored.isEmpty() ||
-                stored == LibraryFileQuery.FILTER_DOCUMENTS ||
-                stored == LibraryFileQuery.FILTER_ZIM ||
-                stored == LibraryFileQuery.FILTER_MAPS ||
-                stored in LibraryPaths.categoryLabels.map { it.first }
-            return if (known) stored else ""
+            return stored.takeIf { it in LibraryFileQuery.filterChoices() }.orEmpty()
         }
         set(value) = prefs.edit().putString(KEY_LIBRARY_FILTER, value).apply()
 
