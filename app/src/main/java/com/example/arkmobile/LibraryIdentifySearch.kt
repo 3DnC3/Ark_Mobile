@@ -1,6 +1,6 @@
 package com.example.arkmobile
 
-import kotlin.math.roundToInt
+import java.io.File
 
 /** One on-device label for a captured photo. Confidence is 0 to 1. */
 data class LabelScore(
@@ -24,17 +24,35 @@ data class IdentifyHit(
 )
 
 /**
- * Matches photo labels against offline library text and writes the field answer.
- * Edibility is quoted from the library. The matcher does not invent it.
+ * Matches photo labels or a typed description against offline library text.
+ * A result is a quoted passage. No passage means [COULD_NOT_IDENTIFY].
  */
 object LibraryIdentifySearch {
+
+    const val COULD_NOT_IDENTIFY =
+        "Could not identify. What do you see, or what name do you think it has?"
 
     private val genericLabels = setOf(
         "plant", "plants", "flower", "flowers", "petal", "petals",
         "leaf", "leaves", "tree", "trees", "grass", "sky", "cloud",
         "nature", "outdoor", "outdoors", "green", "vegetation", "flora",
         "garden", "soil", "ground", "field", "landscape", "sunlight",
-        "close-up", "macro", "food",
+        "close-up", "macro", "food", "vegetable", "vegetables", "fruit",
+        "fruits", "forest", "branch", "twig", "jungle", "prairie", "swamp",
+        "farm", "flowerpot", "trunk",
+    )
+
+    private val explanationSkip = setOf(
+        "the", "and", "for", "are", "but", "not", "you", "your", "this", "that",
+        "with", "from", "have", "has", "was", "were", "what", "how", "its",
+        "think", "thought", "looks", "look", "like", "maybe", "could", "would",
+        "should", "something", "please", "about", "into", "than", "then", "them",
+        "they", "there", "here", "where", "when", "which", "while", "because",
+        "just", "very", "really", "also", "can", "did", "does", "some", "kind",
+        "sort", "type", "around", "growing", "found", "seen", "called", "name",
+        "might", "photo", "picture", "image", "identify", "object", "thing",
+        "things", "one", "got", "get", "let", "know", "help", "want", "see",
+        "saw", "yes", "yeah", "dont",
     )
 
     private val avoidPattern = Regex(
@@ -44,111 +62,118 @@ object LibraryIdentifySearch {
         "(?i)edible|can be eaten|safe to eat|\\beaten\\b|\\beat\\b",
     )
 
+    /** The single highest-confidence specific label. Other guesses are not searched. */
     fun usefulLabels(labels: List<LabelScore>): List<String> {
-        return labels
-            .filter { it.confidence >= 0.5f && it.name.length >= 3 }
-            .map { it.name.trim() }
-            .filter { it.lowercase() !in genericLabels }
-            .distinctBy { it.lowercase() }
-            .take(5)
+        val top = labels.maxByOrNull { it.confidence } ?: return emptyList()
+        val name = top.name.trim()
+        if (top.confidence < MAIN_OBJECT_CONFIDENCE || name.length < 3) return emptyList()
+        if (name.lowercase() in genericLabels) return emptyList()
+        return listOf(name)
     }
 
-    fun search(passages: List<LibraryPassage>, labels: List<String>, maxHits: Int = 3): List<IdentifyHit> {
+    /** One name or phrase from a person's description. Loose extra words are not searched. */
+    fun explanationTerms(text: String): List<String> {
+        val words = text.trim().split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 && it.lowercase() !in explanationSkip }
+        if (words.isEmpty()) return emptyList()
+        val specific = words.filter { it.lowercase() !in genericLabels }
+        if (specific.isEmpty()) return emptyList()
+        val phrase = if (words.size > 1) words.take(6).joinToString(" ") else specific.single()
+        return listOf(phrase)
+    }
+
+    /**
+     * Extracted document text, legacy sidecars, and txt or markdown filed in the library.
+     * Database files and the extracted-text folder itself are not walked.
+     */
+    fun textFiles(libraryDir: File, limit: Int = 80): List<File> {
+        if (!libraryDir.isDirectory || limit <= 0) return emptyList()
+        val found = mutableListOf<File>()
+        fun add(file: File) {
+            if (!file.isFile || file.length() == 0L || file.name.endsWith(".partial")) return
+            found += file
+        }
+        val extracted = File(libraryDir, "documents/extracted")
+        File(extracted, "by-id").listFiles()
+            ?.filter { it.extension.equals("txt", true) }
+            ?.sortedBy { it.name }
+            ?.forEach { add(it) }
+        extracted.listFiles()?.sortedBy { it.name }?.filter { it.name.endsWith(".extracted.txt") }?.forEach { add(it) }
+        libraryDir.walkTopDown()
+            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
+            .forEach { file ->
+                if (found.size >= limit) return@forEach
+                val ext = file.extension.lowercase()
+                if (file.isFile && (ext == "txt" || ext == "md" || ext == "markdown")) add(file)
+            }
+        return found.distinctBy { it.absolutePath }.take(limit)
+    }
+
+    fun search(passages: List<LibraryPassage>, labels: List<String>, maxHits: Int = 2): List<IdentifyHit> {
         if (labels.isEmpty()) return emptyList()
         return passages.mapNotNull { passage ->
-            val matched = labels.mapNotNull { label ->
-                findExcerpt(passage.text, label)?.let { label to it }
-            }
-            if (matched.isEmpty()) return@mapNotNull null
-            val excerpt = matched.maxBy { it.first.length }.second
-            val sentences = excerpt.split(Regex("(?<=[.!?])\\s+"))
+            val label = labels
+                .filter { isAbout(passage.sourceName, passage.text, it) }
+                .maxByOrNull { it.length }
+                ?: return@mapNotNull null
+            val sentences = sentencesContaining(passage.text, label).take(3)
+            if (sentences.isEmpty()) return@mapNotNull null
+            val titled = if (wordPattern(label).containsMatchIn(passage.sourceName)) 2 else 0
             IdentifyHit(
                 sourceName = displayName(passage.sourceName),
-                excerpt = excerpt,
+                excerpt = sentences.joinToString(" "),
                 eatNotes = sentences.filter { isEat(it) }.distinct().take(3),
                 avoidNotes = sentences.filter { isAvoid(it) }.distinct().take(3),
-                score = matched.size,
+                score = sentences.size + titled,
             )
         }.sortedByDescending { it.score }.take(maxHits)
     }
 
-    fun report(
-        labels: List<LabelScore>,
-        hits: List<IdentifyHit>,
-        libraryHasText: Boolean,
-        labelingFailed: Boolean,
-    ): String = buildString {
-        append("Identification\n\n")
-        if (labelingFailed || labels.isEmpty()) {
-            append("The on-device reader could not label this photo.\n")
-        } else {
-            append("Camera labels: ")
-            append(labels.joinToString(", ") { label ->
-                "${label.name} (${(label.confidence * 100f).roundToInt()}%)"
-            })
-            append(".\n")
-        }
-        append("\n")
-        if (!libraryHasText) {
-            append("The offline library has no extracted text to compare. Import a field guide, then identify again.\n\n")
-            append("Edibility is unknown. Do not eat it.")
-            return@buildString
-        }
-        val terms = usefulLabels(labels)
-        if (terms.isEmpty() && !labelingFailed && labels.isNotEmpty()) {
-            append("These labels are too general to match a species in the offline library.\n\n")
-            append("Edibility is unknown. Do not eat it.")
-            return@buildString
-        }
-        if (hits.isEmpty()) {
-            append("Nothing in the offline library matched ")
-            append(terms.joinToString(", ").ifBlank { "this photo" })
-            append(".\n\nEdibility is unknown. Do not eat it.")
-            return@buildString
-        }
-        append("Offline library\n")
-        for (hit in hits) {
-            append("\n")
-            append(hit.sourceName)
-            append("\n")
-            append(hit.excerpt)
-            append("\n")
-        }
-        append("\n")
-        val avoid = hits.flatMap { it.avoidNotes }.distinct()
-        val eat = hits.flatMap { it.eatNotes }.distinct()
-        when {
-            avoid.isNotEmpty() && eat.isNotEmpty() -> {
-                append("The library has both eat and avoid notes. Do not eat it until you can tell which note fits.\n")
-                append("Avoid: ")
-                append(avoid.joinToString(" "))
-                append("\nEat: ")
-                append(eat.joinToString(" "))
+    /**
+     * A long guide that merely mentions the object is not a match.
+     * The source name, two mentions, or a short passage that is itself about the object, is.
+     */
+    internal fun isAbout(sourceName: String, text: String, label: String): Boolean {
+        val mentioned = sentencesContaining(text, label)
+        val count = mentioned.sumOf { wordPattern(label).findAll(it).count() }
+        if (count == 0) return false
+        if (wordPattern(label).containsMatchIn(sourceName)) return true
+        if (count >= 2) return true
+        return text.length <= 500
+    }
+
+    /** The passages are the whole answer. An empty list is [COULD_NOT_IDENTIFY]. */
+    fun report(hits: List<IdentifyHit>): String {
+        if (hits.isEmpty()) return COULD_NOT_IDENTIFY
+        return buildString {
+            append("Offline library")
+            for (hit in hits) {
+                append("\n\n")
+                append(hit.sourceName)
+                append("\n")
+                append(hit.excerpt)
             }
-            avoid.isNotEmpty() -> {
-                append("Avoid. The library marks it as unsafe.\n")
-                append(avoid.joinToString("\n"))
-            }
-            eat.isNotEmpty() -> {
-                append("The library says it can be eaten:\n")
-                append(eat.joinToString("\n"))
-                append("\nMatch the whole guide to this photo before you eat any of it.")
-            }
-            else -> append("The library names a match and does not say whether it is edible or poisonous. Do not eat it.")
         }
     }
 
-    private fun findExcerpt(text: String, label: String): String? {
-        val pattern = Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(label) + "(?![\\p{L}\\p{N}])")
-        val match = pattern.find(text) ?: return null
-        val start = (match.range.first - 180).coerceAtLeast(0)
-        val end = (match.range.last + 1 + 280).coerceAtMost(text.length)
-        return text.substring(start, end).replace(Regex("\\s+"), " ").trim()
+    private fun wordPattern(label: String): Regex {
+        return Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(label) + "(?![\\p{L}\\p{N}])")
+    }
+
+    private fun sentencesContaining(text: String, label: String): List<String> {
+        val parts = text.split(Regex("(?<=[.!?])\\s+"))
+            .map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { it.isNotEmpty() }
+        val chunks = if (parts.isEmpty()) listOf(text.trim()) else parts
+        val pattern = wordPattern(label)
+        return chunks.filter { pattern.containsMatchIn(it) }
     }
 
     private fun isAvoid(sentence: String): Boolean = avoidPattern.containsMatchIn(sentence)
 
     private fun isEat(sentence: String): Boolean = !isAvoid(sentence) && eatPattern.containsMatchIn(sentence)
+
+    private const val MAIN_OBJECT_CONFIDENCE = 0.70f
 
     private fun displayName(fileName: String): String {
         return fileName

@@ -138,6 +138,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".library.ZimReaderActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".importing.ImportActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />
@@ -169,6 +175,11 @@
 
         <service
             android:name=".library.LibraryDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".map.ProtomapsDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

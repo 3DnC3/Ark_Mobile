@@ -8,6 +8,7 @@ import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
+import com.example.arkmobile.library.ZimArchive
 import com.example.arkmobile.document.DocumentContent
 import com.example.arkmobile.document.DocumentExtractionManager
 import com.example.arkmobile.document.FileType
@@ -24,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -50,6 +52,8 @@ class FileImportManager(context: Context) {
         try {
             val batchRepository = DocumentIndexRepository(appContext, storage.libraryDir)
             repository = batchRepository
+            ImportCategorization.installAndroidLog()
+            ImportCategorization.recoverPending(storage.libraryDir, RepositoryCategoryIndex(batchRepository))
             collector = launch(Dispatchers.Main.immediate) {
                 for (job in updates) onUpdate(job)
             }
@@ -91,6 +95,8 @@ class FileImportManager(context: Context) {
                     ImportDisposition.DOCUMENT ->
                         importDocument(index, uri, displayName, info.sizeBytes, sniff, repository, report)
                     ImportDisposition.MAP -> importMap(index, uri, displayName, sniff, report)
+                    ImportDisposition.ARCHIVE ->
+                        importArchive(index, uri, displayName, info.sizeBytes, sniff, report)
                     ImportDisposition.CORRUPT, ImportDisposition.UNSUPPORTED ->
                         failed(index, displayName, sniff.message)
                 }
@@ -184,14 +190,6 @@ class FileImportManager(context: Context) {
             val contentWithFinalSidecar = content.copy(sidecarPath = published.absolutePath)
             val summary = documentSummary(contentWithFinalSidecar)
             val preview = previewText(contentWithFinalSidecar)
-            val successJob = success(
-                index = index,
-                name = safeName,
-                kind = ImportKind.DOCUMENT,
-                outputPath = dest.absolutePath,
-                summary = summary,
-                preview = preview,
-            )
 
             // The existence check and rename are not atomic together on every Android filesystem.
             // The UUID-based name makes an unrelated collision exceptionally unlikely.
@@ -212,7 +210,37 @@ class FileImportManager(context: Context) {
             }
             extractionReady = true
             keepFile = true
-            return successJob
+            val filing = try {
+                ImportCategorization.categorizeImported(
+                    library = storage.libraryDir,
+                    documentId = indexedDocument.documentId,
+                    source = dest,
+                    extension = indexedDocument.extension,
+                    fullText = content.fullText,
+                    explicitCategory = activeCategory,
+                    index = RepositoryCategoryIndex(repository),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            }
+            val categoryLabel = if (filing.filed) {
+                LibraryPaths.categoryLabels.firstOrNull { it.first == filing.categoryId }?.second
+            } else {
+                null
+            }
+            val filedSummary = buildString {
+                append(summary)
+                if (categoryLabel != null) append(" · ").append(categoryLabel)
+                if (!filing.filed && !filing.note.isNullOrBlank()) append(" · ").append(filing.note)
+            }
+            return success(
+                index = index,
+                name = filing.file.name,
+                kind = ImportKind.DOCUMENT,
+                outputPath = filing.file.absolutePath,
+                summary = filedSummary,
+                preview = preview,
+            )
         } catch (e: CancellationException) {
             failureMessage = "Import cancelled."
             throw e
@@ -239,6 +267,125 @@ class FileImportManager(context: Context) {
                 }
             }
         }
+    }
+
+    private suspend fun importArchive(
+        index: Int,
+        uri: Uri,
+        displayName: String,
+        sizeBytes: Long,
+        sniff: SniffResult,
+        report: (ImportJob) -> Unit,
+    ): ImportJob {
+        val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
+        val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
+        if (activeCategory.isNotEmpty()) {
+            return copyArchive(index, uri, null, safeName, sizeBytes, extension, activeCategory, report)
+        }
+        val temp = File(appContext.cacheDir, "zim-import-${UUID.randomUUID()}.zim")
+        var ownsTemp = false
+        try {
+            ownsTemp = temp.createNewFile()
+            if (!ownsTemp) return failed(index, safeName, "Could not prepare $safeName.")
+            report(working(index, safeName, 10, "Copying $safeName"))
+            val copied = copyUri(uri, temp, sizeBytes) { percent ->
+                report(working(index, safeName, percent, "Copying $safeName"))
+            }
+            if (copied <= 0L) return failed(index, safeName, "$safeName is empty.")
+            coroutineContext.ensureActive()
+            report(working(index, safeName, 85, "Reading $safeName"))
+            val folderId = archiveFolder(temp, safeName)
+            return copyArchive(index, null, temp, safeName, copied, extension, folderId, report)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return failed(index, safeName, e.message ?: "Could not import $safeName.")
+        } finally {
+            if (ownsTemp) runCatching { temp.delete() }
+        }
+    }
+
+    /**
+     * Copies into the category folder. [folderId] empty uses Other Interests.
+     * The library file is created in its final folder. Nothing is renamed into place.
+     */
+    private suspend fun copyArchive(
+        index: Int,
+        uri: Uri?,
+        source: File?,
+        safeName: String,
+        sizeBytes: Long,
+        extension: String,
+        folderId: String,
+        report: (ImportJob) -> Unit,
+    ): ImportJob {
+        val directory = ImportPlacement.directory(storage.libraryDir, folderId, extension)
+            ?: return failed(index, safeName, "This file type cannot be stored.")
+        if (skipDuplicates() && File(directory, safeName).isFile) {
+            return skipped(index, safeName)
+        }
+        var dest = FileStreams.uniqueFile(directory, safeName)
+        var ownsDestination = false
+        var keepFile = false
+        return try {
+            while (!ownsDestination) {
+                ownsDestination = dest.createNewFile()
+                if (!ownsDestination) {
+                    dest = FileStreams.uniqueFile(directory, safeName)
+                }
+            }
+            report(working(index, safeName, 90, "Storing $safeName"))
+            val copied = when {
+                uri != null -> copyUri(uri, dest, sizeBytes) { percent ->
+                    report(working(index, safeName, percent, "Copying $safeName"))
+                }
+                source != null -> source.inputStream().use { input ->
+                    dest.outputStream().use { output -> FileStreams.copy(input, output) }
+                }
+                else -> 0L
+            }
+            if (copied <= 0L) {
+                failed(index, safeName, "$safeName is empty.")
+            } else {
+                keepFile = true
+                success(
+                    index = index,
+                    name = dest.name,
+                    kind = ImportKind.ARCHIVE,
+                    outputPath = dest.absolutePath,
+                    summary = archiveSummary(folderId),
+                    preview = "",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failed(index, safeName, e.message ?: "Could not import $safeName.")
+        } finally {
+            if (ownsDestination && !keepFile) {
+                runCatching { dest.delete() }
+            }
+        }
+    }
+
+    private fun archiveFolder(file: File, fileName: String): String {
+        return try {
+            ZimArchive.open(appContext, file).use { archive ->
+                ZimCategoryFiling.folderId("", fileName, ZimCategoryFiling.sample(archive))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ""
+        } catch (e: LinkageError) {
+            ""
+        }
+    }
+
+    private fun archiveSummary(folderId: String): String {
+        if (folderId.isEmpty()) return "ZIM archive"
+        val label = LibraryPaths.categoryLabels.firstOrNull { it.first == folderId }?.second
+        return if (label == null) "ZIM archive" else "ZIM archive · $label"
     }
 
     private suspend fun importMap(

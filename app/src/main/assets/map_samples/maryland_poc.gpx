@@ -84,4 +84,16 @@
       <trkpt lat="38.9786" lon="-76.4914"/>
     </trkseg>
   </trk>
+  <trk>
+    <name>Annapolis trail</name>
+    <layer>trails</layer>
+    <trkseg>
+      <trkpt lat="38.9800" lon="-76.5000"/>
+      <trkpt lat="38.9820" lon="-76.4940"/>
+    </trkseg>
+  </trk>
+  <wpt lat="38.9530" lon="-76.4480">
+    <name>Lee Airport</name>
+    <layer>airports</layer>
+  </wpt>
 </gpx>

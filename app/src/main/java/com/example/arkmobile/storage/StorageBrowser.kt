@@ -1,6 +1,6 @@
 package com.example.arkmobile.storage
 
-import com.example.arkmobile.importing.FileStreams
+import com.example.arkmobile.importing.MarkerDirectoryGuard
 import com.example.arkmobile.library.LibraryPaths
 import java.io.File
 
@@ -135,59 +135,109 @@ object StorageBrowser {
      * Copies or moves [source] into [destDir]. Returns the new file and an error.
      * The error is null when the transfer finished.
      */
-    fun transfer(source: File, destDir: File, roots: List<File>, move: Boolean): Pair<File?, String?> {
+    fun transfer(
+        source: File,
+        destDir: File,
+        roots: List<File>,
+        move: Boolean,
+        libraryRoot: File? = null,
+    ): Pair<File?, String?> {
         val problem = transferError(source, destDir, roots, move)
         if (problem != null) return null to problem
         val dest = uniqueChild(destDir, source.name, source.isDirectory)
-        if (move && source.renameTo(dest)) return dest to null
-        val copied = copyTree(source, dest)
-        if (copied != null) {
-            dest.deleteRecursively()
-            return null to copied
+        val blocked = markerRefusal(libraryRoot, source, dest)
+        if (blocked != null) return null to blocked
+        val library = libraryRoot ?: return null to MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+        val plan = MarkerDirectoryGuard.openPlan(library, source)
+        try {
+            if (plan.refusal != null) return null to plan.refusal
+            if (move && plan.rootDirectory) {
+                if (source.renameTo(dest)) return dest to null
+                if (plan.containsLink) return null to MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+            } else if (move) {
+                if (source.renameTo(dest)) return dest to null
+                if (plan.rootLink || plan.containsLink) return null to MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+            }
+            val copyBlocked = plan.copyRefusal()
+            if (copyBlocked != null) return null to copyBlocked
+            val copied = plan.copyInto(source, dest)
+            if (copied != null) {
+                MarkerDirectoryGuard.cleanupFailedCopy(library, dest)
+                return null to copied
+            }
+            if (move) {
+                // The copy read is finished. Close those descriptors before the
+                // path-based unlink; a later close is a no-op.
+                plan.close()
+                val removed = plan.deleteLexical()
+                if (removed != null) return dest to "Copied ${dest.name}, but the original is still there."
+            }
+            return dest to null
+        } finally {
+            plan.close()
         }
-        if (move) {
-            val removed = deleteTree(source, roots)
-            if (removed != null) return dest to "Copied ${dest.name}, but the original is still there."
-        }
-        return dest to null
     }
 
-    fun createFolder(parent: File, rawName: String, roots: List<File>): String? {
+    fun createFolder(parent: File, rawName: String, roots: List<File>, libraryRoot: File? = null): String? {
         val name = rawName.trim()
         if (!validName(name)) return "Use a name without slashes."
         if (containingRoot(parent, roots) == null || !parent.isDirectory) return "Choose a folder."
         val dir = File(parent, name)
         if (dir.exists()) return "That name is already used."
+        val blocked = markerRefusal(libraryRoot, dir)
+        if (blocked != null) return blocked
         if (!dir.mkdir()) return "The folder could not be created."
         return null
     }
 
-    fun rename(file: File, rawName: String, roots: List<File>): Pair<File?, String?> {
+    fun rename(file: File, rawName: String, roots: List<File>, libraryRoot: File? = null): Pair<File?, String?> {
         val name = rawName.trim()
         if (!validName(name)) return null to "Use a name without slashes."
         val source = canonicalOrNull(file) ?: return null to "That item could not be opened."
         if (containingRoot(source, roots) == null) return null to "That item is outside the open storage."
         if (roots.any { canonicalOrNull(it) == source }) return null to "Storage roots stay in place."
-        val parent = source.parentFile ?: return null to "That item could not be renamed."
+        val parent = file.parentFile ?: return null to "That item could not be renamed."
         val dest = File(parent, name)
-        if (canonicalOrNull(dest) == source || dest.path == source.path) return source to null
+        if (canonicalOrNull(dest) == source || dest.path == source.path) return file to null
         if (dest.exists()) return null to "That name is already used."
-        if (!source.renameTo(dest)) return null to "Could not rename ${source.name}."
+        val blocked = markerRefusal(libraryRoot, file, dest)
+        if (blocked != null) return null to blocked
+        val library = libraryRoot ?: return null to MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+        val inspection = MarkerDirectoryGuard.inspect(library, file)
+        if (inspection is MarkerDirectoryGuard.Inspection.Clear && inspection.directory) {
+            val plan = MarkerDirectoryGuard.openPlan(library, file)
+            try {
+                if (plan.refusal != null) return null to plan.refusal
+                if (!file.renameTo(dest)) return null to "Could not rename ${file.name}."
+                return dest to null
+            } finally {
+                plan.close()
+            }
+        }
+        if (!file.renameTo(dest)) return null to "Could not rename ${file.name}."
         return dest to null
     }
 
-    fun deleteTree(file: File, roots: List<File>): String? {
+    fun deleteTree(file: File, roots: List<File>, libraryRoot: File? = null): String? {
         val canonical = canonicalOrNull(file) ?: return "Could not delete ${file.name}."
         if (roots.any { canonicalOrNull(it) == canonical }) return "Storage roots stay in place."
         if (containingRoot(canonical, roots) == null) return "That item is outside the open storage."
-        if (canonical.isDirectory) {
-            val children = canonical.listFiles() ?: return "Could not open ${canonical.name}."
-            for (child in children) {
-                val error = deleteTree(child, roots)
-                if (error != null) return error
-            }
+        if (libraryRoot == null) return MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+        val plan = MarkerDirectoryGuard.openPlan(libraryRoot, file)
+        try {
+            if (plan.refusal != null) return plan.refusal
+            return plan.deleteLexical()
+        } finally {
+            plan.close()
         }
-        if (canonical.exists() && !canonical.delete()) return "Could not delete ${canonical.name}."
+    }
+
+    private fun markerRefusal(libraryRoot: File?, vararg files: File): String? {
+        if (libraryRoot == null) return MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+        for (file in files) {
+            val blocked = MarkerDirectoryGuard.refusal(libraryRoot, file)
+            if (blocked != null) return blocked
+        }
         return null
     }
 
@@ -203,29 +253,6 @@ object StorageBrowser {
             index += 1
         }
         return candidate
-    }
-
-    private fun copyTree(source: File, dest: File): String? {
-        if (source.isDirectory) {
-            if (!dest.mkdirs() && !dest.isDirectory) return "Could not create ${dest.name}."
-            val children = source.listFiles() ?: return "Could not open ${source.name}."
-            for (child in children) {
-                val error = copyTree(child, File(dest, child.name))
-                if (error != null) return error
-            }
-            return null
-        }
-        return try {
-            dest.parentFile?.mkdirs()
-            source.inputStream().use { input ->
-                dest.outputStream().use { output ->
-                    FileStreams.copy(input, output)
-                }
-            }
-            if (dest.isFile) null else "Could not copy ${source.name}."
-        } catch (e: Exception) {
-            "Could not copy ${source.name}."
-        }
     }
 
     private fun canonicalOrNull(file: File): File? = try {

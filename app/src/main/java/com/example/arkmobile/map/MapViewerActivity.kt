@@ -1,28 +1,30 @@
 package com.example.arkmobile.map
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.net.Uri
+import android.location.LocationRequest
 import android.os.Build
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -33,9 +35,23 @@ import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
-import com.example.arkmobile.importing.ImportActivity
+import com.example.arkmobile.library.LibraryDownloadService
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,13 +61,18 @@ class MapViewerActivity : AppCompatActivity() {
 
     private lateinit var mapManager: OfflineMapManager
     private lateinit var memoryRepository: MapMemoryRepository
-    private lateinit var tacticalMapView: TacticalMapView
     private var isRedFilterActive = false
-    private var rasterReader: MbTilesReader? = null
-    private var mbZoom: Int? = null
     private var openMapFile: File? = null
     private var regions: List<MapRegion> = emptyList()
-    private val visibleLayers = MapLayer.entries.toMutableSet()
+    private val styleLayers = listOf(
+        MapLayer.STREETS to ProtomapsStyle.STREETS,
+        MapLayer.TRAILS to ProtomapsStyle.TRAILS,
+        MapLayer.RAILROAD to ProtomapsStyle.RAIL,
+        MapLayer.WATERWAYS to ProtomapsStyle.WATER,
+        MapLayer.BUILDINGS to ProtomapsStyle.BUILDINGS,
+        MapLayer.NAMES to ProtomapsStyle.NAMES,
+    )
+    private val visibleLayers = styleLayers.map { it.first }.toMutableSet()
     private val regionOrder = compareByDescending<MapRegion> { it.poc }
         .thenBy { region ->
             when (region.kind) {
@@ -61,17 +82,34 @@ class MapViewerActivity : AppCompatActivity() {
             }
         }
         .thenBy { it.name }
-    private var gpsCancel: CancellationSignal? = null
     private var gpsListener: LocationListener? = null
+    private var gpsUse = 0
+    private var gpsWait = GpsWait.NONE
+    private var gpsRespectPan = false
+    private var gpsAnnounce = true
+    private var centerOnNextFix = false
+    private var openingPlaced = false
+    private var userMovedMap = false
+    private var mapView: MapView? = null
+    private var maplibreMap: MapLibreMap? = null
+    private var pendingArchive: File? = null
+    private var downloadSeen = 0L
+    private var archiveLat = 39.8
+    private var archiveLon = -98.6
+    private var archiveZoom = 3.5
 
     private val locationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) captureGpsPin() else showDetails(getString(R.string.map_gps_permission))
+        val centering = centerOnNextFix
+        centerOnNextFix = false
+        if (!granted) {
+            if (centering) centerOnMiddle(getString(R.string.map_start_middle))
+            else showDetails(getString(R.string.map_gps_permission))
+            return@registerForActivityResult
+        }
+        if (centering) requestGpsCenter(respectPan = true) else captureGpsPin()
     }
-
-    @Volatile
-    private var loadGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,10 +119,20 @@ class MapViewerActivity : AppCompatActivity() {
         memoryRepository = MapMemoryRepository(applicationContext)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
 
-        setupUI()
+        setupUI(savedInstanceState)
         applyThemeColors()
         reloadPins()
         loadRegions()
+        lifecycleScope.launch {
+            ProtomapsDownloads.state.collect { update ->
+                when (update) {
+                    ProtomapsDownloadState.Idle -> Unit
+                    is ProtomapsDownloadState.Running -> showDownloadProgress(update)
+                    is ProtomapsDownloadState.Ready -> onDownloadReady(update)
+                    is ProtomapsDownloadState.Failed -> onDownloadFailed(update)
+                }
+            }
+        }
 
         val requested = intent.getStringExtra(EXTRA_MAP_PATH)
         if (requested != null) {
@@ -94,218 +142,253 @@ class MapViewerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        mapView?.onStart()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView?.onResume()
+    }
+
+    override fun onPause() {
+        mapView?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        stopGpsUpdates()
+        mapView?.onStop()
+        super.onStop()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        mapView?.onLowMemory()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapView?.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
         stopGpsUpdates()
-        loadGeneration += 1
-        val reader = rasterReader
-        rasterReader = null
-        reader?.close()
+        mapView?.onDestroy()
+        mapView = null
         if (::memoryRepository.isInitialized) memoryRepository.close()
         super.onDestroy()
     }
 
-    private fun setupUI() {
+    private fun setupUI(savedInstanceState: Bundle?) {
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
-        findViewById<MaterialButton>(R.id.btn_import_map).setOnClickListener {
-            startActivity(ImportActivity.createIntent(this, isRedFilterActive))
-        }
+        findViewById<MaterialButton>(R.id.btn_import_map).setOnClickListener { showDownloadDialog() }
 
-        val container = findViewById<FrameLayout>(R.id.map_container)
-        tacticalMapView = TacticalMapView(this)
-        container.addView(
-            tacticalMapView,
+        MapLibre.getInstance(this)
+        val options = MapLibreMapOptions.createFromAttributes(this)
+            .textureMode(true)
+            .compassEnabled(false)
+            .logoEnabled(false)
+            .attributionEnabled(false)
+            .foregroundLoadColor(0xFF1C1A17.toInt())
+        val map = MapView(this, options)
+        findViewById<FrameLayout>(R.id.map_container).addView(
+            map,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        map.onCreate(savedInstanceState)
+        mapView = map
+        map.getMapAsync { ready -> onMapReady(ready) }
 
         findViewById<MaterialButton>(R.id.btn_zoom_in).setOnClickListener { zoom(1) }
         findViewById<MaterialButton>(R.id.btn_zoom_out).setOnClickListener { zoom(-1) }
+        findViewById<MaterialButton>(R.id.btn_map_locate).setOnClickListener { onLocate() }
         findViewById<MaterialButton>(R.id.btn_map_layers).setOnClickListener { showLayerDialog() }
         findViewById<MaterialButton>(R.id.btn_map_memory).setOnClickListener { showMemoryDialog() }
         findViewById<MaterialButton>(R.id.btn_map_gps).setOnClickListener { onGpsPin() }
-        findViewById<MaterialButton>(R.id.btn_map_regions).setOnClickListener { showRegionsDialog() }
         findViewById<MaterialButton>(R.id.btn_map_remove).setOnClickListener { confirmRemoveMap() }
-        tacticalMapView.setVisibleLayers(visibleLayers)
-        tacticalMapView.setOnMapTapListener { point ->
-            showDetails(getString(R.string.map_tap_coordinates, point.latitude, point.longitude))
-            showPinEditor(
-                existing = null,
-                latitude = point.latitude,
-                longitude = point.longitude,
-                source = MapMemoryPin.SOURCE_MAP_TAP,
-                accuracy = null,
-            )
-        }
         updateRemoveButton()
     }
 
-    private fun zoom(direction: Int) {
-        val reader = rasterReader
-        val current = mbZoom
-        if (reader != null && current != null) {
-            val next = (current + direction).coerceIn(reader.info.minZoom, reader.info.maxZoom)
-            if (next != current) {
-                mbZoom = next
-                showRaster(reader, next)
+    private fun onMapReady(ready: MapLibreMap) {
+        maplibreMap = ready
+        ready.uiSettings.setCompassEnabled(false)
+        ready.uiSettings.isLogoEnabled = false
+        ready.uiSettings.isAttributionEnabled = false
+        ready.addOnCameraMoveStartedListener { reason ->
+            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                userMovedMap = true
             }
+        }
+        ready.addOnMapClickListener { latLng ->
+            showDetails(getString(R.string.map_tap_coordinates, latLng.latitude, latLng.longitude))
+            showPinEditor(
+                existing = null,
+                latitude = latLng.latitude,
+                longitude = latLng.longitude,
+                source = MapMemoryPin.SOURCE_MAP_TAP,
+                accuracy = null,
+            )
+            true
+        }
+        val archive = pendingArchive
+        if (archive != null && archive.isFile) applyArchive(ready, archive) else applyEmpty(ready)
+    }
+
+    private fun zoom(direction: Int) {
+        val map = maplibreMap ?: return
+        val update = if (direction > 0) CameraUpdateFactory.zoomIn() else CameraUpdateFactory.zoomOut()
+        map.animateCamera(update)
+    }
+
+    private fun centerCamera(latitude: Double, longitude: Double, zoom: Double?) {
+        val map = maplibreMap ?: return
+        val update = if (zoom == null) {
+            CameraUpdateFactory.newLatLng(LatLng(latitude, longitude))
+        } else {
+            CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), zoom)
+        }
+        map.animateCamera(update)
+    }
+
+    private fun applyEmpty(map: MapLibreMap) {
+        map.setStyle(Style.Builder().fromJson(ProtomapsStyle.empty())) {
+            reloadPins()
+            finishOpeningPlacement()
+        }
+    }
+
+    private fun applyArchive(map: MapLibreMap, file: File) {
+        rememberCenter(file)
+        findViewById<TextView>(R.id.tv_map_title).text = file.nameWithoutExtension
+        findViewById<TextView>(R.id.tv_map_subtitle).text = getString(R.string.map_credit)
+        map.setStyle(Style.Builder().fromJson(ProtomapsStyle.forFile(file))) {
+            reloadPins()
+            applyLayerVisibility()
+            finishOpeningPlacement()
+        }
+    }
+
+    private fun rememberCenter(file: File) {
+        val header = runCatching {
+            file.inputStream().use { input ->
+                val bytes = ByteArray(PmTiles.HEADER_BYTES)
+                val read = input.read(bytes)
+                if (read < PmTiles.HEADER_BYTES) error("short header")
+                PmTiles.readHeader(bytes)
+            }
+        }.getOrNull() ?: return
+        archiveLat = header.centerLat
+        archiveLon = header.centerLon
+        archiveZoom = header.centerZoom.toDouble().coerceIn(3.0, 12.0)
+    }
+
+    private fun applyLayerVisibility() {
+        val style = maplibreMap?.style ?: return
+        for ((layer, ids) in styleLayers) {
+            val shown = if (layer in visibleLayers) Property.VISIBLE else Property.NONE
+            for (id in ids) {
+                style.getLayer(id)?.setProperties(PropertyFactory.visibility(shown))
+            }
+        }
+    }
+
+    private fun openPmtiles(file: File) {
+        openingPlaced = false
+        userMovedMap = false
+        openMapFile = file
+        pendingArchive = file
+        updateRemoveButton()
+        rememberCenter(file)
+        val map = maplibreMap
+        if (map != null) applyArchive(map, file)
+    }
+
+    private fun showDownloadDialog() {
+        showRegionList(R.string.map_download_title) { region ->
+            onDownloadRegion(region)
+        }
+    }
+
+    private fun onDownloadRegion(region: MapRegion) {
+        val file = runCatching { ProtomapsFiles.destination(this, region.id) }.getOrNull()
+        if (file != null && file.isFile && file.length() > PmTiles.HEADER_BYTES) {
+            openPmtiles(file)
+            showDetails(getString(R.string.map_download_saved, region.name))
             return
         }
-        if (direction > 0) tacticalMapView.zoomIn() else tacticalMapView.zoomOut()
+        if (ProtomapsDownloads.state.value is ProtomapsDownloadState.Running) {
+            showDetails(getString(R.string.map_download_running))
+            return
+        }
+        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(region.name)
+            .setMessage(getString(R.string.map_download_confirm, region.name))
+            .setPositiveButton(R.string.map_region_download) { _, _ ->
+                ProtomapsDownloadService.start(this, region)
+                showDetails(getString(R.string.map_region_download_started, region.name))
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener { styleDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun showDownloadProgress(update: ProtomapsDownloadState.Running) {
+        val text = if (update.total > 0L) {
+            getString(
+                R.string.map_download_progress_bytes,
+                update.name,
+                update.stage,
+                LibraryDownloadService.formatBytes(update.written),
+                LibraryDownloadService.formatBytes(update.total),
+            )
+        } else {
+            getString(R.string.map_download_progress, update.name, update.stage)
+        }
+        showDetails(text)
+    }
+
+    private fun onDownloadReady(update: ProtomapsDownloadState.Ready) {
+        if (update.token == downloadSeen) return
+        downloadSeen = update.token
+        openPmtiles(update.file)
+        showDetails(getString(R.string.map_download_ready, update.file.nameWithoutExtension))
+    }
+
+    private fun onDownloadFailed(update: ProtomapsDownloadState.Failed) {
+        if (update.token == downloadSeen) return
+        downloadSeen = update.token
+        showDetails(getString(R.string.map_download_failed, update.message))
     }
 
     private fun loadDefaultOrFirstMap() {
-        val mapFiles = mapManager.getImportedMapFiles()
-        if (mapFiles.isEmpty()) {
+        val chosen = mapManager.getImportedMapFiles()
+            .filter { it.extension.equals("pmtiles", ignoreCase = true) && it.name.startsWith("protomaps-") }
+            .maxByOrNull { it.lastModified() }
+        if (chosen == null) {
             showDetails(getString(R.string.map_empty_hint))
             return
         }
-        openLocalMap(mapFiles[0])
+        openPmtiles(chosen)
     }
 
     private fun openLocalMap(file: File) {
         if (!file.isFile) {
             showDetails("Map file was not found: ${file.name}")
+            finishOpeningPlacement()
             return
         }
-        openMapFile = file
-        updateRemoveButton()
-        val type = MapFileType.fromExtension(file.extension)
-        loadMapFile(
-            MapMetadata(
-                title = file.nameWithoutExtension,
-                fileName = file.name,
-                fileType = type,
-                sizeBytes = file.length(),
-                uri = Uri.fromFile(file),
-            ),
-        )
-    }
-
-    private fun loadMapFile(meta: MapMetadata) {
-        findViewById<TextView>(R.id.tv_map_title).text = meta.title
-        findViewById<TextView>(R.id.tv_map_subtitle).text =
-            "Format: ${meta.fileType.displayName} (${meta.sizeBytes / 1024} KB)"
-
-        when (meta.fileType) {
-            MapFileType.MBTILES -> openMbTiles(File(meta.uri.path ?: ""))
-            MapFileType.GPX, MapFileType.KML -> openOverlay(meta)
-            else -> {
-                releaseRaster()
-                tacticalMapView.clearOverlay()
-                showDetails(
-                    "${meta.fileType.displayName} does not have a tested reader yet.\n" +
-                        "Tested map formats: MBTiles, GPX, and KML.",
-                )
-            }
+        if (file.extension.equals("pmtiles", ignoreCase = true)) {
+            openPmtiles(file)
+            return
         }
-    }
-
-    private fun openMbTiles(file: File) {
-        val generation = ++loadGeneration
-        tacticalMapView.clearOverlay()
-        lifecycleScope.launch {
-            val opened = withContext(Dispatchers.IO) { MbTilesReader.open(file) }
-            if (generation != loadGeneration) {
-                opened.getOrNull()?.close()
-                return@launch
-            }
-            val reader = opened.getOrElse { error ->
-                showDetails(error.message ?: "Could not open this MBTiles file.")
-                return@launch
-            }
-            rasterReader?.close()
-            rasterReader = reader
-            val info = reader.info
-            val zoom = (info.centerZoom ?: info.maxZoom).coerceIn(info.minZoom, info.maxZoom)
-            mbZoom = zoom
-            info.bounds?.let { tacticalMapView.setViewport(it, resetTransform = true) }
-            findViewById<TextView>(R.id.tv_map_title).text = info.name
-            if (!info.raster) {
-                tacticalMapView.clearRaster()
-                showDetails(
-                    rasterDetails(info, zoom) +
-                        "\n${info.format} tiles are not drawn. The database opened and its metadata is shown.",
-                )
-                return@launch
-            }
-            showRaster(reader, zoom)
-        }
-    }
-
-    private fun showRaster(reader: MbTilesReader, zoom: Int) {
-        val generation = loadGeneration
-        val info = reader.info
-        lifecycleScope.launch {
-            val tiles = withContext(Dispatchers.IO) {
-                val decoded = reader.loadRasterWindow(zoom)
-                if (generation != loadGeneration) {
-                    decoded.forEach { recycleQuiet(it.bitmap) }
-                    emptyList()
-                } else {
-                    decoded
-                }
-            }
-            if (generation != loadGeneration) {
-                tiles.forEach { recycleQuiet(it.bitmap) }
-                return@launch
-            }
-            tacticalMapView.setRasterTiles(tiles)
-            val note = if (tiles.isEmpty()) {
-                "\nDatabase opened, but no raster tile at this zoom could be decoded."
-            } else {
-                "\nShowing ${tiles.size} raster tile(s) at zoom $zoom."
-            }
-            showDetails(rasterDetails(info, zoom) + note)
-        }
-    }
-
-    private fun openOverlay(meta: MapMetadata) {
-        releaseRaster()
-        val file = File(meta.uri.path ?: "")
-        lifecycleScope.launch {
-            val result = mapManager.loadMapOverlay(file, meta.fileType)
-            val overlay = result.getOrElse { error ->
-                tacticalMapView.clearOverlay()
-                showDetails(error.message ?: "Could not read this map.")
-                return@launch
-            }
-            tacticalMapView.setOverlayData(overlay)
-            val bounds = overlay.boundingBox?.let { box ->
-                "Lat (${box.minLatitude.format(3)} to ${box.maxLatitude.format(3)}), " +
-                    "Lon (${box.minLongitude.format(3)} to ${box.maxLongitude.format(3)})"
-            } ?: "N/A"
-            val shortened = if (overlay.truncated) {
-                "\nThe track was shortened so it would not all be held in memory."
-            } else {
-                ""
-            }
-            showDetails(
-                "Active File: ${meta.fileName}\nBounds: $bounds\n" +
-                    "Waypoints: ${overlay.waypoints.size} | Tracks: ${overlay.tracks.size}$shortened",
-            )
-        }
-    }
-
-    private fun releaseRaster() {
-        loadGeneration += 1
-        mbZoom = null
-        val reader = rasterReader
-        rasterReader = null
-        reader?.close()
-        if (::tacticalMapView.isInitialized) {
-            tacticalMapView.clearRaster()
-        }
-    }
-
-    private fun rasterDetails(info: MbTilesInfo, zoom: Int): String {
-        val bounds = info.bounds?.let { box ->
-            "Lat ${box.minLatitude.format(3)} to ${box.maxLatitude.format(3)}, " +
-                "Lon ${box.minLongitude.format(3)} to ${box.maxLongitude.format(3)}"
-        } ?: "Bounds not set"
-        return "MBTiles: ${info.name}\nFormat: ${info.format}\n" +
-            "Zoom $zoom (${info.minZoom}-${info.maxZoom})\nTiles: ${info.tileCount}\n$bounds"
+        showDetails(getString(R.string.map_need_protomaps))
+        finishOpeningPlacement()
     }
 
     private fun showDetails(text: String) {
@@ -318,7 +401,7 @@ class MapViewerActivity : AppCompatActivity() {
         val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
         val cardStrokeColor = ContextCompat.getColor(this, R.color.card_stroke)
 
-        findViewById<LinearLayout>(R.id.root_map_layout).setBackgroundColor(bgColor)
+        findViewById<View>(R.id.root_map_layout).setBackgroundColor(bgColor)
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_map_title).setTextColor(accentColor)
@@ -327,10 +410,12 @@ class MapViewerActivity : AppCompatActivity() {
         btnImportMap.setTextColor(accentColor)
         btnImportMap.strokeColor = ColorStateList.valueOf(accentColor)
         val controlIds = intArrayOf(
+            R.id.btn_zoom_in,
+            R.id.btn_zoom_out,
+            R.id.btn_map_locate,
             R.id.btn_map_layers,
             R.id.btn_map_memory,
             R.id.btn_map_gps,
-            R.id.btn_map_regions,
             R.id.btn_map_remove,
         )
         for (id in controlIds) {
@@ -355,8 +440,26 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun reloadPins() {
-        if (!::tacticalMapView.isInitialized || !::memoryRepository.isInitialized) return
-        tacticalMapView.setMemoryPins(memoryRepository.getAllPins())
+        if (!::memoryRepository.isInitialized) return
+        val style = maplibreMap?.style ?: return
+        val features = memoryRepository.getAllPins().map { pin ->
+            Feature.fromGeometry(Point.fromLngLat(pin.longitude, pin.latitude))
+        }
+        val collection = FeatureCollection.fromFeatures(features)
+        val existing = style.getSource("memory-pins") as? GeoJsonSource
+        if (existing == null) {
+            style.addSource(GeoJsonSource("memory-pins", collection))
+            style.addLayer(
+                CircleLayer("memory-pins-layer", "memory-pins").withProperties(
+                    PropertyFactory.circleRadius(7f),
+                    PropertyFactory.circleColor("#E6A15C"),
+                    PropertyFactory.circleStrokeWidth(2f),
+                    PropertyFactory.circleStrokeColor("#1A1208"),
+                ),
+            )
+        } else {
+            existing.setGeoJson(collection)
+        }
     }
 
     private fun updateRemoveButton() {
@@ -366,16 +469,36 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun showLayerDialog() {
-        val labels = MapLayer.entries.map { getString(it.labelRes) }.toTypedArray()
-        val checked = MapLayer.entries.map { it in visibleLayers }.toBooleanArray()
+        val themed = ContextThemeWrapper(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+        val ink = ContextCompat.getColor(this, R.color.text_primary)
+        val accent = ContextCompat.getColor(this, R.color.amber_accent)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val column = LinearLayout(themed).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        column.addView(TextView(themed).apply {
+            text = getString(R.string.map_layer_note)
+            setTextColor(ink)
+            textSize = 14f
+            setPadding(0, 0, 0, pad / 2)
+        })
+        for ((layer, _) in styleLayers) {
+            column.addView(CheckBox(themed).apply {
+                text = getString(layer.labelRes)
+                isChecked = layer in visibleLayers
+                setTextColor(ink)
+                buttonTintList = ColorStateList.valueOf(accent)
+                setOnCheckedChangeListener { _, isChecked ->
+                    if (isChecked) visibleLayers += layer else visibleLayers -= layer
+                    applyLayerVisibility()
+                }
+            })
+        }
+        val scroll = ScrollView(themed).apply { addView(column) }
         val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(R.string.map_layers_title)
-            .setMessage(R.string.map_flow_disclaimer)
-            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                val layer = MapLayer.entries[which]
-                if (isChecked) visibleLayers += layer else visibleLayers -= layer
-                tacticalMapView.setVisibleLayers(visibleLayers)
-            }
+            .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)
             .create()
         dialog.setOnShowListener { styleDialog(dialog) }
@@ -424,7 +547,7 @@ class MapViewerActivity : AppCompatActivity() {
             .setTitle(pin.title)
             .setMessage(pinMessage(pin))
             .setPositiveButton(R.string.map_pin_center) { _, _ ->
-                tacticalMapView.centerOn(pin.latitude, pin.longitude)
+                centerCamera(pin.latitude, pin.longitude, 14.0)
             }
             .setNeutralButton(R.string.map_pin_edit) { _, _ ->
                 showPinEditor(pin, pin.latitude, pin.longitude, pin.source, pin.accuracyMeters)
@@ -516,8 +639,8 @@ class MapViewerActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 openMapFile = null
-                releaseRaster()
-                tacticalMapView.clearOverlay()
+                pendingArchive = null
+                maplibreMap?.let { applyEmpty(it) }
                 reloadPins()
                 updateRemoveButton()
                 showDetails(getString(R.string.map_remove_kept_pins))
@@ -529,11 +652,70 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun onGpsPin() {
+        centerOnNextFix = false
         if (!hasLocationPermission()) {
             locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             return
         }
         captureGpsPin()
+    }
+
+    private fun onLocate() {
+        userMovedMap = false
+        if (!gpsProviderOn()) {
+            centerOnMiddle(getString(R.string.map_start_middle))
+            return
+        }
+        if (!hasLocationPermission()) {
+            centerOnNextFix = true
+            locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            return
+        }
+        requestGpsCenter(respectPan = false)
+    }
+
+    private fun finishOpeningPlacement() {
+        if (openingPlaced || maplibreMap == null) return
+        openingPlaced = true
+        val announce = ProtomapsDownloads.state.value is ProtomapsDownloadState.Idle
+        if (!gpsProviderOn()) {
+            centerCamera(archiveLat, archiveLon, archiveZoom)
+            if (announce) showDetails(getString(R.string.map_start_middle))
+            return
+        }
+        if (!hasLocationPermission()) {
+            centerOnNextFix = true
+            locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            return
+        }
+        requestGpsCenter(respectPan = true, announce = announce)
+    }
+
+    private fun centerOnMiddle(message: String) {
+        centerCamera(archiveLat, archiveLon, archiveZoom)
+        showDetails(message)
+    }
+
+    private fun gpsProviderOn(): Boolean {
+        val manager = getSystemService(LocationManager::class.java) ?: return false
+        return runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+    }
+
+    private fun requestGpsCenter(respectPan: Boolean, announce: Boolean = true) {
+        val manager = getSystemService(LocationManager::class.java)
+        if (manager == null || !gpsProviderOn() || !hasLocationPermission()) {
+            centerCamera(archiveLat, archiveLon, archiveZoom)
+            if (announce) showDetails(getString(R.string.map_start_middle))
+            return
+        }
+        val last = lastKnownFix(manager, LocationManager.GPS_PROVIDER)
+        if (last != null && !(respectPan && userMovedMap)) {
+            centerCamera(last.latitude, last.longitude, 13.0)
+            if (announce) showDetails(getString(R.string.map_start_gps))
+            return
+        }
+        if (announce) showDetails(getString(R.string.map_gps_waiting))
+        listenForGps(GpsWait.CENTER, respectPan, announce)
     }
 
     private fun captureGpsPin() {
@@ -554,28 +736,73 @@ class MapViewerActivity : AppCompatActivity() {
             showDetails(getString(R.string.map_gps_unavailable))
             return
         }
-        val last = manager.getLastKnownLocation(provider)
+        val last = lastKnownFix(manager, provider)
         if (last != null) {
             offerGpsPin(last)
             return
         }
         showDetails(getString(R.string.map_gps_waiting))
-        stopGpsUpdates()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val cancel = CancellationSignal()
-            gpsCancel = cancel
-            manager.getCurrentLocation(provider, cancel, mainExecutor) { location ->
-                if (location == null) showDetails(getString(R.string.map_gps_unavailable))
-                else offerGpsPin(location)
-            }
-        } else {
-            val listener = LocationListener { location ->
-                stopGpsUpdates()
+        if (provider == LocationManager.GPS_PROVIDER) {
+            listenForGps(GpsWait.PIN, respectPan = false, announce = true)
+            return
+        }
+        listenForProvider(provider, GpsWait.PIN)
+    }
+
+    private fun listenForGps(wait: GpsWait, respectPan: Boolean, announce: Boolean) {
+        if (gpsWait != GpsWait.NONE) {
+            if (wait == GpsWait.PIN) gpsWait = GpsWait.PIN
+            gpsRespectPan = respectPan
+            gpsAnnounce = announce
+            return
+        }
+        listenForProvider(LocationManager.GPS_PROVIDER, wait, respectPan, announce)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun listenForProvider(
+        provider: String,
+        wait: GpsWait,
+        respectPan: Boolean = false,
+        announce: Boolean = true,
+    ) {
+        val manager = getSystemService(LocationManager::class.java) ?: return
+        gpsWait = wait
+        gpsRespectPan = respectPan
+        gpsAnnounce = announce
+        val use = gpsUse
+        val listener = LocationListener { location ->
+            if (use != gpsUse) return@LocationListener
+            val mode = gpsWait
+            val pan = gpsRespectPan
+            val say = gpsAnnounce
+            stopGpsUpdates()
+            if (mode == GpsWait.PIN) {
                 offerGpsPin(location)
+                return@LocationListener
             }
-            gpsListener = listener
-            @Suppress("DEPRECATION")
-            manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+            if (pan && userMovedMap) return@LocationListener
+            centerCamera(location.latitude, location.longitude, 13.0)
+            if (say) showDetails(getString(R.string.map_start_gps))
+        }
+        gpsListener = listener
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= 31 && provider == LocationManager.GPS_PROVIDER) {
+                val request = LocationRequest.Builder(1_000L)
+                    .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                    .setMinUpdateIntervalMillis(1_000L)
+                    .setMaxUpdates(1)
+                    .build()
+                manager.requestLocationUpdates(provider, request, mainExecutor, listener)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+            }
+        }.isSuccess
+        if (!started) {
+            gpsListener = null
+            gpsWait = GpsWait.NONE
+            if (announce) showDetails(getString(R.string.map_gps_unavailable))
         }
     }
 
@@ -590,12 +817,19 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun stopGpsUpdates() {
-        gpsCancel?.cancel()
-        gpsCancel = null
+        gpsUse += 1
+        gpsWait = GpsWait.NONE
         val listener = gpsListener ?: return
         gpsListener = null
         if (!hasLocationPermission()) return
         getSystemService(LocationManager::class.java)?.removeUpdates(listener)
+    }
+
+    private enum class GpsWait { NONE, CENTER, PIN }
+
+    @SuppressLint("MissingPermission")
+    private fun lastKnownFix(manager: LocationManager, provider: String): Location? {
+        return runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -604,7 +838,11 @@ class MapViewerActivity : AppCompatActivity() {
         return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun showRegionsDialog() {
+
+    private fun showRegionList(
+        titleRes: Int,
+        onPick: (MapRegion) -> Unit,
+    ) {
         ensureRegions { loaded ->
             val view = layoutInflater.inflate(R.layout.dialog_map_list, null)
             val search = view.findViewById<EditText>(R.id.edit_map_search)
@@ -614,15 +852,16 @@ class MapViewerActivity : AppCompatActivity() {
             fun render(query: String) {
                 val trimmed = query.trim()
                 shown = loaded.filter { region ->
-                    trimmed.isEmpty() ||
-                        region.name.contains(trimmed, ignoreCase = true) ||
-                        region.id.contains(trimmed, ignoreCase = true)
+                    region.kind != "multi" &&
+                        (trimmed.isEmpty() ||
+                            region.name.contains(trimmed, ignoreCase = true) ||
+                            region.id.contains(trimmed, ignoreCase = true))
                 }.sortedWith(regionOrder)
                 list.adapter = ArrayAdapter(
                     this,
                     R.layout.item_map_line,
                     android.R.id.text1,
-                    shown.map(::regionLine),
+                    shown.map { region -> downloadLine(region) },
                 )
                 val nothing = shown.isEmpty()
                 empty.visibility = if (nothing) View.VISIBLE else View.GONE
@@ -638,54 +877,17 @@ class MapViewerActivity : AppCompatActivity() {
             })
             render("")
             val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
-                .setTitle(R.string.map_regions_title)
+                .setTitle(titleRes)
                 .setView(view)
                 .setNegativeButton(android.R.string.cancel, null)
                 .create()
             list.setOnItemClickListener { _, _, position, _ ->
                 val region = shown.getOrNull(position) ?: return@setOnItemClickListener
                 dialog.dismiss()
-                onRegionChosen(region)
+                onPick(region)
             }
             dialog.setOnShowListener { styleDialog(dialog) }
             dialog.show()
-        }
-    }
-
-    private fun onRegionChosen(region: MapRegion) {
-        tacticalMapView.setViewport(region.bounds, resetTransform = true)
-        val canDownload = MapRegionDownloads.spec(region) != null
-        val message = regionMessage(region, canDownload)
-        showDetails(message)
-        val builder = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
-            .setTitle(region.name)
-            .setMessage(message)
-            .setNegativeButton(android.R.string.cancel, null)
-        if (!region.sampleAsset.isNullOrBlank()) {
-            builder.setPositiveButton(R.string.map_region_open_sample) { _, _ -> openRegionSample(region) }
-        }
-        if (canDownload) {
-            builder.setNeutralButton(R.string.map_region_download) { _, _ ->
-                if (MapRegionDownloads.start(this, region)) {
-                    showDetails(getString(R.string.map_region_download_started, region.name))
-                } else {
-                    showDetails(getString(R.string.map_region_no_url))
-                }
-            }
-        }
-        val dialog = builder.create()
-        dialog.setOnShowListener { styleDialog(dialog) }
-        dialog.show()
-    }
-
-    private fun openRegionSample(region: MapRegion) {
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { mapManager.installBundledSample(region) }
-            val file = result.getOrElse { error ->
-                showDetails(error.message ?: getString(R.string.map_region_sample_failed))
-                return@launch
-            }
-            openLocalMap(file)
         }
     }
 
@@ -708,22 +910,10 @@ class MapViewerActivity : AppCompatActivity() {
         return MapRegionCatalog.containingState(regions, latitude, longitude)?.id
     }
 
-    private fun regionMessage(region: MapRegion, canDownload: Boolean): String {
-        val bounds = region.bounds
-        val base = getString(
-            R.string.map_region_bounds,
-            bounds.minLatitude,
-            bounds.maxLatitude,
-            bounds.minLongitude,
-            bounds.maxLongitude,
-        )
-        if (canDownload || !region.sampleAsset.isNullOrBlank()) return base
-        return base + "\n" + getString(R.string.map_region_no_url)
-    }
-
-    private fun regionLine(region: MapRegion): String {
-        val badge = if (region.poc) getString(R.string.map_region_poc) else region.kind
-        return "${region.name}\n${region.id} · $badge"
+    private fun downloadLine(region: MapRegion): String {
+        val saved = runCatching { ProtomapsFiles.destination(this, region.id) }.getOrNull()
+        val mark = if (saved != null && saved.isFile && saved.length() > PmTiles.HEADER_BYTES) " · saved" else ""
+        return "${region.name}\n${region.id}$mark"
     }
 
     private fun pinLine(pin: MapMemoryPin): String {
@@ -760,7 +950,6 @@ class MapViewerActivity : AppCompatActivity() {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(ink)
     }
 
-    private fun Double.format(digits: Int): String = String.format("%.${digits}f", this)
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
@@ -773,8 +962,5 @@ class MapViewerActivity : AppCompatActivity() {
             }
         }
 
-        private fun recycleQuiet(bitmap: Bitmap) {
-            if (!bitmap.isRecycled) bitmap.recycle()
-        }
     }
 }

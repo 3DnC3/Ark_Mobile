@@ -1,8 +1,6 @@
 package com.example.arkmobile.map
 
-import kotlin.math.PI
-import kotlin.math.ln
-import kotlin.math.tan
+import com.example.arkmobile.library.JsonLite
 
 /**
  * MBTiles metadata and tile-index math. SQLite I/O stays in [MbTilesReader].
@@ -17,6 +15,8 @@ data class MbTilesInfo(
     val centerZoom: Int?,
     val tileCount: Long,
     val raster: Boolean,
+    val vector: Boolean,
+    val vectorLayers: List<String>,
     val legacySchema: Boolean,
 )
 
@@ -30,6 +30,12 @@ object MbTilesSql {
         "SELECT images.tile_data FROM map JOIN images ON images.tile_id = map.tile_id LIMIT 1"
     const val TILE =
         "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=? LIMIT 1"
+    const val COUNT_WINDOW =
+        "SELECT COUNT(*) FROM tiles WHERE zoom_level=? AND tile_column>=? AND tile_column<=? " +
+            "AND tile_row>=? AND tile_row<=?"
+    const val LEGACY_COUNT_WINDOW =
+        "SELECT COUNT(*) FROM map WHERE zoom_level=? AND tile_column>=? AND tile_column<=? " +
+            "AND tile_row>=? AND tile_row<=?"
     const val LEGACY_TILE =
         "SELECT images.tile_data FROM map JOIN images ON images.tile_id = map.tile_id " +
             "WHERE map.zoom_level=? AND map.tile_column=? AND map.tile_row=? LIMIT 1"
@@ -80,6 +86,7 @@ object MbTilesCatalog {
         val centerParts = values["center"]?.let { parseCenter(it) }
         val minZoom = values["minzoom"]?.toIntOrNull() ?: centerParts?.second ?: 0
         val maxZoom = values["maxzoom"]?.toIntOrNull() ?: minZoom
+        val raster = format == "png" || format == "jpg" || format == "jpeg" || format == "webp"
         return Result.success(
             MbTilesInfo(
                 name = values["name"]?.ifBlank { null } ?: "MBTiles",
@@ -90,10 +97,27 @@ object MbTilesCatalog {
                 center = centerParts?.first ?: bounds?.center,
                 centerZoom = centerParts?.second,
                 tileCount = tileCount,
-                raster = format == "png" || format == "jpg" || format == "jpeg" || format == "webp",
+                raster = raster,
+                vector = !raster && (format == "pbf" || format == "mvt"),
+                vectorLayers = vectorLayerNames(values),
                 legacySchema = legacy,
             ),
         )
+    }
+
+    /** Layer ids from the MBTiles `json` metadata, when the file lists them. */
+    fun vectorLayerNames(metadata: Map<String, String>): List<String> {
+        val json = metadata.entries.firstOrNull { it.key.equals("json", ignoreCase = true) }?.value
+            ?: return emptyList()
+        val root = try {
+            JsonLite.parse(json) as? Map<*, *>
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        val layers = root["vector_layers"] as? List<*> ?: return emptyList()
+        return layers.mapNotNull { layer ->
+            (layer as? Map<*, *>)?.get("id") as? String
+        }.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     fun parseBounds(raw: String): BoundingBoxData? {
@@ -115,25 +139,10 @@ object MbTilesCatalog {
         return GeoPointData(lat, lon) to zoom
     }
 
-    fun xyzRowToTms(row: Int, zoom: Int): Int {
-        val span = 1 shl zoom.coerceIn(0, 30)
-        return (span - 1 - row).coerceIn(0, span - 1)
-    }
+    fun xyzRowToTms(row: Int, zoom: Int): Int = WebMercator.xyzRowToTms(row, zoom)
 
-    fun tileXY(longitude: Double, latitude: Double, zoom: Int): Pair<Int, Int> {
-        val z = zoom.coerceIn(0, 22)
-        val n = 1 shl z
-        var x = kotlin.math.floor((longitude + 180.0) / 360.0 * n).toInt()
-        if (x >= n) x = n - 1
-        if (x < 0) x = 0
-        val clamped = latitude.coerceIn(-85.05112878, 85.05112878)
-        val latRad = clamped * PI / 180.0
-        val yFloat = (1.0 - ln(tan(latRad) + 1.0 / kotlin.math.cos(latRad)) / PI) / 2.0 * n
-        var y = kotlin.math.floor(yFloat).toInt()
-        if (y >= n) y = n - 1
-        if (y < 0) y = 0
-        return x to y
-    }
+    fun tileXY(longitude: Double, latitude: Double, zoom: Int): Pair<Int, Int> =
+        WebMercator.tileXY(longitude, latitude, zoom)
 
     fun sniffFormat(header: ByteArray?): String? {
         if (header == null || header.size < 3) return null

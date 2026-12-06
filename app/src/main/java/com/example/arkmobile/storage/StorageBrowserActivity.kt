@@ -33,9 +33,11 @@ import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.importing.MarkerDirectoryGuard
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryDownloadService
 import com.example.arkmobile.library.LibraryPaths
+import com.example.arkmobile.library.ZimReaderActivity
 import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -356,6 +358,10 @@ class StorageBrowserActivity : AppCompatActivity() {
             startActivity(MapViewerActivity.createIntent(this, isRedFilterActive, file.absolutePath))
             return
         }
+        if (file.extension.equals("zim", ignoreCase = true)) {
+            startActivity(ZimReaderActivity.createAbsoluteIntent(this, file.absolutePath, isRedFilterActive))
+            return
+        }
         try {
             val uri: Uri = FileProvider.getUriForFile(this, "$packageName.storageprovider", file)
             val mime = MimeTypeMap.getSingleton()
@@ -395,7 +401,8 @@ class StorageBrowserActivity : AppCompatActivity() {
         val parent = stack.lastOrNull() ?: return
         askName(getString(R.string.storage_new_folder), "") { name ->
             runStorage {
-                StorageBrowser.createFolder(parent, name, StorageLocations.roots(this))
+                val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+                StorageBrowser.createFolder(parent, name, StorageLocations.roots(this), library)
             }
         }
     }
@@ -408,10 +415,10 @@ class StorageBrowserActivity : AppCompatActivity() {
         }
         askName(getString(R.string.storage_rename), file.name) { name ->
             runStorage {
-                val library = libraryDir()
-                val block = library?.let { StorageMaintenance.catalogBlocks(it, listOf(file)) }
+                val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+                val block = StorageMaintenance.catalogBlocks(library, listOf(file))
                 if (block != null) return@runStorage block
-                val (dest, error) = StorageBrowser.rename(file, name, StorageLocations.roots(this))
+                val (dest, error) = StorageBrowser.rename(file, name, StorageLocations.roots(this), library)
                 if (error != null) return@runStorage error
                 if (library != null && dest != null) StorageMaintenance.noteMove(library, file, dest) else null
             }
@@ -455,11 +462,11 @@ class StorageBrowserActivity : AppCompatActivity() {
     private fun runTransfer(pending: Transfer, destDir: File) {
         runStorage {
             val roots = StorageLocations.roots(this)
-            val library = libraryDir()
-            val block = library?.let { StorageMaintenance.catalogBlocks(it, pending.files) }
+            val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
+            val block = StorageMaintenance.catalogBlocks(library, pending.files)
             if (block != null) return@runStorage block
             for (source in pending.files) {
-                val (dest, error) = StorageBrowser.transfer(source, destDir, roots, pending.move)
+                val (dest, error) = StorageBrowser.transfer(source, destDir, roots, pending.move, library)
                 if (error != null) return@runStorage error
                 if (pending.move && library != null && dest != null) {
                     val noted = StorageMaintenance.noteMove(library, source, dest)
@@ -484,33 +491,13 @@ class StorageBrowserActivity : AppCompatActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.library_delete_confirm) { _, _ ->
                 runStorage {
-                    val library = libraryDir()
+                    val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
                     val roots = StorageLocations.roots(this)
-                    val block = library?.let { StorageMaintenance.catalogBlocks(it, files) }
+                    val block = StorageMaintenance.catalogBlocks(library, files)
                     if (block != null) return@runStorage block
-                    val documentIndex = library?.let {
-                        DocumentIndexRepository(applicationContext, it)
-                    }
+                    val documentIndex = DocumentIndexRepository(applicationContext, library)
                     try {
-                        var kept = false
-                        for (file in files) {
-                            val error = if (library == null) {
-                                StorageBrowser.deleteTree(file, roots)
-                            } else {
-                                StorageMaintenance.deleteEntry(
-                                    library,
-                                    file,
-                                    roots,
-                                    requireNotNull(documentIndex),
-                                )
-                            }
-                            when (error) {
-                                null -> Unit
-                                StorageMaintenance.KEPT_CATALOG -> kept = true
-                                else -> return@runStorage error
-                            }
-                        }
-                        if (kept) StorageMaintenance.KEPT_CATALOG else null
+                        StorageMaintenance.deleteSelection(library, files, roots, documentIndex)
                     } finally {
                         documentIndex?.close()
                     }

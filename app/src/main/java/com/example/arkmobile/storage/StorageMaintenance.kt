@@ -1,11 +1,15 @@
 package com.example.arkmobile.storage
 
+import com.example.arkmobile.importing.MarkerDirectoryGuard
+import com.example.arkmobile.importing.TreePlan
+import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryCatalog
 import com.example.arkmobile.library.DocumentIndexRules
 import com.example.arkmobile.library.LibraryDocumentIndex
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
 import java.io.File
+import kotlinx.coroutines.CancellationException
 
 /**
  * Delete, move, and rename keep the library catalog in step when the item
@@ -39,39 +43,189 @@ object StorageMaintenance {
         }
     }
 
+    /**
+     * Inspects every selected path before the caller deletes anything.
+     * A directory includes its descendants. A non-directory includes its
+     * `.partial` sibling. The first refusal wins, and the rest are still
+     * inspected. Clear is not atomic with the later delete: getdents64 is not
+     * a snapshot, and the later [File.delete] is a separate path lookup.
+     */
+    fun preflightDelete(libraryDir: File, files: List<File>): String? {
+        var blocked: String? = null
+        for (file in files) {
+            val plan = MarkerDirectoryGuard.openPlan(libraryDir, file)
+            val refusal = try {
+                plan.refusal
+            } finally {
+                plan.close()
+            }
+            if (blocked == null) blocked = refusal
+        }
+        return blocked
+    }
+
     fun deleteEntry(
         libraryDir: File,
         file: File,
         roots: List<File>,
         documentIndex: LibraryDocumentIndex,
-    ): String? {
-        if (isCatalogFile(libraryDir, file)) return KEPT_CATALOG
-        if (file.isDirectory) {
-            val children = file.listFiles() ?: return "Could not open ${file.name}."
-            var kept = false
-            for (child in children) {
-                when (val error = deleteEntry(libraryDir, child, roots, documentIndex)) {
-                    null -> Unit
-                    KEPT_CATALOG -> kept = true
-                    else -> return error
+    ): String? = deleteSelection(libraryDir, listOf(file), roots, documentIndex)
+
+    /**
+     * Preflights every selected entry and its descendants, including catalog
+     * policy, before the first deletion. A refusal leaves the batch and the
+     * catalog unchanged. The later deletes are still separate path lookups.
+     * The extraction gate stays held from this preflight through the last mutation.
+     */
+    fun deleteSelection(
+        libraryDir: File,
+        files: List<File>,
+        roots: List<File>,
+        documentIndex: LibraryDocumentIndex,
+    ): String? = DocumentIndexRepository.withExtractionDeletion {
+        if (files.isEmpty()) return@withExtractionDeletion null
+        var blocked: String? = null
+        var kept = false
+        val indexed = LinkedHashMap<String, File>()
+        val snapshots = ArrayList<List<NodeSnapshot>>()
+        val plans = ArrayList<TreePlan>()
+        try {
+            for (file in files) {
+                if (isCatalogFile(libraryDir, file)) {
+                    kept = true
+                    continue
                 }
+                val gate = selectionGate(file, roots)
+                if (blocked == null) blocked = gate
+                val plan = MarkerDirectoryGuard.openPlan(libraryDir, file)
+                plans += plan
+                if (plan.refusal != null) {
+                    if (blocked == null) blocked = plan.refusal
+                    continue
+                }
+                val nodes = ArrayList<NodeSnapshot>(plan.entries.size)
+                for (node in plan.entries) {
+                    nodes += NodeSnapshot(node.file, node.directory, node.link, node.absent)
+                    if (node.absent || node.directory || node.link) continue
+                    if (isCatalogFile(libraryDir, node.file)) {
+                        kept = true
+                        continue
+                    }
+                    val recognized = try {
+                        indexedDocument(libraryDir, node.file, documentIndex)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (blocked == null) blocked = "The document index could not be read."
+                        continue
+                    }
+                    if (recognized) {
+                        if (indexed.putIfAbsent(node.file.path, node.file) == null) {
+                            val policy = LibraryFileIndex.deletionRefusal(
+                                libraryDir,
+                                listOf(node.file),
+                                documentIndex,
+                            )
+                            if (blocked == null) blocked = policy
+                        }
+                        continue
+                    }
+                    if (isManagedExtractionPath(libraryDir, node.file)) {
+                        if (blocked == null) {
+                            blocked = "Extracted-text sidecars are removed together with their document."
+                        }
+                        continue
+                    }
+                    if (indexedLibraryFile(libraryDir, node.file)) {
+                        if (indexed.putIfAbsent(node.file.path, node.file) == null) {
+                            val policy = LibraryFileIndex.deletionRefusal(
+                                libraryDir,
+                                listOf(node.file),
+                                documentIndex,
+                            )
+                            if (blocked == null) blocked = policy
+                        }
+                    }
+                }
+                snapshots += nodes
             }
-            if (kept) return KEPT_CATALOG
-        } else if (indexedDocument(libraryDir, file, documentIndex)) {
-            return LibraryFileIndex.delete(libraryDir, listOf(file), documentIndex)
-        } else if (isManagedExtractionPath(libraryDir, file)) {
-            return "Extracted-text sidecars are removed together with their document."
-        } else if (indexedLibraryFile(libraryDir, file)) {
-            return LibraryFileIndex.delete(libraryDir, listOf(file), documentIndex)
+            if (blocked != null) return@withExtractionDeletion blocked
+        } finally {
+            for (plan in plans) plan.close()
         }
-        return StorageBrowser.deleteTree(file, roots)
+
+        if (indexed.isNotEmpty()) {
+            // Catalog rows are removed before these files. A failure after that
+            // is returned as-is; nothing else in the batch is unlinked.
+            val error = LibraryFileIndex.delete(libraryDir, indexed.values.toList(), documentIndex)
+            if (error != null) return@withExtractionDeletion error
+        }
+        val skip = HashSet<String>()
+        for (file in indexed.values) {
+            skip.add(file.path)
+            val parent = file.parentFile ?: continue
+            skip.add(File(parent, file.name + ".partial").path)
+        }
+        for (nodes in snapshots) {
+            var planKept = false
+            for (node in nodes.asReversed()) {
+                if (node.absent || node.file.path in skip) continue
+                if (node.directory) {
+                    if (planKept) continue
+                    if (!node.file.delete()) return@withExtractionDeletion "Could not delete ${node.file.name}."
+                    continue
+                }
+                if (node.link) {
+                    if (!node.file.delete()) return@withExtractionDeletion "Could not delete ${node.file.name}."
+                    continue
+                }
+                if (isCatalogFile(libraryDir, node.file)) {
+                    planKept = true
+                    continue
+                }
+                if (!node.file.delete()) return@withExtractionDeletion "Could not delete ${node.file.name}."
+            }
+        }
+        return@withExtractionDeletion if (kept) KEPT_CATALOG else null
     }
 
     fun noteMove(libraryDir: File, from: File, to: File): String? {
+        val blocked = MarkerDirectoryGuard.refusal(libraryDir, from)
+            ?: MarkerDirectoryGuard.refusal(libraryDir, to)
+        if (blocked != null) return blocked
         val root = canonical(libraryDir) ?: return null
         val source = canonical(from) ?: return null
         if (source != root && !LibraryPaths.isInside(root, source)) return null
         return LibraryCatalog.rewriteMoved(LibraryFileIndex.catalogFile(root), root, source, to)
+    }
+
+    private class NodeSnapshot(
+        val file: File,
+        val directory: Boolean,
+        val link: Boolean,
+        val absent: Boolean,
+    )
+
+    private fun selectionGate(file: File, roots: List<File>): String? {
+        val canonical = try {
+            file.canonicalFile
+        } catch (e: Exception) {
+            null
+        } ?: return "Could not delete ${file.name}."
+        if (roots.any { root ->
+            val rootCanonical = try {
+                root.canonicalFile
+            } catch (e: Exception) {
+                null
+            }
+            rootCanonical == canonical
+        }) {
+            return "Storage roots stay in place."
+        }
+        if (StorageBrowser.containingRoot(file, roots) == null) {
+            return "That item is outside the open storage."
+        }
+        return null
     }
 
     private fun indexedDocument(

@@ -243,6 +243,10 @@ class ImportReadersTest {
             ImportDisposition.UNSUPPORTED,
             ImportSniffer.classify("archive.zip", byteArrayOf(0x50, 0x4B, 0x03, 0x04)).disposition,
         )
+        val zim = ImportSniffer.classify("notes.zim", byteArrayOf(0x5A, 0x49, 0x4D, 0x04))
+        assertEquals(ImportDisposition.ARCHIVE, zim.disposition)
+        assertEquals("zim", zim.extension)
+        assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("notes.zim", "hello".toByteArray()).disposition)
     }
 
     @Test
@@ -305,6 +309,7 @@ class ImportReadersTest {
             sampleHeader = null,
         ).getOrThrow()
         assertFalse(vector.raster)
+        assertTrue(vector.vector)
 
         val legacy = MbTilesCatalog.inspect(
             setOf("metadata", "map", "images"),

@@ -1,0 +1,245 @@
+package com.example.arkmobile.map
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.R
+import com.example.arkmobile.library.LibraryDownloadService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+
+sealed class ProtomapsDownloadState {
+    data object Idle : ProtomapsDownloadState()
+    data class Running(val name: String, val stage: String, val written: Long, val total: Long) : ProtomapsDownloadState()
+    data class Ready(val file: File, val token: Long) : ProtomapsDownloadState()
+    data class Failed(val message: String, val token: Long) : ProtomapsDownloadState()
+}
+
+object ProtomapsDownloads {
+    private val states = MutableStateFlow<ProtomapsDownloadState>(ProtomapsDownloadState.Idle)
+    val state: StateFlow<ProtomapsDownloadState> = states
+    private var token = 0L
+
+    fun publish(next: ProtomapsDownloadState) {
+        states.value = next
+    }
+
+    fun ready(file: File) {
+        token += 1
+        states.value = ProtomapsDownloadState.Ready(file, token)
+    }
+
+    fun failed(message: String) {
+        token += 1
+        states.value = ProtomapsDownloadState.Failed(message, token)
+    }
+}
+
+object ProtomapsFiles {
+    private val NAME = Regex("protomaps-[a-z0-9-]+\\.pmtiles")
+
+    fun fileName(regionId: String): String {
+        val name = "protomaps-${regionId.lowercase(Locale.US)}.pmtiles"
+        if (!name.matches(NAME)) error("This region cannot be saved.")
+        return name
+    }
+
+    fun destination(context: Context, regionId: String): File {
+        return File(LibraryStorageManager(context).mapsDir, fileName(regionId))
+    }
+}
+
+/**
+ * Foreground download of one Protomaps state extract. The planet archive is
+ * not saved. A finished file is one .pmtiles in the maps folder.
+ */
+class ProtomapsDownloadService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    @Volatile private var cancelRequested = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        createChannel()
+        if (intent?.action == ACTION_CANCEL) {
+            cancelRequested = true
+            job?.cancel()
+            startInForeground("Stopping the map download")
+            if (job?.isActive != true) stopSelf()
+            return START_NOT_STICKY
+        }
+        val regionId = intent?.getStringExtra(EXTRA_REGION).orEmpty()
+        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { regionId }
+        val west = intent?.getDoubleExtra(EXTRA_WEST, Double.NaN) ?: Double.NaN
+        val south = intent?.getDoubleExtra(EXTRA_SOUTH, Double.NaN) ?: Double.NaN
+        val east = intent?.getDoubleExtra(EXTRA_EAST, Double.NaN) ?: Double.NaN
+        val north = intent?.getDoubleExtra(EXTRA_NORTH, Double.NaN) ?: Double.NaN
+        val fileName = runCatching { ProtomapsFiles.fileName(regionId) }.getOrNull()
+        if (fileName == null || !boundsOk(west, south, east, north)) {
+            startInForeground("The map download was not started")
+            ProtomapsDownloads.failed("The map download was not started.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (job?.isActive == true) {
+            startInForeground("A map download is already running")
+            return START_NOT_STICKY
+        }
+        cancelRequested = false
+        startInForeground("Starting $title")
+        job = scope.launch {
+            try {
+                runDownload(fileName, title, LonLatBounds(west, south, east, north))
+            } catch (_: CancellationException) {
+                ProtomapsDownloads.failed("The map download was stopped.")
+            } finally {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        cancelRequested = true
+        job?.cancel()
+        super.onDestroy()
+    }
+
+    private fun runDownload(fileName: String, title: String, bounds: LonLatBounds) {
+        val maps = LibraryStorageManager(this).mapsDir
+        val destination = File(maps, fileName)
+        if (destination.isFile && destination.length() > PmTiles.HEADER_BYTES) {
+            ProtomapsDownloads.ready(destination)
+            notifyDone("$title is already on this phone")
+            return
+        }
+        val url = try {
+            ProtomapsTransfer.latestArchiveUrl()
+        } catch (error: Exception) {
+            Log.w(TAG, "Map download failed before the tiles started", error)
+            ProtomapsDownloads.failed(error.message ?: "Could not reach Protomaps.")
+            notifyDone(error.message ?: "Could not reach Protomaps")
+            return
+        }
+        val saved = try {
+            ProtomapsTransfer.extract(
+                url = url,
+                bounds = bounds,
+                destination = destination,
+                cancelled = { cancelRequested },
+                onProgress = { stage, written, total ->
+                    ProtomapsDownloads.publish(ProtomapsDownloadState.Running(title, stage, written, total))
+                    val text = if (total > 0L) {
+                        "$title · $stage · ${LibraryDownloadService.formatBytes(written)} of ${LibraryDownloadService.formatBytes(total)}"
+                    } else {
+                        "$title · $stage"
+                    }
+                    update(text)
+                },
+            )
+            destination
+        } catch (error: Exception) {
+            Log.w(TAG, "Map download failed", error)
+            File(maps, "$fileName.partial").delete()
+            File(maps, "$fileName.tiles").delete()
+            if (destination.length() <= PmTiles.HEADER_BYTES) destination.delete()
+            ProtomapsDownloads.failed(error.message ?: "The map download failed.")
+            notifyDone(error.message ?: "The map download failed")
+            return
+        }
+        ProtomapsDownloads.ready(saved)
+        notifyDone("$title is ready")
+    }
+
+    private fun startInForeground(text: String) {
+        val notification = builder(text).setOngoing(true).build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun update(text: String) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builder(text).setOngoing(true).build())
+    }
+
+    private fun notifyDone(text: String) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builder(text).setOngoing(false).build())
+    }
+
+    private fun builder(text: String): NotificationCompat.Builder {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(getString(R.string.map_download_notification))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.map_download_notification),
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+    }
+
+    companion object {
+        private const val TAG = "Protomaps"
+        private const val CHANNEL_ID = "ark_protomaps_map"
+        private const val NOTIFICATION_ID = 45
+        private const val ACTION_CANCEL = "com.example.arkmobile.map.PROTOMAPS_CANCEL"
+        private const val EXTRA_REGION = "region"
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_WEST = "west"
+        private const val EXTRA_SOUTH = "south"
+        private const val EXTRA_EAST = "east"
+        private const val EXTRA_NORTH = "north"
+
+        fun start(context: Context, region: MapRegion) {
+            val box = region.bounds
+            val intent = Intent(context, ProtomapsDownloadService::class.java)
+                .putExtra(EXTRA_REGION, region.id)
+                .putExtra(EXTRA_TITLE, region.name)
+                .putExtra(EXTRA_WEST, box.minLongitude)
+                .putExtra(EXTRA_SOUTH, box.minLatitude)
+                .putExtra(EXTRA_EAST, box.maxLongitude)
+                .putExtra(EXTRA_NORTH, box.maxLatitude)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun cancel(context: Context) {
+            val intent = Intent(context, ProtomapsDownloadService::class.java).setAction(ACTION_CANCEL)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        private fun boundsOk(west: Double, south: Double, east: Double, north: Double): Boolean {
+            return west.isFinite() && south.isFinite() && east.isFinite() && north.isFinite() &&
+                west < east && south < north &&
+                west >= -180.0 && east <= 180.0 && south >= -85.0 && north <= 85.0
+        }
+    }
+}

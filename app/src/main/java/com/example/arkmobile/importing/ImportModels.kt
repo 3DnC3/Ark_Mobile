@@ -3,6 +3,7 @@ package com.example.arkmobile.importing
 enum class ImportKind {
     DOCUMENT,
     MAP,
+    ARCHIVE,
 }
 
 enum class ImportStatus {

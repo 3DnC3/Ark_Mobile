@@ -20,6 +20,7 @@ import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.library.LibraryPaths
+import com.example.arkmobile.library.ZimReaderActivity
 import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -136,6 +137,10 @@ class ImportActivity : AppCompatActivity() {
         val path = job.outputPath ?: return
         if (job.kind == ImportKind.MAP) {
             startActivity(MapViewerActivity.createIntent(this, isRedFilterActive, path))
+            return
+        }
+        if (job.kind == ImportKind.ARCHIVE) {
+            startActivity(ZimReaderActivity.createAbsoluteIntent(this, path, isRedFilterActive))
             return
         }
         val message = job.preview.ifBlank { job.summary }.ifBlank { "Text was extracted." }

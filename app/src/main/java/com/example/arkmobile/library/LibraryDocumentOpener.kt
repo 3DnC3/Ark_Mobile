@@ -33,11 +33,9 @@ object LibraryDocumentOpener {
                 activity.startActivity(
                     TextDocumentReaderActivity.createIntent(activity, relativePath, extractedDocx = extension == "docx"),
                 )
-            extension == "zim" -> Toast.makeText(
-                activity,
-                R.string.library_zim_reader_unavailable,
-                Toast.LENGTH_LONG,
-            ).show()
+            extension == "zim" -> activity.startActivity(
+                ZimReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
+            )
             else -> openExternally(activity, file)
         }
     }

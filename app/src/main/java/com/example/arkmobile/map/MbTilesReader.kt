@@ -40,6 +40,25 @@ class MbTilesReader private constructor(
         }
     }
 
+    /** How many stored tiles cover [bounds] at [zoom]. This does not decode features. */
+    fun countCovering(bounds: BoundingBoxData, zoom: Int): Long {
+        synchronized(lock) {
+            if (!database.isOpen) return 0L
+            val z = zoom.coerceIn(info.minZoom, info.maxZoom)
+            val (minX, yNorth) = WebMercator.tileXY(bounds.minLongitude, bounds.maxLatitude, z)
+            val (maxX, ySouth) = WebMercator.tileXY(bounds.maxLongitude, bounds.minLatitude, z)
+            val minTms = WebMercator.xyzRowToTms(ySouth, z)
+            val maxTms = WebMercator.xyzRowToTms(yNorth, z)
+            val sql = if (info.legacySchema) MbTilesSql.LEGACY_COUNT_WINDOW else MbTilesSql.COUNT_WINDOW
+            return database.rawQuery(
+                sql,
+                arrayOf(z.toString(), minX.toString(), maxX.toString(), minTms.toString(), maxTms.toString()),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            }
+        }
+    }
+
     private fun readTile(zoom: Int, column: Int, tmsRow: Int): ByteArray? {
         val sql = if (info.legacySchema) MbTilesSql.LEGACY_TILE else MbTilesSql.TILE
         database.rawQuery(sql, arrayOf(zoom.toString(), column.toString(), tmsRow.toString())).use { cursor ->

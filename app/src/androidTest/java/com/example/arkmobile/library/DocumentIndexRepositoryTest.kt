@@ -13,6 +13,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class DocumentIndexRepositoryTest {
@@ -187,6 +189,64 @@ class DocumentIndexRepositoryTest {
             assertEquals(DocumentExtractionStatus.PENDING, resetDoc?.extractionStatus)
         } finally {
             newRepo.close()
+        }
+    }
+
+    @Test(timeout = 20000)
+    fun closeWaitsForTheGateAndResetThenClearsAnExtractingRow() {
+        val docFile = File(libraryDir, "documents/held.pdf").apply {
+            parentFile?.mkdirs()
+            writeText("held document")
+        }
+        val docId = repository.registerDocument(docFile).documentId
+        assertTrue(repository.markExtractionStarted(docId))
+
+        val release = CountDownLatch(1)
+        val holding = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        var holder: Thread? = null
+        var closer: Thread? = null
+        try {
+            holder = Thread {
+                DocumentIndexRepository.withExtractionDeletion {
+                    holding.countDown()
+                    release.await(15, TimeUnit.SECONDS)
+                }
+            }
+            holder.isDaemon = true
+            holder.start()
+            assertTrue(holding.await(5, TimeUnit.SECONDS))
+
+            closer = Thread {
+                repository.close()
+                closed.countDown()
+            }
+            closer.isDaemon = true
+            closer.start()
+
+            assertFalse(closed.await(400, TimeUnit.MILLISECONDS))
+            assertTrue(repository.isExtractionActive(docId))
+
+            release.countDown()
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertFalse(repository.isExtractionActive(docId))
+
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val newRepo = DocumentIndexRepository(
+                context = context,
+                libraryDir = libraryDir,
+                databaseFile = dbFile,
+            )
+            try {
+                assertEquals(1, newRepo.resetInterruptedExtractions())
+                assertEquals(DocumentExtractionStatus.PENDING, newRepo.findById(docId)?.extractionStatus)
+            } finally {
+                newRepo.close()
+            }
+        } finally {
+            release.countDown()
+            holder?.join(5000)
+            closer?.join(5000)
         }
     }
 }

@@ -1,0 +1,189 @@
+package com.example.arkmobile.library
+
+import android.content.Context
+import android.system.ErrnoException
+import android.system.Os
+import java.io.File
+import java.io.IOException
+
+class ZimItem(
+    val path: String,
+    val title: String,
+    val mime: String,
+    val bytes: ByteArray,
+    val tooLarge: Boolean,
+)
+
+data class ZimHit(
+    val path: String,
+    val title: String,
+    val snippet: String,
+)
+
+/**
+ * One open libzim archive. The same object serves the reader and chat.
+ * ICU data is installed before the native library loads.
+ */
+class ZimArchive private constructor(private var handle: Long) : AutoCloseable {
+
+    @Synchronized
+    fun mainPath(): String {
+        if (handle == 0L) return ""
+        return nativeMainPath(handle)
+    }
+
+    @Synchronized
+    fun archiveTitle(): String {
+        if (handle == 0L) return ""
+        return nativeArchiveTitle(handle)
+    }
+
+    /** Title, description, tags, and the other text metadata fields, joined by newlines. */
+    @Synchronized
+    fun metadataText(): String {
+        if (handle == 0L) return ""
+        return nativeMetadataText(handle)
+    }
+
+    /** Paths of text articles, main entry first, capped by the caller. */
+    @Synchronized
+    fun textPaths(limit: Int): List<String> {
+        if (handle == 0L) return emptyList()
+        return nativeTextPaths(handle, limit)?.toList().orEmpty()
+    }
+
+    @Synchronized
+    fun get(path: String): ZimItem? {
+        if (handle == 0L || path.isEmpty()) return null
+        return itemFrom(nativeGet(handle, path))
+    }
+
+    /**
+     * The stored path when this archive contains [path], including a redirect target.
+     * Also tries the same path with the opposite trailing slash.
+     */
+    @Synchronized
+    fun find(path: String): String? {
+        if (handle == 0L || path.isEmpty()) return null
+        found(path)?.let { return it }
+        val alternate = if (path.endsWith("/")) path.trimEnd('/') else "$path/"
+        if (alternate.isEmpty() || alternate == path) return null
+        return found(alternate)
+    }
+
+    /**
+     * Null when this archive has neither a full-text index nor title suggestions.
+     * An empty list means the index was searched and nothing matched.
+     */
+    @Synchronized
+    fun search(query: String, limit: Int): List<ZimHit>? {
+        if (handle == 0L) return emptyList()
+        val raw = nativeSearch(handle, query, limit) ?: return null
+        return raw.toList().chunked(3).mapNotNull { triple ->
+            if (triple.size < 3) null else ZimHit(triple[0], triple[1], triple[2])
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        val open = handle
+        handle = 0L
+        if (open != 0L) nativeClose(open)
+    }
+
+    private fun found(path: String): String? {
+        return try {
+            nativeFind(handle, path)?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun itemFrom(raw: Array<Any>?): ZimItem? {
+        if (raw == null || raw.size < 5) return null
+        return ZimItem(
+            path = raw[0] as? String ?: return null,
+            title = raw[1] as? String ?: "",
+            mime = raw[2] as? String ?: "application/octet-stream",
+            bytes = raw[3] as? ByteArray ?: ByteArray(0),
+            tooLarge = raw[4] as? Boolean ?: false,
+        )
+    }
+
+    companion object {
+        private const val ICU_FILE = "icudt73l.dat"
+
+        @Volatile
+        private var loaded = false
+
+        fun open(context: Context, file: File): ZimArchive {
+            ensureLoaded(context.applicationContext)
+            if (!file.isFile) throw IOException("The ZIM archive is missing.")
+            val handle = nativeOpen(file.canonicalPath)
+            if (handle == 0L) throw IOException("Could not open ${file.name}.")
+            return ZimArchive(handle)
+        }
+
+        fun ensureLoaded(context: Context) {
+            if (loaded) return
+            synchronized(this) {
+                if (loaded) return
+                installIcu(context.applicationContext)
+                System.loadLibrary("ark_zim")
+                loaded = true
+            }
+        }
+
+        private fun installIcu(context: Context) {
+            val dir = File(context.filesDir, "icu")
+            val dest = File(dir, ICU_FILE)
+            if (!dest.isFile || dest.length() == 0L) {
+                if (!dir.isDirectory && !dir.mkdirs()) {
+                    throw IOException("Could not prepare ZIM text data.")
+                }
+                val partial = File(dir, "$ICU_FILE.partial")
+                context.assets.open("icu/$ICU_FILE").use { input ->
+                    partial.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dest.exists() && !dest.delete()) {
+                    throw IOException("Could not replace ZIM text data.")
+                }
+                if (!partial.renameTo(dest)) {
+                    throw IOException("Could not install ZIM text data.")
+                }
+            }
+            try {
+                Os.setenv("ICU_DATA", dir.absolutePath, true)
+            } catch (error: ErrnoException) {
+                throw IOException("Could not set the ZIM text data location.", error)
+            }
+        }
+
+        @JvmStatic
+        private external fun nativeOpen(path: String): Long
+
+        @JvmStatic
+        private external fun nativeClose(handle: Long)
+
+        @JvmStatic
+        private external fun nativeMainPath(handle: Long): String
+
+        @JvmStatic
+        private external fun nativeArchiveTitle(handle: Long): String
+
+        @JvmStatic
+        private external fun nativeMetadataText(handle: Long): String
+
+        @JvmStatic
+        private external fun nativeTextPaths(handle: Long, limit: Int): Array<String>?
+
+        @JvmStatic
+        private external fun nativeFind(handle: Long, path: String): String?
+
+        @JvmStatic
+        private external fun nativeGet(handle: Long, path: String): Array<Any>?
+
+        @JvmStatic
+        private external fun nativeSearch(handle: Long, query: String, limit: Int): Array<String>?
+    }
+}

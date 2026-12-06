@@ -8,6 +8,8 @@ android {
         version = release(37)
     }
 
+    ndkVersion = "28.2.13676358"
+
     defaultConfig {
         applicationId = "com.example.arkmobile"
         minSdk = 26
@@ -15,6 +17,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "1.0"
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+        }
+        externalNativeBuild {
+            cmake {
+                // libzim needs the shared C++ runtime. ark_rename stays plain C.
+                arguments += "-DANDROID_STL=c++_shared"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.10.2"
+        }
     }
 
     buildTypes {
@@ -43,6 +61,7 @@ dependencies {
     implementation(libs.meshtastic.sdk.transport.ble)
     implementation(libs.kable.core)
     implementation(libs.pdfbox.android)
+    implementation(libs.maplibre.android)
     implementation(libs.meshtastic.sdk.storage)
     testImplementation(libs.junit)
 

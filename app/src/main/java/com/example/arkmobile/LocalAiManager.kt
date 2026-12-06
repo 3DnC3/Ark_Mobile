@@ -246,6 +246,11 @@ class LocalAiManager(context: Context) {
         emit(OfflineIdentify(appContext).identify(path))
     }.flowOn(Dispatchers.IO)
 
+    /** Looks up a typed description in the offline library. Does not start the chat model. */
+    fun answerExplanation(text: String): Flow<String> = flow {
+        emit(OfflineIdentify(appContext).answerExplanation(text))
+    }.flowOn(Dispatchers.IO)
+
     private fun worker(): ExecutorService {
         synchronized(executorLock) {
             val existing = executor

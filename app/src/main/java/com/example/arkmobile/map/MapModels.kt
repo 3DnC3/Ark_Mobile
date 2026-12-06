@@ -32,17 +32,6 @@ data class BoundingBoxData(
     fun contains(latitude: Double, longitude: Double): Boolean {
         return latitude in minLatitude..maxLatitude && longitude in minLongitude..maxLongitude
     }
-
-    fun expanded(fraction: Double = 0.05, minimum: Double = 0.01): BoundingBoxData {
-        val latPad = ((maxLatitude - minLatitude) * fraction).coerceAtLeast(minimum)
-        val lonPad = ((maxLongitude - minLongitude) * fraction).coerceAtLeast(minimum)
-        return BoundingBoxData(
-            minLatitude = (minLatitude - latPad).coerceAtLeast(-90.0),
-            maxLatitude = (maxLatitude + latPad).coerceAtMost(90.0),
-            minLongitude = (minLongitude - lonPad).coerceAtLeast(-180.0),
-            maxLongitude = (maxLongitude + lonPad).coerceAtMost(180.0),
-        )
-    }
 }
 
 /**

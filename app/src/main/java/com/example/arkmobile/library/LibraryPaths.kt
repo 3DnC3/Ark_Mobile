@@ -38,7 +38,7 @@ object LibraryPaths {
     val storageBranches = listOf("02_DOCUMENTS", "03_ZIM_ARCHIVES", "04_MAPS")
 
     const val SUPPORTED_SUMMARY =
-        "This app can store TXT, Markdown, PDF, DOC, DOCX, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, MBTiles, GPX, and KML."
+        "This app can store TXT, Markdown, PDF, DOC, DOCX, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, MBTiles, GPX, KML, and ZIM."
 
     fun normalizeExtension(extension: String): String {
         val clean = extension.lowercase().trim().trimStart('.')

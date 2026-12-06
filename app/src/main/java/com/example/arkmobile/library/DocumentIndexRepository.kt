@@ -141,40 +141,48 @@ class DocumentIndexRepository(
     }
 
     /** Starts extraction only from PENDING or FAILED. */
-    @Synchronized
-    fun markExtractionStarted(documentId: String): Boolean {
-        val started = inTransaction { db ->
-            val values = ContentValues().apply {
-                put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.EXTRACTING.name)
-                put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
-                putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+    fun markExtractionStarted(documentId: String): Boolean = withExtractionDeletion {
+        synchronized(this) {
+            val started = inTransaction { db ->
+                val values = ContentValues().apply {
+                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.EXTRACTING.name)
+                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                    putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                }
+                db.update(
+                    DocumentIndexDatabase.TABLE_DOCUMENTS,
+                    values,
+                    "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND ${DocumentIndexDatabase.COL_EXTRACTION_STATUS} IN (?, ?)",
+                    arrayOf(
+                        documentId,
+                        DocumentExtractionStatus.PENDING.name,
+                        DocumentExtractionStatus.FAILED.name,
+                    ),
+                ) > 0
             }
-            db.update(
-                DocumentIndexDatabase.TABLE_DOCUMENTS,
-                values,
-                "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND ${DocumentIndexDatabase.COL_EXTRACTION_STATUS} IN (?, ?)",
-                arrayOf(
-                    documentId,
-                    DocumentExtractionStatus.PENDING.name,
-                    DocumentExtractionStatus.FAILED.name,
-                ),
-            ) > 0
+            if (started) {
+                activeExtractions.add(documentId)
+                locallyActiveDocumentIds.add(documentId)
+            }
+            started
         }
-        if (started) {
-            activeExtractions.add(documentId)
-            locallyActiveDocumentIds.add(documentId)
-        }
-        return started
     }
 
     /**
      * Marks an EXTRACTING document ready only when its ID-associated sidecar is a completed,
      * non-empty regular file whose size matches [extractedSizeBytes].
      */
-    @Synchronized
     fun markExtractionReady(documentId: String, extractedSizeBytes: Long): Boolean {
         if (extractedSizeBytes <= 0L) return false
+        return withExtractionDeletion {
+            synchronized(this) {
+                markExtractionReadyLocked(documentId, extractedSizeBytes)
+            }
+        }
+    }
+
+    private fun markExtractionReadyLocked(documentId: String, extractedSizeBytes: Long): Boolean {
         val ready = inTransaction { db ->
             val document = queryById(db, documentId) ?: return@inTransaction false
             if (document.extractionStatus != DocumentExtractionStatus.EXTRACTING) {
@@ -205,58 +213,62 @@ class DocumentIndexRepository(
     }
 
     /** Fails only an in-progress extraction. */
-    @Synchronized
-    fun markExtractionFailed(documentId: String, errorMessage: String?): Boolean {
-        val failed = inTransaction { db ->
-            val values = ContentValues().apply {
-                put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.FAILED.name)
-                put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
-                if (errorMessage == null) putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
-                else put(DocumentIndexDatabase.COL_ERROR_MESSAGE, errorMessage)
+    fun markExtractionFailed(documentId: String, errorMessage: String?): Boolean = withExtractionDeletion {
+        synchronized(this) {
+            val failed = inTransaction { db ->
+                val values = ContentValues().apply {
+                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.FAILED.name)
+                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                    if (errorMessage == null) putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                    else put(DocumentIndexDatabase.COL_ERROR_MESSAGE, errorMessage)
+                }
+                db.update(
+                    DocumentIndexDatabase.TABLE_DOCUMENTS,
+                    values,
+                    "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND ${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?",
+                    arrayOf(documentId, DocumentExtractionStatus.EXTRACTING.name),
+                ) > 0
             }
-            db.update(
-                DocumentIndexDatabase.TABLE_DOCUMENTS,
-                values,
-                "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND ${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?",
-                arrayOf(documentId, DocumentExtractionStatus.EXTRACTING.name),
-            ) > 0
+            if (failed) {
+                activeExtractions.remove(documentId)
+                locallyActiveDocumentIds.remove(documentId)
+            }
+            failed
         }
-        if (failed) {
-            activeExtractions.remove(documentId)
-            locallyActiveDocumentIds.remove(documentId)
-        }
-        return failed
     }
 
     /**
      * Explicitly recovers work left in EXTRACTING after process interruption.
      * Active extraction is never reset implicitly by the query methods.
      */
-    @Synchronized
-    fun resetInterruptedExtractions(): Int = inTransaction { db ->
-        val activeIds = activeExtractions.toList()
-        val statusSelection = buildString {
-            append("${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?")
-            if (activeIds.isNotEmpty()) {
-                append(" AND ${DocumentIndexDatabase.COL_DOCUMENT_ID} NOT IN (")
-                append(activeIds.joinToString(",") { "?" })
-                append(")")
+    fun resetInterruptedExtractions(): Int = withExtractionDeletion {
+        synchronized(this) {
+            inTransaction { db ->
+                val activeIds = activeExtractions.toList()
+                val statusSelection = buildString {
+                    append("${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?")
+                    if (activeIds.isNotEmpty()) {
+                        append(" AND ${DocumentIndexDatabase.COL_DOCUMENT_ID} NOT IN (")
+                        append(activeIds.joinToString(",") { "?" })
+                        append(")")
+                    }
+                }
+                val selectionArgs = arrayOf(DocumentExtractionStatus.EXTRACTING.name, *activeIds.toTypedArray())
+                val values = ContentValues().apply {
+                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.PENDING.name)
+                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                    putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                }
+                db.update(
+                    DocumentIndexDatabase.TABLE_DOCUMENTS,
+                    values,
+                    statusSelection,
+                    selectionArgs,
+                )
             }
         }
-        val selectionArgs = arrayOf(DocumentExtractionStatus.EXTRACTING.name, *activeIds.toTypedArray())
-        val values = ContentValues().apply {
-            put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.PENDING.name)
-            put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-            putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
-            putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
-        }
-        db.update(
-            DocumentIndexDatabase.TABLE_DOCUMENTS,
-            values,
-            statusSelection,
-            selectionArgs,
-        )
     }
 
     @Synchronized
@@ -287,15 +299,28 @@ class DocumentIndexRepository(
         arrayOf(DocumentExtractionStatus.READY.name),
     )
 
-    @Synchronized
     override fun close() {
-        locallyActiveDocumentIds.forEach(activeExtractions::remove)
-        locallyActiveDocumentIds.clear()
-        dbHelper.close()
+        withExtractionDeletion {
+            synchronized(this) {
+                locallyActiveDocumentIds.forEach(activeExtractions::remove)
+                locallyActiveDocumentIds.clear()
+                dbHelper.close()
+            }
+        }
     }
 
     companion object {
         private val activeExtractions = ConcurrentHashMap.newKeySet<String>()
+
+        /**
+         * Serializes extraction status changes with deletion.
+         * The same thread may enter again. Lock order is this gate, then
+         * [LibraryCatalog.lock], then a repository monitor, then a SQLite transaction.
+         */
+        private val extractionDeletionGate = Any()
+
+        internal fun <T> withExtractionDeletion(block: () -> T): T =
+            synchronized(extractionDeletionGate) { block() }
     }
 
     private fun requireLibraryFile(file: File): File {

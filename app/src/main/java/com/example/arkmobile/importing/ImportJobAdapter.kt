@@ -77,10 +77,10 @@ class ImportJobAdapter(
         }
         val canOpen = job.status == ImportStatus.SUCCESS && !job.outputPath.isNullOrBlank()
         holder.open.visibility = if (canOpen) View.VISIBLE else View.GONE
-        holder.open.text = if (job.kind == ImportKind.MAP) {
-            context.getString(R.string.btn_open_map)
-        } else {
-            context.getString(R.string.btn_preview_text)
+        holder.open.text = when (job.kind) {
+            ImportKind.MAP -> context.getString(R.string.btn_open_map)
+            ImportKind.ARCHIVE -> context.getString(R.string.btn_open_archive)
+            else -> context.getString(R.string.btn_preview_text)
         }
         holder.open.setTextColor(accent)
         holder.open.strokeColor = ColorStateList.valueOf(accent)

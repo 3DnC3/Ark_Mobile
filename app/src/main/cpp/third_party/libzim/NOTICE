@@ -1,0 +1,13 @@
+libzim 9.8.2-1
+Copyright (C) the libzim authors. The public headers under include/zim name those authors.
+Licensed under the GNU General Public License, version 2 or later.
+Prebuilt Android libraries: https://download.openzim.org/release/libzim/
+The packaged file is libzim.so for armeabi-v7a, arm64-v8a, x86, and x86_64.
+It is linked by ark_zim, the Ark Mobile JNI wrapper, which is also GPL-2.0-or-later.
+Ark Mobile itself is GPL-2.0-or-later. A distributed APK that contains libzim
+must offer the corresponding libzim source and the Ark source linked to it.
+
+The archive text helpers need the ICU data file icudt73l.dat shipped in that
+same libzim Android package (share/icu/73.2). The app copies it out before
+the first zim call and points ICU_DATA at that directory. ICU is under the
+Unicode License.

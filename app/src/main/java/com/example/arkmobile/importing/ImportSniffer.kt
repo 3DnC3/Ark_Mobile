@@ -11,6 +11,7 @@ import java.nio.charset.Charset
 enum class ImportDisposition {
     DOCUMENT,
     MAP,
+    ARCHIVE,
     UNSUPPORTED,
     CORRUPT,
 }
@@ -26,7 +27,7 @@ data class SniffResult(
 object ImportSniffer {
 
     const val SUPPORTED_SUMMARY =
-        "Supported documents: TXT, Markdown, PDF, DOCX. Supported maps: MBTiles, GPX, KML."
+        "Supported documents: TXT, Markdown, PDF, DOCX. Supported maps: MBTiles, GPX, KML. Supported archives: ZIM."
 
     private val latin1: Charset = Charsets.ISO_8859_1
 
@@ -63,6 +64,11 @@ object ImportSniffer {
             } else {
                 corrupt("This file is named as KML but does not contain a <kml> element.")
             }
+            "zim" -> if (kind == HeaderKind.ZIM) {
+                archive()
+            } else {
+                corrupt("This file is named as a ZIM archive but does not start with the ZIM header.")
+            }
             else -> when {
                 ext in KNOWN_UNSUPPORTED -> unsupported(unsupportedMessage(ext))
                 kind == HeaderKind.PDF -> document(FileType.PDF, "pdf", "PDF")
@@ -90,6 +96,13 @@ object ImportSniffer {
         fileType = type,
         extension = extension,
         message = label,
+    )
+
+    private fun archive() = SniffResult(
+        disposition = ImportDisposition.ARCHIVE,
+        fileType = FileType.ZIM,
+        extension = "zim",
+        message = "ZIM",
     )
 
     private fun map(type: MapFileType, extension: String, label: String) = SniffResult(
@@ -150,6 +163,14 @@ object ImportSniffer {
         if (header.size >= 15 && String(header, 0, 15, latin1) == "SQLite format 3") {
             return HeaderKind.SQLITE
         }
+        if (header.size >= 4 &&
+            header[0] == 0x5A.toByte() &&
+            header[1] == 0x49.toByte() &&
+            header[2] == 0x4D.toByte() &&
+            header[3] == 0x04.toByte()
+        ) {
+            return HeaderKind.ZIM
+        }
         return HeaderKind.OTHER
     }
 
@@ -157,11 +178,12 @@ object ImportSniffer {
         PDF,
         ZIP,
         SQLITE,
+        ZIM,
         OTHER,
     }
 
     private val KNOWN_UNSUPPORTED = setOf(
-        "doc", "html", "htm", "epub", "rtf", "csv", "xml", "pptx", "xlsx", "zim",
+        "doc", "html", "htm", "epub", "rtf", "csv", "xml", "pptx", "xlsx",
         "pmtiles", "gpkg", "osm", "pbf", "kmz", "geojson", "json", "shp", "tif", "tiff",
         "dem", "hgt",
     )

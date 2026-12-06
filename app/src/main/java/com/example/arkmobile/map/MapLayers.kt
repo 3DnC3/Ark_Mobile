@@ -10,6 +10,8 @@ enum class MapLayer(val storageKey: String, @param:StringRes val labelRes: Int) 
     RAILROAD("railroad", R.string.map_layer_railroad),
     POWER("power", R.string.map_layer_power),
     NAMES("names", R.string.map_layer_names),
+    TRAILS("trails", R.string.map_layer_trails),
+    AIRPORTS("airports", R.string.map_layer_airports),
     ;
 
     companion object {
@@ -63,27 +65,5 @@ object MapLayers {
             from = found + 1
         }
         return false
-    }
-}
-
-/**
- * USGS 3DHP flow direction.
- * 1 draws an arrow with the digitized point order.
- * 2 draws an arrow against that order.
- * 0 or a missing value draws the line with no arrow.
- */
-object HydrographyFlow {
-    const val UNKNOWN = 0
-    const val WITH_DIGITIZED = 1
-    const val COUNTER_DIGITIZED = 2
-
-    fun showsArrow(flowDir: Int?): Boolean {
-        return flowDir == WITH_DIGITIZED || flowDir == COUNTER_DIGITIZED
-    }
-
-    fun arrowVector(points: List<GeoPointData>, flowDir: Int?): Pair<GeoPointData, GeoPointData>? {
-        if (!showsArrow(flowDir) || points.size < 2) return null
-        val ordered = if (flowDir == COUNTER_DIGITIZED) points.asReversed() else points
-        return ordered[ordered.lastIndex - 1] to ordered[ordered.lastIndex]
     }
 }

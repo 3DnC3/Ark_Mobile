@@ -13,6 +13,9 @@
     <string name="identify_user_prompt">Identify this photo.</string>
     <string name="identify_camera_permission">Camera permission is required to take an identification photo.</string>
     <string name="identify_no_camera">No camera app is available on this device.</string>
+    <string name="identify_library_status">Status: Library search\nThe chat model is not used for identification.</string>
+    <string name="identify_camera_button">Photo</string>
+    <string name="identify_prompt_hint">Describe it, or tap Photo</string>
     <string name="menu_my_library">MY LIBRARY</string>
     <string name="menu_download_center">DOWNLOAD CENTER</string>
     <string name="menu_red_filter">RED FILTER</string>
@@ -154,7 +157,18 @@
 
     <!-- Document Readers & Opener -->
     <string name="library_file_unavailable">The file is unavailable or missing.</string>
-    <string name="library_zim_reader_unavailable">ZIM reader is unavailable in this app version.</string>
+    <string name="library_zim_reader_unavailable">Could not open this ZIM archive.</string>
+    <string name="library_zim_search">Search</string>
+    <string name="library_zim_search_hint">Search this archive</string>
+    <string name="library_zim_no_matches">No matching articles.</string>
+    <string name="library_zim_no_index">This archive has no search index.</string>
+    <string name="library_zim_no_main">This archive has no main page. Search for an article.</string>
+    <string name="library_zim_ask">Ask Ark about this page</string>
+    <string name="library_zim_too_large">This entry is too large to show.</string>
+    <string name="library_zim_empty_article">This page has no text to send.</string>
+    <string name="library_zim_link_outside">That page is not in this archive.</string>
+    <string name="ai_archive_note">Using %1$s</string>
+    <string name="btn_open_archive">Open archive</string>
     <string name="library_no_external_viewer">No viewer application found on this device for this file type.</string>
     <string name="library_pdf_empty">The PDF file is empty or invalid.</string>
     <string name="library_zoom_out">Zoom out</string>
@@ -228,7 +242,7 @@
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
     <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>
-    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
+    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\nThe ZIM reader links libzim 9.8.2, which is GPL-2.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
 
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>
@@ -293,7 +307,7 @@
     <string name="download_files">Files</string>
     <string name="download_choose_file">Choose a file to see its name and size.</string>
     <string name="download_size_unknown">Size unknown</string>
-    <string name="download_zim_note">ZIM files are stored in the library and listed there. This app does not open the archive.</string>
+    <string name="download_zim_note">ZIM files are stored in the library and open in the app.</string>
     <string name="download_already_saved">This file is already in the library and will not be overwritten.</string>
     <string name="download_resume_note">An unfinished download is on the device. Starting it again resumes the file.</string>
     <string name="download_no_direct_url">This item did not include a direct file address.</string>
@@ -330,7 +344,8 @@
     <string name="map_layer_railroad">Railroad tracks</string>
     <string name="map_layer_power">Electrical power grid</string>
     <string name="map_layer_names">Names and boundaries</string>
-    <string name="map_flow_disclaimer">Waterway arrows are drawn only when FlowDir is 1 (with the line) or 2 (against the line). FlowDir 0 or a missing value draws the line with no arrow.</string>
+    <string name="map_layer_trails">Trails</string>
+    <string name="map_layer_airports">Airports</string>
     <string name="map_memory_title">Map Memory</string>
     <string name="map_memory_empty">No saved pins.</string>
     <string name="map_search_hint">Search</string>
@@ -354,19 +369,36 @@
     <string name="map_gps_permission">Location permission is required to drop a GPS pin.</string>
     <string name="map_gps_unavailable">Location is turned off, or no fix is available.</string>
     <string name="map_gps_waiting">Waiting for a GPS fix.</string>
-    <string name="map_regions_title">Map regions</string>
     <string name="map_regions_missing">The region list could not be read.</string>
-    <string name="map_region_poc">Maryland sample</string>
-    <string name="map_region_open_sample">Open offline sample</string>
     <string name="map_region_download">Download</string>
     <string name="map_region_download_started">Downloading the %1$s map package.</string>
-    <string name="map_region_no_url">No download link is configured for this region. Maryland can be opened from the packaged offline sample.</string>
-    <string name="map_region_bounds">Lat %1$.3f to %2$.3f, Lon %3$.3f to %4$.3f</string>
-    <string name="map_region_sample_failed">The offline sample could not be opened.</string>
     <string name="map_remove_title">Remove map</string>
     <string name="map_remove_message">Remove this map file from the maps folder? Saved Map Memory pins stay.</string>
     <string name="map_remove_confirm">Remove</string>
     <string name="map_remove_failed">The map file was not removed.</string>
     <string name="map_remove_kept_pins">The map file was removed. Saved Map Memory pins are still here.</string>
-    <string name="map_empty_hint">No map is open. Import MBTiles, GPX, or KML, or open the Maryland sample from Regions.</string>
+    <string name="map_empty_hint">No map is open. Use Download and choose a state.</string>
+    <string name="map_title">Map</string>
+    <string name="map_credit">© OpenStreetMap</string>
+    <string name="map_info_label">Location</string>
+    <string name="map_download_button">Download</string>
+    <string name="map_download_title">Download a state map</string>
+    <string name="map_download_confirm">Download the offline map for %1$s from Protomaps?\n\nRoads, rail, buildings, and water are saved on this phone. The file is an extract of the daily OpenStreetMap build at build.protomaps.com. Place names load when the phone is online.</string>
+    <string name="map_download_saved">%1$s is already saved. Opening it.</string>
+    <string name="map_download_running">A map download is already running.</string>
+    <string name="map_download_progress">%1$s · %2$s</string>
+    <string name="map_download_progress_bytes">%1$s · %2$s · %3$s of %4$s</string>
+    <string name="map_download_failed">The map download did not finish. %1$s</string>
+    <string name="map_download_ready">%1$s is ready.</string>
+    <string name="map_download_notification">Map download</string>
+    <string name="map_zoom_in">Zoom in</string>
+    <string name="map_zoom_in_mark">+</string>
+    <string name="map_zoom_out_mark">−</string>
+    <string name="map_locate_mark">GPS</string>
+    <string name="map_zoom_out">Zoom out</string>
+    <string name="map_layer_note">Show or hide roads, paths, rail, water, buildings, and names. Power lines and airports are not in this map.</string>
+    <string name="map_need_protomaps">This screen opens a downloaded Protomaps state map. Use Download and choose a state.</string>
+    <string name="map_locate">Locate</string>
+    <string name="map_start_gps">Centered on the current GPS fix.</string>
+    <string name="map_start_middle">GPS is off. The map is centered on the middle of the map.</string>
 </resources>
