@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
             MenuItem("red_filter", R.string.menu_red_filter, R.drawable.tile_red_filter, tintIcon = false),
             MenuItem("settings", R.string.menu_settings, R.drawable.tile_settings, tintIcon = false),
             MenuItem("download_center", R.string.menu_download_center, R.drawable.tile_download, tintIcon = false),
+            MenuItem("locker", R.string.menu_locker, R.drawable.tile_locker, tintIcon = false),
         )
 
         adapter = DashboardAdapter(menuItems) { selectedItem ->
@@ -148,7 +149,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Keeps the square home mark at the original header height and the eight
+     * Keeps the square home mark at the original header height and the home
      * tiles at the same aspect as the source graphic. Shrinks that column if the screen is short.
      */
     private fun sizeHome() {
@@ -173,7 +174,8 @@ class MainActivity : AppCompatActivity() {
             val cardH = (cardW * CARD_H / CARD_W).roundToInt().coerceAtLeast(1)
             val hGap = ((width * GUTTER / BANNER_W).roundToInt() / 2) * 2
             val vGap = (midGap / 2) * 2
-            val gridH = cardH * 4 + vGap * 3
+            val rows = (adapter.itemCount + 1) / 2
+            val gridH = cardH * rows + vGap * (rows - 1)
             val total = topGap + bannerH + midGap + gridH + chrome
             return HomeMetrics(bannerH, cardW, cardH, hGap, vGap, gridH, total)
         }
@@ -274,10 +276,11 @@ class MainActivity : AppCompatActivity() {
             if (pos == RecyclerView.NO_POSITION) return
             val col = pos % 2
             val row = pos / 2
+            val rows = ((parent.adapter?.itemCount ?: 0) + 1) / 2
             outRect.left = if (col == 1) hGap / 2 else 0
             outRect.right = if (col == 0) hGap - hGap / 2 else 0
             outRect.top = if (row > 0) vGap / 2 else 0
-            outRect.bottom = if (row < 3) vGap - vGap / 2 else 0
+            outRect.bottom = if (row < rows - 1) vGap - vGap / 2 else 0
         }
     }
 

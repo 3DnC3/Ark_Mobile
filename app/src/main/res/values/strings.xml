@@ -20,6 +20,7 @@
     <string name="menu_download_center">DOWNLOAD CENTER</string>
     <string name="menu_red_filter">RED FILTER</string>
     <string name="menu_settings">SETTINGS</string>
+    <string name="menu_locker">LOCKER</string>
 
     <!-- Library Activity -->
     <string name="repository_directory_label">REPOSITORY DIRECTORY</string>
@@ -38,6 +39,14 @@
     <string name="library_file_row_selected">%1$s, %2$s, selected</string>
 
     <!-- AI Chat Screen -->
+    <string name="ai_menu_title">AI Options</string>
+    <string name="ai_menu_model_management">Model Management</string>
+    <string name="ai_menu_hide_model_settings">Hide Model Settings</string>
+    <string name="ai_menu_chat_mode">AI Chat Assistant</string>
+    <string name="ai_menu_identify_mode">Offline Identifier</string>
+    <string name="ai_menu_quick_prompts">Quick Prompts</string>
+    <string name="ai_menu_clear_chat">Clear Chat History</string>
+    <string name="ai_menu_chat_cleared">Chat history cleared.</string>
     <string name="label_local_ai_status">LOCAL AI MODEL STATUS</string>
     <string name="ai_status_loaded">Loaded</string>
     <string name="ai_status_unloaded">Unloaded</string>
@@ -61,6 +70,15 @@
     <string name="quick_water">Water Purification</string>
     <string name="quick_first_aid">First Aid</string>
     <string name="quick_shelter">Emergency Shelter</string>
+    <string name="quick_fire_starting">Fire Starting</string>
+    <string name="quick_food_storage">Food Storage</string>
+    <string name="quick_emergency_comms">Emergency Communications</string>
+    <string name="quick_medical_triage">Medical Triage</string>
+    <string name="quick_bleeding_control">Bleeding Control</string>
+    <string name="quick_evacuation_plan">Evacuation Plan</string>
+    <string name="quick_power_outage">Power Outage</string>
+    <string name="quick_situational_awareness">Situational Awareness</string>
+    <string name="quick_survival_checklist">Survival Checklist</string>
 
     <!-- Settings Activity Titles & Subtitles -->
     <string name="settings_title">SETTINGS</string>

@@ -27,7 +27,7 @@
         android:layout_marginTop="8dp"
         android:nestedScrollingEnabled="false"
         android:overScrollMode="never"
-        tools:itemCount="8"
+        tools:itemCount="9"
         tools:listitem="@layout/item_home_tile" />
 
     <View

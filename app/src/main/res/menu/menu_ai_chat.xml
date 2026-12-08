@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_model_settings"
+        android:title="@string/ai_menu_model_management" />
+    <item
+        android:id="@+id/action_chat_mode"
+        android:title="@string/ai_menu_chat_mode" />
+    <item
+        android:id="@+id/action_identify_mode"
+        android:title="@string/ai_menu_identify_mode" />
+    <item
+        android:id="@+id/action_quick_prompts"
+        android:title="@string/ai_menu_quick_prompts">
+        <menu>
+            <item
+                android:id="@+id/action_quick_water"
+                android:title="@string/quick_water" />
+            <item
+                android:id="@+id/action_quick_first_aid"
+                android:title="@string/quick_first_aid" />
+            <item
+                android:id="@+id/action_quick_shelter"
+                android:title="@string/quick_shelter" />
+            <item
+                android:id="@+id/action_quick_fire_starting"
+                android:title="@string/quick_fire_starting" />
+            <item
+                android:id="@+id/action_quick_food_storage"
+                android:title="@string/quick_food_storage" />
+            <item
+                android:id="@+id/action_quick_emergency_comms"
+                android:title="@string/quick_emergency_comms" />
+            <item
+                android:id="@+id/action_quick_medical_triage"
+                android:title="@string/quick_medical_triage" />
+            <item
+                android:id="@+id/action_quick_bleeding_control"
+                android:title="@string/quick_bleeding_control" />
+            <item
+                android:id="@+id/action_quick_evacuation_plan"
+                android:title="@string/quick_evacuation_plan" />
+            <item
+                android:id="@+id/action_quick_power_outage"
+                android:title="@string/quick_power_outage" />
+            <item
+                android:id="@+id/action_quick_situational_awareness"
+                android:title="@string/quick_situational_awareness" />
+            <item
+                android:id="@+id/action_quick_survival_checklist"
+                android:title="@string/quick_survival_checklist" />
+        </menu>
+    </item>
+    <item
+        android:id="@+id/action_clear_chat"
+        android:title="@string/ai_menu_clear_chat" />
+</menu>

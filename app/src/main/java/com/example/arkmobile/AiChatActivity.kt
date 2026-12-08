@@ -14,6 +14,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Spinner
@@ -22,6 +23,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -51,6 +53,7 @@ class AiChatActivity : AppCompatActivity() {
     private var zimSource: String? = null
     private var zimExcerptUsed = false
     private var identifyMode = false
+    private var isModelCardExpanded = false
 
     private val messages = mutableListOf<ChatMessage>()
     private lateinit var chatAdapter: ChatAdapter
@@ -87,6 +90,7 @@ class AiChatActivity : AppCompatActivity() {
         identifyMode = savedInstanceState?.getBoolean(STATE_IDENTIFY_MODE) == true ||
             intent.getBooleanExtra(EXTRA_IDENTIFY_MODE, false) ||
             !intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()
+        isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
 
         setupUI()
         lifecycleScope.launch {
@@ -109,11 +113,30 @@ class AiChatActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_IDENTIFY_MODE, identifyMode)
+        outState.putBoolean(STATE_MODEL_CARD_EXPANDED, isModelCardExpanded)
     }
 
     private fun setupUI() {
         val btnBack = findViewById<ImageButton>(R.id.btn_back)
         btnBack.setOnClickListener { finish() }
+
+        val layoutHeaderTitle = findViewById<View>(R.id.layout_header_title)
+        val btnAiMenu = findViewById<ImageButton>(R.id.btn_ai_menu)
+        val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
+        tvHeader.text = getString(if (identifyMode) R.string.menu_identify else R.string.menu_ai_chat)
+
+        val menuClickListener = View.OnClickListener { showAiDropdownMenu(it) }
+        layoutHeaderTitle?.setOnClickListener(menuClickListener)
+        btnAiMenu?.setOnClickListener(menuClickListener)
+
+        val layoutCardHeader = findViewById<View>(R.id.layout_card_header)
+        layoutCardHeader?.setOnClickListener {
+            toggleModelCardExpansion()
+        }
+        if (isModelCardExpanded && !identifyMode) {
+            findViewById<View>(R.id.layout_model_download)?.visibility = View.VISIBLE
+            findViewById<ImageView>(R.id.iv_toggle_model_card)?.rotation = 180f
+        }
 
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         chatAdapter = ChatAdapter(messages)
@@ -141,19 +164,140 @@ class AiChatActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<MaterialButton>(R.id.btn_quick_water).setOnClickListener {
-            sendPrompt("How do I purify water in an emergency?")
-        }
-
-        findViewById<MaterialButton>(R.id.btn_quick_first_aid).setOnClickListener {
-            sendPrompt("What are the basic first aid steps for severe bleeding?")
-        }
-
-        findViewById<MaterialButton>(R.id.btn_quick_shelter).setOnClickListener {
-            sendPrompt("How do I build an emergency outdoor shelter?")
-        }
-
         setupModelDownloadSection()
+    }
+
+    private fun showAiDropdownMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menuInflater.inflate(R.menu.menu_ai_chat, popup.menu)
+
+        val modelSettingsItem = popup.menu.findItem(R.id.action_model_settings)
+        modelSettingsItem?.title = if (isModelCardExpanded) {
+            getString(R.string.ai_menu_hide_model_settings)
+        } else {
+            getString(R.string.ai_menu_model_management)
+        }
+
+        if (identifyMode) {
+            popup.menu.findItem(R.id.action_identify_mode)?.isEnabled = false
+        } else {
+            popup.menu.findItem(R.id.action_chat_mode)?.isEnabled = false
+        }
+        if (generating) {
+            // Clearing the list or switching modes mid-generation would invalidate
+            // the message indices captured by the in-flight generation callbacks.
+            popup.menu.findItem(R.id.action_clear_chat)?.isEnabled = false
+            popup.menu.findItem(R.id.action_chat_mode)?.isEnabled = false
+            popup.menu.findItem(R.id.action_identify_mode)?.isEnabled = false
+        }
+
+        popup.setOnMenuItemClickListener { menuItem ->
+            when (menuItem.itemId) {
+                R.id.action_model_settings -> {
+                    toggleModelCardExpansion()
+                    true
+                }
+                R.id.action_chat_mode -> {
+                    if (identifyMode) switchMode(newIdentifyMode = false)
+                    true
+                }
+                R.id.action_identify_mode -> {
+                    if (!identifyMode) switchMode(newIdentifyMode = true)
+                    true
+                }
+                R.id.action_quick_water -> {
+                    sendPrompt("How do I purify water in an emergency?")
+                    true
+                }
+                R.id.action_quick_first_aid -> {
+                    sendPrompt("What are the basic first aid steps for emergency care?")
+                    true
+                }
+                R.id.action_quick_shelter -> {
+                    sendPrompt("How do I build an emergency outdoor shelter?")
+                    true
+                }
+                R.id.action_quick_fire_starting -> {
+                    sendPrompt("How do I start a fire without matches in an emergency?")
+                    true
+                }
+                R.id.action_quick_food_storage -> {
+                    sendPrompt("How do I properly store food for emergency long-term survival?")
+                    true
+                }
+                R.id.action_quick_emergency_comms -> {
+                    sendPrompt("What are the best practices for emergency radio and mesh communication?")
+                    true
+                }
+                R.id.action_quick_medical_triage -> {
+                    sendPrompt("How do I perform medical triage in a mass casualty emergency?")
+                    true
+                }
+                R.id.action_quick_bleeding_control -> {
+                    sendPrompt("What are the steps for severe bleeding control and tourniquet use?")
+                    true
+                }
+                R.id.action_quick_evacuation_plan -> {
+                    sendPrompt("How do I create and execute an emergency evacuation plan?")
+                    true
+                }
+                R.id.action_quick_power_outage -> {
+                    sendPrompt("What should I do during a prolonged power outage?")
+                    true
+                }
+                R.id.action_quick_situational_awareness -> {
+                    sendPrompt("How do I maintain situational awareness in a crisis?")
+                    true
+                }
+                R.id.action_quick_survival_checklist -> {
+                    sendPrompt("What are the essential items for an emergency survival checklist?")
+                    true
+                }
+                R.id.action_clear_chat -> {
+                    val oldSize = messages.size
+                    if (!generating && oldSize > 0) {
+                        messages.clear()
+                        chatAdapter.notifyItemRangeRemoved(0, oldSize)
+                        Toast.makeText(this, getString(R.string.ai_menu_chat_cleared), Toast.LENGTH_SHORT).show()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    private fun switchMode(newIdentifyMode: Boolean) {
+        if (generating) return
+        identifyMode = newIdentifyMode
+        val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
+        val etInput = findViewById<EditText>(R.id.et_prompt_input)
+        val btnCamera = findViewById<MaterialButton>(R.id.btn_identify_camera)
+
+        tvHeader.text = getString(if (identifyMode) R.string.menu_identify else R.string.menu_ai_chat)
+        btnCamera.visibility = if (identifyMode) View.VISIBLE else View.GONE
+        etInput.hint = getString(if (identifyMode) R.string.identify_prompt_hint else R.string.prompt_hint)
+
+        showModelStatus(localAiManager.getModelStatus())
+        findViewById<ImageView>(R.id.iv_toggle_model_card)?.rotation =
+            if (isModelCardExpanded && !identifyMode) 180f else 0f
+        // The engine is not started while in identify mode (see onCreate), so start
+        // it when returning to chat. start() is a no-op when no model file is present
+        // or the engine is already loading/loaded.
+        if (!identifyMode) localAiManager.start()
+    }
+
+    private fun toggleModelCardExpansion(forceExpand: Boolean? = null) {
+        // The download section only exists in chat mode; in identify mode the card
+        // header tap must not flip the flag or rotate the (hidden) chevron.
+        if (identifyMode) return
+        val downloadLayout = findViewById<View>(R.id.layout_model_download) ?: return
+        val toggleIcon = findViewById<ImageView>(R.id.iv_toggle_model_card)
+
+        isModelCardExpanded = forceExpand ?: !isModelCardExpanded
+        downloadLayout.visibility = if (isModelCardExpanded && !identifyMode) View.VISIBLE else View.GONE
+        toggleIcon?.animate()?.rotation(if (isModelCardExpanded) 180f else 0f)?.setDuration(200)?.start()
     }
 
     private var modelDownloadJob: Job? = null
@@ -485,17 +629,20 @@ class AiChatActivity : AppCompatActivity() {
         val dotView = findViewById<View>(R.id.view_model_status_dot)
         val tvLoadState = findViewById<TextView>(R.id.tv_model_load_state)
         val downloadLayout = findViewById<View>(R.id.layout_model_download)
+        val toggleIcon = findViewById<ImageView>(R.id.iv_toggle_model_card)
         if (identifyMode) {
             tvStatus.text = getString(R.string.identify_library_status)
             dotView?.visibility = View.GONE
             tvLoadState?.visibility = View.GONE
             downloadLayout?.visibility = View.GONE
+            toggleIcon?.visibility = View.GONE
             return
         }
 
+        toggleIcon?.visibility = View.VISIBLE
         dotView?.visibility = View.VISIBLE
         tvLoadState?.visibility = View.VISIBLE
-        downloadLayout?.visibility = View.VISIBLE
+        downloadLayout?.visibility = if (isModelCardExpanded) View.VISIBLE else View.GONE
 
         val isLoaded = status is AiModelStatus.Ready && status.isLoaded
         val indicatorColor = ContextCompat.getColor(
@@ -533,9 +680,6 @@ class AiChatActivity : AppCompatActivity() {
     private fun setGenerating(active: Boolean) {
         generating = active
         findViewById<EditText>(R.id.et_prompt_input).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_water).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_first_aid).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_shelter).isEnabled = !active
         findViewById<MaterialButton>(R.id.btn_send_prompt).text = getString(
             if (active) R.string.btn_stop else R.string.btn_send,
         )
@@ -690,9 +834,6 @@ class AiChatActivity : AppCompatActivity() {
     private fun setSearching(active: Boolean) {
         generating = active
         findViewById<EditText>(R.id.et_prompt_input).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_water).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_first_aid).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_quick_shelter).isEnabled = !active
         findViewById<MaterialButton>(R.id.btn_send_prompt).isEnabled = !active
         findViewById<MaterialButton>(R.id.btn_identify_camera).isEnabled = !active
     }
@@ -781,22 +922,15 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<LinearLayout>(R.id.root_chat_layout).setBackgroundColor(bgColor)
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageButton>(R.id.btn_ai_menu)?.imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageView>(R.id.iv_header_dropdown)?.imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageView>(R.id.iv_toggle_model_card)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_chat_header).setTextColor(accentColor)
         findViewById<TextView>(R.id.tv_model_status).setTextColor(accentColor)
 
         val cardStatus = findViewById<MaterialCardView>(R.id.card_model_status)
         cardStatus.setCardBackgroundColor(cardBgColor)
         cardStatus.strokeColor = cardStrokeColor
-
-        val quickBtns = listOf(
-            findViewById<MaterialButton>(R.id.btn_quick_water),
-            findViewById<MaterialButton>(R.id.btn_quick_first_aid),
-            findViewById<MaterialButton>(R.id.btn_quick_shelter),
-        )
-        for (btn in quickBtns) {
-            btn.setTextColor(accentColor)
-            btn.strokeColor = ColorStateList.valueOf(accentColor)
-        }
 
         val btnSend = findViewById<MaterialButton>(R.id.btn_send_prompt)
         btnSend.setBackgroundColor(cardBgColor)
@@ -867,6 +1001,7 @@ class AiChatActivity : AppCompatActivity() {
         private const val EXTRA_IDENTIFY_PHOTO = "extra_identify_photo"
         private const val EXTRA_IDENTIFY_MODE = "extra_identify_mode"
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
+        private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"
         private const val EXTRA_ZIM_SOURCE = "extra_zim_source"
 
