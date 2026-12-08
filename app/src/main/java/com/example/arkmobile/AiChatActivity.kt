@@ -6,14 +6,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -25,10 +32,14 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 class AiChatActivity : AppCompatActivity() {
 
@@ -53,8 +64,15 @@ class AiChatActivity : AppCompatActivity() {
     private val identifyCameraLauncher = registerForActivityResult(
         IdentifyPreviewContract(),
     ) { bitmap ->
-        val path = bitmap?.let { saveIdentifyBitmap(it) }
-        if (path == null) showPhotoMissing() else sendIdentification(path)
+        if (bitmap == null) {
+            showPhotoMissing()
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            val path = withContext(Dispatchers.IO) { saveIdentifyBitmap(bitmap) }
+            if (isDestroyed) return@launch
+            if (path == null) showPhotoMissing() else sendIdentification(path)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,38 +152,382 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_quick_shelter).setOnClickListener {
             sendPrompt("How do I build an emergency outdoor shelter?")
         }
+
+        setupModelDownloadSection()
+    }
+
+    private var modelDownloadJob: Job? = null
+
+    private fun setupModelDownloadSection() {
+        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
+        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
+        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model) ?: return
+        val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
+
+        val adapter = ArrayAdapter(
+            this,
+            R.layout.item_spinner_selected,
+            modelTiers.map { it.levelName },
+        ).apply {
+            setDropDownViewResource(R.layout.item_spinner_dropdown)
+        }
+        spinner.adapter = adapter
+        spinner.setPopupBackgroundDrawable(ColorDrawable(cardBgColor))
+
+        val activeFile = localAiManager.findAvailableModelFile()
+        val initialIndex = modelTiers.indexOfFirst { it.modelFileName == activeFile?.name }.coerceAtLeast(0)
+        spinner.setSelection(initialIndex, false)
+
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                updateModelControls()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        btnDownload.setOnClickListener {
+            val tier = modelTiers.getOrNull(spinner.selectedItemPosition) ?: return@setOnClickListener
+            val tierFile = File(storageManager.modelsDir, tier.modelFileName)
+            val isDownloaded = tierFile.isFile && tierFile.length() > 0L
+            if (isDownloaded && localAiManager.getModelStatus() !is AiModelStatus.Error) {
+                localAiManager.switchModel(tier.modelFileName)
+            } else {
+                startModelDownload(tier)
+            }
+        }
+
+        btnDelete.setOnClickListener {
+            val tier = modelTiers.getOrNull(spinner.selectedItemPosition)
+            val target = findModelToDelete(tier) ?: return@setOnClickListener
+            val sizeMB = target.length() / (1024 * 1024)
+            AlertDialog.Builder(this)
+                .setTitle(R.string.ai_delete_confirm_title)
+                .setMessage(getString(R.string.ai_delete_confirm_message, target.name, sizeMB))
+                .setPositiveButton(R.string.ai_delete_confirm) { _, _ ->
+                    deleteModelFile(target)
+                }
+                .setNegativeButton(R.string.ai_delete_cancel, null)
+                .show()
+        }
+
+        updateModelControls()
+    }
+
+    private fun findModelToDelete(selectedTier: AiModelTier?): File? {
+        val modelsDir = storageManager.modelsDir
+        if (selectedTier != null) {
+            val selectedFile = File(modelsDir, selectedTier.modelFileName)
+            if (selectedFile.isFile && selectedFile.length() > 0L) return selectedFile
+        }
+        return localAiManager.findAvailableModelFile()
+            ?: modelsDir.listFiles()?.firstOrNull {
+                it.isFile && it.length() > 0L && it.extension.equals("litertlm", ignoreCase = true)
+            }
+    }
+
+    private fun deleteModelFile(targetFile: File) {
+        if (generating || modelDownloadJob?.isActive == true) return
+        val activePath = localAiManager.findAvailableModelFile()?.absolutePath
+        val tvProgress = findViewById<TextView>(R.id.tv_download_progress)
+        tvProgress?.visibility = View.GONE
+
+        if (activePath == targetFile.absolutePath) {
+            localAiManager.unloadAndRun {
+                val settings = SettingsManager(this)
+                if (settings.selectedAiModelFilename == targetFile.name) {
+                    settings.selectedAiModelFilename = ""
+                }
+                val deleted = targetFile.delete()
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        val message = if (deleted) {
+                            "Deleted ${targetFile.name}"
+                        } else {
+                            "Could not delete ${targetFile.name}"
+                        }
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        updateModelControls()
+                    }
+                }
+            }
+        } else {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val deleted = targetFile.delete()
+                withContext(Dispatchers.Main) {
+                    if (!isDestroyed) {
+                        if (deleted) {
+                            Toast.makeText(this@AiChatActivity, "Deleted ${targetFile.name}", Toast.LENGTH_SHORT).show()
+                        }
+                        updateModelControls()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateModelControls() {
+        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
+        val tvDesc = findViewById<TextView>(R.id.tv_tier_description) ?: return
+        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
+        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model) ?: return
+
+        val selected = modelTiers.getOrNull(spinner.selectedItemPosition) ?: return
+        val modelsDir = storageManager.modelsDir
+        val selectedFile = File(modelsDir, selected.modelFileName)
+        val isSelectedDownloaded = selectedFile.isFile && selectedFile.length() > 0L
+
+        val status = localAiManager.getModelStatus()
+        val activeFile = (status as? AiModelStatus.Ready)?.modelFile
+            ?: localAiManager.findAvailableModelFile()
+        val isSelectedActive = isSelectedDownloaded &&
+            activeFile?.name == selected.modelFileName &&
+            status is AiModelStatus.Ready &&
+            status.isLoaded
+
+        val stateLabel = when {
+            isSelectedActive -> "Installed (Active)"
+            isSelectedDownloaded -> "Installed"
+            else -> "Not downloaded"
+        }
+        tvDesc.text = "${selected.description}\nSize: ${selected.sizeMB} | System: ${selected.ramRequired} | $stateLabel"
+
+        val downloading = modelDownloadJob?.isActive == true
+        val busy = downloading || generating || status is AiModelStatus.Loading
+        val anyModelInstalled = findModelToDelete(selected) != null
+
+        spinner.isEnabled = !busy
+        when {
+            downloading -> {
+                btnDownload.isEnabled = false
+                btnDownload.text = getString(R.string.btn_downloading_model)
+            }
+            isSelectedActive -> {
+                btnDownload.isEnabled = false
+                btnDownload.text = getString(R.string.btn_active_model)
+            }
+            isSelectedDownloaded && status !is AiModelStatus.Error -> {
+                btnDownload.isEnabled = !busy
+                btnDownload.text = getString(R.string.btn_load_model)
+            }
+            else -> {
+                btnDownload.isEnabled = !busy
+                btnDownload.text = getString(R.string.btn_download_model)
+            }
+        }
+
+        btnDelete.isEnabled = !busy && anyModelInstalled
+        btnDelete.alpha = if (btnDelete.isEnabled) 1f else 0.45f
+        btnDelete.text = getString(
+            if (isSelectedDownloaded || !anyModelInstalled) {
+                R.string.btn_delete_model
+            } else {
+                R.string.btn_delete_existing
+            },
+        )
+    }
+
+    private fun startModelDownload(tier: AiModelTier) {
+        val modelsDir = storageManager.modelsDir
+        val targetFile = File(modelsDir, tier.modelFileName)
+        val partialFile = File(modelsDir, "${tier.modelFileName}.partial")
+
+        if (
+            targetFile.isFile &&
+            targetFile.length() == tier.expectedSizeBytes &&
+            localAiManager.getModelStatus() !is AiModelStatus.Error
+        ) {
+            Toast.makeText(this, "${tier.modelFileName} is already downloaded!", Toast.LENGTH_SHORT).show()
+            localAiManager.switchModel(tier.modelFileName)
+            return
+        }
+
+        val progressBar = findViewById<ProgressBar>(R.id.progress_model_download) ?: return
+        val tvProgress = findViewById<TextView>(R.id.tv_download_progress) ?: return
+        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
+        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model)
+        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
+
+        btnDownload.isEnabled = false
+        btnDownload.text = getString(R.string.btn_downloading_model)
+        btnDelete?.isEnabled = false
+        btnDelete?.alpha = 0.45f
+        spinner.isEnabled = false
+        progressBar.visibility = View.VISIBLE
+        tvProgress.visibility = View.VISIBLE
+        progressBar.isIndeterminate = true
+        tvProgress.text = "Connecting..."
+
+        modelDownloadJob?.cancel()
+        modelDownloadJob = lifecycleScope.launch(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                if (!modelsDir.exists()) modelsDir.mkdirs()
+                if (partialFile.exists()) partialFile.delete()
+
+                var currentUrl = tier.downloadUrl
+                var responseCode: Int
+                var redirects = 0
+
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val url = URL(currentUrl)
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 20_000
+                        readTimeout = 30_000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "ArkMobile/1.0")
+                        instanceFollowRedirects = false
+                    }
+                    responseCode = conn.responseCode
+                    if (responseCode in 300..399 && redirects < 5) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        if (!loc.isNullOrBlank()) {
+                            currentUrl = URL(url, loc).toString()
+                            redirects++
+                            continue
+                        }
+                    }
+                    connection = conn
+                    break
+                }
+
+                if (responseCode !in 200..299) {
+                    error("Server returned HTTP $responseCode")
+                }
+
+                val activeConnection = checkNotNull(connection)
+                val contentLength = activeConnection.contentLengthLong
+                val totalBytes = contentLength.takeIf { it > 0L } ?: tier.expectedSizeBytes
+                var bytesWritten = 0L
+
+                activeConnection.inputStream.use { input ->
+                    FileOutputStream(partialFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var lastUpdate = SystemClock.elapsedRealtime()
+
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            bytesWritten += read
+
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastUpdate > 150) {
+                                lastUpdate = now
+                                val percent = if (totalBytes > 0L) {
+                                    ((bytesWritten * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                } else {
+                                    0
+                                }
+                                val writtenMb = bytesWritten / (1024 * 1024)
+                                val totalMb = totalBytes / (1024 * 1024)
+                                withContext(Dispatchers.Main) {
+                                    progressBar.isIndeterminate = false
+                                    progressBar.progress = percent
+                                    tvProgress.text = "Downloading $percent% ($writtenMb MB / $totalMb MB)"
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (bytesWritten <= 0L) {
+                    error("Downloaded file was empty")
+                }
+                if (contentLength > 0L && bytesWritten != contentLength) {
+                    error("Incomplete download ($bytesWritten / $contentLength bytes)")
+                }
+                if (contentLength <= 0L && tier.expectedSizeBytes > 0L && bytesWritten != tier.expectedSizeBytes) {
+                    error("Unexpected file size ($bytesWritten / ${tier.expectedSizeBytes} bytes)")
+                }
+
+                if (targetFile.exists() && !targetFile.delete()) {
+                    error("Could not replace existing model file")
+                }
+                if (!partialFile.renameTo(targetFile)) {
+                    error("Could not save downloaded model file")
+                }
+
+                withContext(Dispatchers.Main) {
+                    progressBar.visibility = View.GONE
+                    tvProgress.visibility = View.GONE
+                    Toast.makeText(this@AiChatActivity, "Downloaded ${tier.modelFileName}!", Toast.LENGTH_SHORT).show()
+                    localAiManager.switchModel(tier.modelFileName)
+                    updateModelControls()
+                }
+            } catch (e: CancellationException) {
+                if (partialFile.exists()) partialFile.delete()
+                withContext(Dispatchers.Main) {
+                    progressBar.visibility = View.GONE
+                    tvProgress.text = "Download cancelled"
+                    updateModelControls()
+                }
+            } catch (e: Exception) {
+                if (partialFile.exists()) partialFile.delete()
+                withContext(Dispatchers.Main) {
+                    progressBar.visibility = View.GONE
+                    tvProgress.text = "Download failed: ${e.message}"
+                    Toast.makeText(this@AiChatActivity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    updateModelControls()
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }
     }
 
     private fun showModelStatus(status: AiModelStatus) {
         val tvStatus = findViewById<TextView>(R.id.tv_model_status)
+        val dotView = findViewById<View>(R.id.view_model_status_dot)
+        val tvLoadState = findViewById<TextView>(R.id.tv_model_load_state)
+        val downloadLayout = findViewById<View>(R.id.layout_model_download)
         if (identifyMode) {
             tvStatus.text = getString(R.string.identify_library_status)
+            dotView?.visibility = View.GONE
+            tvLoadState?.visibility = View.GONE
+            downloadLayout?.visibility = View.GONE
             return
         }
 
+        dotView?.visibility = View.VISIBLE
+        tvLoadState?.visibility = View.VISIBLE
+        downloadLayout?.visibility = View.VISIBLE
+
+        val isLoaded = status is AiModelStatus.Ready && status.isLoaded
+        val indicatorColor = ContextCompat.getColor(
+            this,
+            if (isLoaded) R.color.field_green else R.color.red_accent,
+        )
+        dotView?.backgroundTintList = ColorStateList.valueOf(indicatorColor)
+        tvLoadState?.text = getString(
+            if (isLoaded) R.string.ai_status_loaded else R.string.ai_status_unloaded,
+        )
+        tvLoadState?.setTextColor(indicatorColor)
+
         when (status) {
             is AiModelStatus.NotInstalled -> {
-                val modelsPath = storageManager.modelsDir.absolutePath
-                val defaultName = AppConstants.AI_MODEL_FILENAME
-                tvStatus.text = "Status: No .litertlm Model Installed\nExpected: $defaultName\nPath: $modelsPath"
+                tvStatus.text = "No model installed. Select a tier below to download."
             }
             is AiModelStatus.Ready -> {
                 val modelFile = status.modelFile
                 val sizeMB = modelFile.length() / (1024 * 1024)
-                val loadState = if (status.isLoaded) "Loaded" else "Ready (${modelFile.name}, ${sizeMB}MB)"
-                tvStatus.text = "Status: $loadState\nPath: ${modelFile.absolutePath}"
+                val prefix = if (status.isLoaded) "Active" else "Installed"
+                tvStatus.text = "$prefix: ${modelFile.name} ($sizeMB MB)"
             }
             is AiModelStatus.Loading -> {
                 val file = localAiManager.findAvailableModelFile()
                 val fileName = file?.name ?: AppConstants.AI_MODEL_FILENAME
-                tvStatus.text = "Status: Loading Engine (${fileName})..."
+                tvStatus.text = "Loading $fileName…"
             }
             is AiModelStatus.Error -> {
-                val file = localAiManager.findAvailableModelFile()
-                val pathStr = file?.absolutePath ?: storageManager.modelsDir.absolutePath
-                tvStatus.text = "Status: Model Initialization Error\nPath: $pathStr\nDetails: ${status.message}"
+                tvStatus.text = "Initialization error: ${status.message}"
             }
         }
+        updateModelControls()
     }
 
     private fun setGenerating(active: Boolean) {
@@ -178,6 +540,7 @@ class AiChatActivity : AppCompatActivity() {
             if (active) R.string.btn_stop else R.string.btn_send,
         )
         findViewById<MaterialButton>(R.id.btn_identify_camera).isEnabled = !active
+        updateModelControls()
     }
 
     private fun sendIdentification(photoPath: String) {
@@ -251,7 +614,7 @@ class AiChatActivity : AppCompatActivity() {
             }
             val answer = StringBuilder()
             val channels = linkedMapOf<String, StringBuilder>()
-                localAiManager.generateResponseStream(prepared.first).collect { event ->
+            localAiManager.generateResponseStream(prepared.first).collect { event ->
                     if (isDestroyed) return@collect
                     when (event) {
                         is AiResponseEvent.Text -> answer.append(event.text)
@@ -403,6 +766,7 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        modelDownloadJob?.cancel()
         generating = false
         localAiManager.dispose()
         super.onDestroy()
@@ -444,8 +808,59 @@ class AiChatActivity : AppCompatActivity() {
         btnCamera.setTextColor(accentColor)
         btnCamera.strokeColor = ColorStateList.valueOf(accentColor)
 
+        findViewById<TextView>(R.id.tv_download_heading)?.setTextColor(accentColor)
+        findViewById<TextView>(R.id.tv_download_progress)?.setTextColor(accentColor)
+        findViewById<ProgressBar>(R.id.progress_model_download)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            indeterminateTintList = ColorStateList.valueOf(accentColor)
+        }
+        findViewById<MaterialButton>(R.id.btn_download_model)?.apply {
+            setTextColor(accentColor)
+            strokeColor = ColorStateList.valueOf(accentColor)
+        }
+
         ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
     }
+
+    private data class AiModelTier(
+        val levelName: String,
+        val modelFileName: String,
+        val sizeMB: String,
+        val ramRequired: String,
+        val description: String,
+        val downloadUrl: String,
+        val expectedSizeBytes: Long,
+    )
+
+    private val modelTiers = listOf(
+        AiModelTier(
+            levelName = "Level 1: Fast & Compact (0.6B)",
+            modelFileName = "Qwen3-0.6B.litertlm",
+            sizeMB = "585 MB",
+            ramRequired = "3+ GB RAM",
+            description = "Compact & fast response. Ideal for older devices or low RAM.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+            expectedSizeBytes = 613_722_264L,
+        ),
+        AiModelTier(
+            levelName = "Level 2: Balanced Standard (1.7B)",
+            modelFileName = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            sizeMB = "932 MB",
+            ramRequired = "4 - 8 GB RAM",
+            description = "Great balance of reasoning, response speed, and knowledge.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
+            expectedSizeBytes = 977_184_032L,
+        ),
+        AiModelTier(
+            levelName = "Level 3: High Precision (4B)",
+            modelFileName = "qwen3_4b_mixed_int4.litertlm",
+            sizeMB = "2.12 GB",
+            ramRequired = "8+ GB RAM",
+            description = "Deep reasoning & top accuracy. Requires high-end device.",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-4B/resolve/main/qwen3_4b_mixed_int4.litertlm",
+            expectedSizeBytes = 2_272_935_936L,
+        ),
+    )
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"

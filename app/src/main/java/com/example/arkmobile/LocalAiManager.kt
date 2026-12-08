@@ -54,6 +54,7 @@ class LocalAiManager(context: Context) {
 
     private val appContext = context.applicationContext
     private val storageManager = LibraryStorageManager(appContext)
+    private val settingsManager = SettingsManager(appContext)
 
     private val executorLock = Any()
     private var executor: ExecutorService? = null
@@ -67,16 +68,22 @@ class LocalAiManager(context: Context) {
     private var activeGeneration = 0
     private var terminalSeen = false
     private var cancelRequested = false
+    private var pendingSwitchModel: String? = null
 
     private val _statuses = MutableStateFlow(computeStatus())
     val statuses: StateFlow<AiModelStatus> = _statuses.asStateFlow()
 
     fun findAvailableModelFile(): File? {
         val modelsDir = storageManager.modelsDir
+        val selectedName = settingsManager.selectedAiModelFilename
+        if (selectedName.isNotBlank()) {
+            val selected = File(modelsDir, selectedName)
+            if (selected.isFile && selected.length() > 0L) return selected
+        }
         val preferred = File(modelsDir, AppConstants.AI_MODEL_FILENAME)
-        if (preferred.isFile) return preferred
+        if (preferred.isFile && preferred.length() > 0L) return preferred
         return modelsDir.listFiles()?.firstOrNull { file ->
-            file.isFile && file.extension.equals("litertlm", ignoreCase = true)
+            file.isFile && file.length() > 0L && file.extension.equals("litertlm", ignoreCase = true)
         }
     }
 
@@ -87,9 +94,51 @@ class LocalAiManager(context: Context) {
         if (disposed.get()) return
         worker().execute {
             if (disposed.get()) return@execute
-            if (phase == Phase.Idle) {
+            if (phase == Phase.Idle || phase == Phase.Failed) {
                 openEngineIfPresent()
             }
+        }
+    }
+
+    /** Unloads any active model and loads [modelFileName] if present on disk. */
+    fun switchModel(modelFileName: String) {
+        if (disposed.get()) return
+        worker().execute {
+            if (disposed.get()) return@execute
+            if (phase == Phase.Generating) {
+                // Finish the switch once the in-flight generation has stopped.
+                pendingSwitchModel = modelFileName
+                requestCancel(activeGeneration)
+                return@execute
+            }
+            performModelSwitch(modelFileName)
+        }
+    }
+
+    private fun performModelSwitch(modelFileName: String) {
+        settingsManager.selectedAiModelFilename = modelFileName
+        closeConversationOnce()
+        closeEngineOnce()
+        phase = Phase.Idle
+        errorMessage = null
+        openEngineIfPresent()
+    }
+
+    /**
+     * Unloads the active conversation and engine so an installed model file can be deleted safely,
+     * runs [action] on the LiteRT worker, and refreshes status (loading any remaining model if present).
+     */
+    fun unloadAndRun(action: () -> Unit) {
+        if (disposed.get()) return
+        worker().execute {
+            if (disposed.get()) return@execute
+            if (phase == Phase.Generating) return@execute
+            closeConversationOnce()
+            closeEngineOnce()
+            phase = Phase.Idle
+            errorMessage = null
+            action()
+            openEngineIfPresent()
         }
     }
 
@@ -401,6 +450,12 @@ class LocalAiManager(context: Context) {
             phase = Phase.Closed
             publish()
             shutdownWorker()
+            return
+        }
+        val pendingSwitch = pendingSwitchModel
+        pendingSwitchModel = null
+        if (pendingSwitch != null) {
+            performModelSwitch(pendingSwitch)
             return
         }
         if (poisoned) {

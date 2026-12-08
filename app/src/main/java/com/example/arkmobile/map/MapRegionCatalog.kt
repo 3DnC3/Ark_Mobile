@@ -2,8 +2,6 @@ package com.example.arkmobile.map
 
 import android.content.Context
 import com.example.arkmobile.library.JsonLite
-import com.example.arkmobile.library.LibraryDownloadService
-import com.example.arkmobile.library.LibraryPaths
 
 data class MapRegion(
     val id: String,
@@ -18,23 +16,13 @@ data class MapRegion(
     val layers: List<String>,
 )
 
-data class RegionDownload(
-    val identifier: String,
-    val fileName: String,
-    val extension: String,
-    val category: String,
-    val url: String,
-    val expectedBytes: Long,
-)
-
 /**
- * Offline region index. Maryland is the proof-of-concept region.
- * Other states and multi-state envelopes are listed so a package can be added later.
+ * Offline region index. States and DC are the download list.
+ * Multi-state envelopes stay in the file and are not offered for download.
  */
 object MapRegionCatalog {
 
     const val ASSET_PATH = "map_regions.json"
-    const val MARYLAND_ID = "US-MD"
 
     fun load(context: Context): List<MapRegion> {
         val json = context.assets.open(ASSET_PATH).bufferedReader().use { it.readText() }
@@ -98,41 +86,5 @@ object MapRegionCatalog {
             is Double -> value.toLong()
             else -> null
         }
-    }
-}
-
-object MapRegionDownloads {
-    const val CATEGORY = "06_Nature_Outdoor_Geography"
-
-    fun spec(region: MapRegion): RegionDownload? {
-        val url = region.downloadUrl.trim()
-        if (!url.startsWith("https://")) return null
-        val fileName = region.fileName.trim()
-        val dot = fileName.lastIndexOf('.')
-        if (dot <= 0 || dot == fileName.lastIndex) return null
-        val extension = fileName.substring(dot + 1)
-        if (LibraryPaths.topFolder(extension) != "04_MAPS") return null
-        return RegionDownload(
-            identifier = region.id,
-            fileName = fileName,
-            extension = extension,
-            category = CATEGORY,
-            url = url,
-            expectedBytes = region.sizeBytes,
-        )
-    }
-
-    fun start(context: Context, region: MapRegion): Boolean {
-        val download = spec(region) ?: return false
-        LibraryDownloadService.start(
-            context,
-            download.identifier,
-            download.fileName,
-            download.extension,
-            download.category,
-            download.url,
-            download.expectedBytes,
-        )
-        return true
     }
 }

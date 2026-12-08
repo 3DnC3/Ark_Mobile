@@ -39,6 +39,19 @@
 
     <!-- AI Chat Screen -->
     <string name="label_local_ai_status">LOCAL AI MODEL STATUS</string>
+    <string name="ai_status_loaded">Loaded</string>
+    <string name="ai_status_unloaded">Unloaded</string>
+    <string name="label_select_model_tier">Select AI Model Tier:</string>
+    <string name="btn_download_model">Download Model</string>
+    <string name="btn_downloading_model">Downloading…</string>
+    <string name="btn_load_model">Load Model</string>
+    <string name="btn_active_model">Active Model</string>
+    <string name="btn_delete_model">Delete Model</string>
+    <string name="btn_delete_existing">Delete Existing</string>
+    <string name="ai_delete_confirm_title">Delete AI Model</string>
+    <string name="ai_delete_confirm_message">Delete %1$s (%2$d MB)?</string>
+    <string name="ai_delete_cancel">Cancel</string>
+    <string name="ai_delete_confirm">Delete</string>
     <string name="sender_user">YOU</string>
     <string name="sender_ai">OFFLINE AI</string>
     <string name="prompt_hint">Type prompt for local AI&#8230;</string>
@@ -332,9 +345,23 @@
     <string name="download_kiwix_details">Publisher: %1$s · Updated: %2$s · License: %3$s</string>
     <string name="download_kiwix_variant">Variant: %1$s</string>
 
+    <string name="map_tools">Map tools</string>
     <string name="map_layers">Layers</string>
     <string name="map_memory">Memory</string>
-    <string name="map_gps_pin">GPS pin</string>
+    <string name="map_gps_pin">GPS Fix</string>
+    <string name="map_measure">Measure</string>
+    <string name="map_measure_first">Tap the first point.</string>
+    <string name="map_measure_second">Tap the second point.</string>
+    <string name="map_measure_km_label">km</string>
+    <string name="map_measure_mi_label">Mi</string>
+    <string name="map_measure_units">Measurement units</string>
+    <string name="map_measure_close">Close measure</string>
+    <string name="map_measure_meters">%1$.0f m</string>
+    <string name="map_measure_km">%1$.2f km</string>
+    <string name="map_measure_feet">%1$.0f ft</string>
+    <string name="map_measure_miles">%1$.2f mi</string>
+    <string name="map_heading">Heading</string>
+    <string name="map_heading_unavailable">This phone has no compass, so the heading arrow cannot point.</string>
     <string name="map_regions">Regions</string>
     <string name="map_remove">Remove map</string>
     <string name="map_layers_title">Map layers</string>
@@ -351,6 +378,8 @@
     <string name="map_search_hint">Search</string>
     <string name="map_pin_new">Save location</string>
     <string name="map_pin_edit">Edit pin</string>
+    <string name="map_pin_edit_notes">Edit</string>
+    <string name="map_pin_notes_empty">No notes.</string>
     <string name="map_pin_title">Title</string>
     <string name="map_pin_notes">Notes</string>
     <string name="map_pin_title_required">Enter a title.</string>

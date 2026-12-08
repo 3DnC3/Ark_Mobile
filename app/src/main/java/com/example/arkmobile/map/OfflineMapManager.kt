@@ -19,7 +19,6 @@ class OfflineMapManager(private val context: Context) {
 
     private val storageManager = LibraryStorageManager(context)
     private val detector = MapFileTypeDetector(context)
-    private val overlayReader = GpxKmlGeoJsonReader(context)
 
     suspend fun importMap(
         uri: Uri,
@@ -133,34 +132,7 @@ class OfflineMapManager(private val context: Context) {
         }
     }
 
-    suspend fun loadMapOverlay(mapFile: File, type: MapFileType): Result<MapOverlayData> {
-        return overlayReader.readOverlay(Uri.fromFile(mapFile), type)
-    }
-
     fun getImportedMapFiles(): List<File> = storageManager.getDownloadedMaps()
-
-    fun installBundledSample(region: MapRegion): Result<File> {
-        val assetName = region.sampleAsset?.trim().orEmpty()
-        if (assetName.isEmpty() || !assetName.matches(SAMPLE_NAME)) {
-            return Result.failure(
-                MapException("No offline sample is packaged for ${region.name}.", MapFileType.GPX),
-            )
-        }
-        return try {
-            val dest = File(storageManager.mapsDir, assetName)
-            context.assets.open("map_samples/$assetName").use { input ->
-                dest.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (!dest.isFile || dest.length() <= 0L) {
-                dest.delete()
-                Result.failure(MapException("The offline sample could not be saved.", MapFileType.GPX))
-            } else {
-                Result.success(dest)
-            }
-        } catch (e: Exception) {
-            Result.failure(MapException("The offline sample could not be opened.", MapFileType.GPX, e))
-        }
-    }
 
     fun canDeleteImportedMap(file: File): Boolean = importedMapOrNull(file) != null
 
@@ -179,43 +151,6 @@ class OfflineMapManager(private val context: Context) {
         } catch (_: Exception) {
             null
         }
-    }
-
-    suspend fun getGeographicSummaryForAi(mapFile: File, type: MapFileType): String = withContext(Dispatchers.IO) {
-        if (type == MapFileType.GPX || type == MapFileType.KML) {
-            val overlay = overlayReader.readOverlay(Uri.fromFile(mapFile), type).getOrNull()
-            if (overlay != null) {
-                return@withContext buildString {
-                    append("[Offline Map Geographic Context: ${mapFile.name}]\n")
-                    overlay.boundingBox?.let { bounds ->
-                        append(
-                            "Bounding Box: Lat (${bounds.minLatitude} to ${bounds.maxLatitude}), " +
-                                "Lon (${bounds.minLongitude} to ${bounds.maxLongitude})\n",
-                        )
-                    }
-                    if (overlay.waypoints.isNotEmpty()) {
-                        append("Waypoints (${overlay.waypoints.size}):\n")
-                        for (waypoint in overlay.waypoints.take(10)) {
-                            append("- ${waypoint.name}: Lat ${waypoint.position.latitude}, Lon ${waypoint.position.longitude}\n")
-                        }
-                    }
-                    if (overlay.tracks.isNotEmpty()) {
-                        append("Tracks (${overlay.tracks.size}):\n")
-                        for (track in overlay.tracks.take(5)) {
-                            append("- ${track.name}: ${track.points.size} waypoints\n")
-                        }
-                    }
-                }
-            }
-        }
-        if (type == MapFileType.MBTILES) {
-            val info = MbTilesReader.open(mapFile).getOrNull()?.use { it.info }
-            if (info != null) {
-                return@withContext "[Offline MBTiles: ${info.name}, format ${info.format}, " +
-                    "zoom ${info.minZoom}-${info.maxZoom}, tiles ${info.tileCount}]"
-            }
-        }
-        "[Offline Map File: ${mapFile.name} (${type.displayName}, ${mapFile.length() / 1024} KB)]"
     }
 
     private fun metadata(
@@ -241,9 +176,5 @@ class OfflineMapManager(private val context: Context) {
                 "category" to type.category.name,
             ),
         )
-    }
-
-    companion object {
-        private val SAMPLE_NAME = Regex("^[A-Za-z0-9._-]+$")
     }
 }

@@ -6,6 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -16,6 +23,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.ContextThemeWrapper
+import android.view.Surface
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
@@ -45,13 +53,22 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -90,6 +107,29 @@ class MapViewerActivity : AppCompatActivity() {
     private var centerOnNextFix = false
     private var openingPlaced = false
     private var userMovedMap = false
+    private var popupPin: MapMemoryPin? = null
+    private var measuring = false
+    private var measureMetric = true
+    private var measureStart: LatLng? = null
+    private var measureEnd: LatLng? = null
+    private var headingWanted = false
+    private var headingListening = false
+    private var lastAzimuth = 0f
+    private var headingLat = Double.NaN
+    private var headingLon = Double.NaN
+    private val sensorManager by lazy { getSystemService(SensorManager::class.java) }
+    private val mapHeading by lazy {
+        MapHeading(
+            sensorManager,
+            { displayRotation() },
+        ) { degrees ->
+            lastAzimuth = degrees
+            if (headingWanted) {
+                findViewById<View>(R.id.map_heading_arrow).visibility = View.VISIBLE
+                positionHeadingArrow()
+            }
+        }
+    }
     private var mapView: MapView? = null
     private var maplibreMap: MapLibreMap? = null
     private var pendingArchive: File? = null
@@ -150,9 +190,14 @@ class MapViewerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         mapView?.onResume()
+        if (headingWanted) syncHeadingListener()
     }
 
     override fun onPause() {
+        if (headingListening) {
+            mapHeading.stop()
+            headingListening = false
+        }
         mapView?.onPause()
         super.onPause()
     }
@@ -193,13 +238,18 @@ class MapViewerActivity : AppCompatActivity() {
             .attributionEnabled(false)
             .foregroundLoadColor(0xFF1C1A17.toInt())
         val map = MapView(this, options)
-        findViewById<FrameLayout>(R.id.map_container).addView(
+        val mapContainer = findViewById<FrameLayout>(R.id.map_container)
+        mapContainer.addView(
             map,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ),
         )
+        findViewById<View>(R.id.map_compass).bringToFront()
+        findViewById<View>(R.id.root_map_layout).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (headingWanted) placeCompass()
+        }
         map.onCreate(savedInstanceState)
         mapView = map
         map.getMapAsync { ready -> onMapReady(ready) }
@@ -207,10 +257,43 @@ class MapViewerActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_zoom_in).setOnClickListener { zoom(1) }
         findViewById<MaterialButton>(R.id.btn_zoom_out).setOnClickListener { zoom(-1) }
         findViewById<MaterialButton>(R.id.btn_map_locate).setOnClickListener { onLocate() }
-        findViewById<MaterialButton>(R.id.btn_map_layers).setOnClickListener { showLayerDialog() }
-        findViewById<MaterialButton>(R.id.btn_map_memory).setOnClickListener { showMemoryDialog() }
-        findViewById<MaterialButton>(R.id.btn_map_gps).setOnClickListener { onGpsPin() }
-        findViewById<MaterialButton>(R.id.btn_map_remove).setOnClickListener { confirmRemoveMap() }
+        findViewById<ImageButton>(R.id.btn_map_tools).setOnClickListener { toggleMapTools() }
+        findViewById<MaterialButton>(R.id.btn_map_layers).setOnClickListener {
+            closeMapTools()
+            showLayerDialog()
+        }
+        findViewById<MaterialButton>(R.id.btn_map_memory).setOnClickListener {
+            closeMapTools()
+            showMemoryDialog()
+        }
+        findViewById<MaterialButton>(R.id.btn_map_gps).setOnClickListener {
+            closeMapTools()
+            onGpsPin()
+        }
+        findViewById<MaterialButton>(R.id.btn_map_remove).setOnClickListener {
+            closeMapTools()
+            confirmRemoveMap()
+        }
+        findViewById<MaterialButton>(R.id.btn_map_heading).setOnClickListener {
+            closeMapTools()
+            setHeadingWanted(!headingWanted)
+        }
+        findViewById<MaterialButton>(R.id.btn_map_measure).setOnClickListener {
+            closeMapTools()
+            openMeasure()
+        }
+        findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.switch_measure_units)
+            .setOnCheckedChangeListener { _, standard ->
+                measureMetric = !standard
+                refreshMeasureReadout()
+            }
+        styleMeasureUnits()
+        findViewById<ImageButton>(R.id.btn_measure_close).setOnClickListener { closeMeasure() }
+        findViewById<MaterialButton>(R.id.btn_pin_popup_edit).setOnClickListener {
+            val pin = popupPin ?: return@setOnClickListener
+            hidePinPopup()
+            showPinEditor(pin, pin.latitude, pin.longitude, pin.source, pin.accuracyMeters, focusNotes = true)
+        }
         updateRemoveButton()
     }
 
@@ -223,16 +306,31 @@ class MapViewerActivity : AppCompatActivity() {
             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                 userMovedMap = true
             }
+            hidePinPopup()
+            closeMapTools()
         }
+        ready.addOnCameraMoveListener { positionHeadingArrow() }
         ready.addOnMapClickListener { latLng ->
-            showDetails(getString(R.string.map_tap_coordinates, latLng.latitude, latLng.longitude))
-            showPinEditor(
-                existing = null,
-                latitude = latLng.latitude,
-                longitude = latLng.longitude,
-                source = MapMemoryPin.SOURCE_MAP_TAP,
-                accuracy = null,
-            )
+            closeMapTools()
+            if (measuring) {
+                hidePinPopup()
+                placeMeasurePoint(latLng)
+                return@addOnMapClickListener true
+            }
+            val pin = pinAt(ready, latLng)
+            if (pin != null) {
+                showPinPopup(pin)
+            } else {
+                hidePinPopup()
+                showDetails(getString(R.string.map_tap_coordinates, latLng.latitude, latLng.longitude))
+                showPinEditor(
+                    existing = null,
+                    latitude = latLng.latitude,
+                    longitude = latLng.longitude,
+                    source = MapMemoryPin.SOURCE_MAP_TAP,
+                    accuracy = null,
+                )
+            }
             true
         }
         val archive = pendingArchive
@@ -258,6 +356,7 @@ class MapViewerActivity : AppCompatActivity() {
     private fun applyEmpty(map: MapLibreMap) {
         map.setStyle(Style.Builder().fromJson(ProtomapsStyle.empty())) {
             reloadPins()
+            reloadMeasure()
             finishOpeningPlacement()
         }
     }
@@ -268,6 +367,7 @@ class MapViewerActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tv_map_subtitle).text = getString(R.string.map_credit)
         map.setStyle(Style.Builder().fromJson(ProtomapsStyle.forFile(file))) {
             reloadPins()
+            reloadMeasure()
             applyLayerVisibility()
             finishOpeningPlacement()
         }
@@ -404,6 +504,9 @@ class MapViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.root_map_layout).setBackgroundColor(bgColor)
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageButton>(R.id.btn_map_tools).imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageButton>(R.id.btn_measure_close).imageTintList = ColorStateList.valueOf(accentColor)
+        styleMeasureUnits()
         findViewById<TextView>(R.id.tv_map_title).setTextColor(accentColor)
 
         val btnImportMap = findViewById<MaterialButton>(R.id.btn_import_map)
@@ -417,6 +520,9 @@ class MapViewerActivity : AppCompatActivity() {
             R.id.btn_map_memory,
             R.id.btn_map_gps,
             R.id.btn_map_remove,
+            R.id.btn_map_heading,
+            R.id.btn_map_measure,
+            R.id.btn_pin_popup_edit,
         )
         for (id in controlIds) {
             val button = findViewById<MaterialButton>(id)
@@ -427,6 +533,9 @@ class MapViewerActivity : AppCompatActivity() {
         val cardMapInfo = findViewById<MaterialCardView>(R.id.card_map_info)
         cardMapInfo.setCardBackgroundColor(cardBgColor)
         cardMapInfo.strokeColor = cardStrokeColor
+        val cardPinPopup = findViewById<MaterialCardView>(R.id.card_pin_popup)
+        cardPinPopup.setCardBackgroundColor(cardBgColor)
+        cardPinPopup.strokeColor = cardStrokeColor
 
         ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
     }
@@ -443,23 +552,256 @@ class MapViewerActivity : AppCompatActivity() {
         if (!::memoryRepository.isInitialized) return
         val style = maplibreMap?.style ?: return
         val features = memoryRepository.getAllPins().map { pin ->
-            Feature.fromGeometry(Point.fromLngLat(pin.longitude, pin.latitude))
+            Feature.fromGeometry(Point.fromLngLat(pin.longitude, pin.latitude)).apply {
+                addStringProperty("pinId", pin.id)
+            }
         }
         val collection = FeatureCollection.fromFeatures(features)
         val existing = style.getSource("memory-pins") as? GeoJsonSource
         if (existing == null) {
+            if (style.getImage(PIN_IMAGE) == null) style.addImage(PIN_IMAGE, pinBitmap())
             style.addSource(GeoJsonSource("memory-pins", collection))
             style.addLayer(
-                CircleLayer("memory-pins-layer", "memory-pins").withProperties(
-                    PropertyFactory.circleRadius(7f),
+                SymbolLayer("memory-pins-layer", "memory-pins").withProperties(
+                    PropertyFactory.iconImage(PIN_IMAGE),
+                    PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconSize(
+                        Expression.interpolate(
+                            Expression.exponential(2.0),
+                            Expression.zoom(),
+                            Expression.stop(8, 0.55),
+                            Expression.stop(14, 1.4),
+                            Expression.stop(18, 4.0),
+                        ),
+                    ),
+                ),
+            )
+        } else {
+            existing.setGeoJson(collection)
+        }
+    }
+
+    private fun openMeasure() {
+        measuring = true
+        measureStart = null
+        measureEnd = null
+        findViewById<View>(R.id.map_measure_bar).visibility = View.VISIBLE
+        refreshMeasureReadout()
+        reloadMeasure()
+    }
+
+    private fun closeMeasure() {
+        measuring = false
+        measureStart = null
+        measureEnd = null
+        findViewById<View>(R.id.map_measure_bar).visibility = View.GONE
+        reloadMeasure()
+    }
+
+    private fun placeMeasurePoint(latLng: LatLng) {
+        if (measureStart == null || measureEnd != null) {
+            measureStart = latLng
+            measureEnd = null
+        } else {
+            measureEnd = latLng
+        }
+        refreshMeasureReadout()
+        reloadMeasure()
+    }
+
+    private fun refreshMeasureReadout() {
+        val label = findViewById<TextView>(R.id.tv_measure_distance)
+        val end = measureEnd
+        val start = measureStart
+        label.text = when {
+            start == null -> getString(R.string.map_measure_first)
+            end == null -> getString(R.string.map_measure_second)
+            else -> formatDistance(distanceMeters(start, end))
+        }
+        styleMeasureUnits()
+    }
+
+    private fun styleMeasureUnits() {
+        val accent = ContextCompat.getColor(this, R.color.amber_accent)
+        val idle = ContextCompat.getColor(this, R.color.text_secondary)
+        val km = findViewById<TextView>(R.id.tv_measure_km)
+        val mi = findViewById<TextView>(R.id.tv_measure_mi)
+        km.setTextColor(if (measureMetric) accent else idle)
+        mi.setTextColor(if (measureMetric) idle else accent)
+        km.setTypeface(null, if (measureMetric) Typeface.BOLD else Typeface.NORMAL)
+        mi.setTypeface(null, if (measureMetric) Typeface.NORMAL else Typeface.BOLD)
+    }
+
+    private fun distanceMeters(start: LatLng, end: LatLng): Double {
+        val lat1 = Math.toRadians(start.latitude)
+        val lat2 = Math.toRadians(end.latitude)
+        val dLat = lat2 - lat1
+        val dLon = Math.toRadians(end.longitude - start.longitude)
+        val h = sin(dLat / 2).pow(2) + cos(lat1) * cos(lat2) * sin(dLon / 2).pow(2)
+        return 2 * 6_371_000.0 * asin(sqrt(h))
+    }
+
+    private fun formatDistance(meters: Double): String {
+        return if (measureMetric) {
+            if (meters < 1000.0) getString(R.string.map_measure_meters, meters)
+            else getString(R.string.map_measure_km, meters / 1000.0)
+        } else {
+            val feet = meters * 3.280839895
+            if (feet < 1000.0) getString(R.string.map_measure_feet, feet)
+            else getString(R.string.map_measure_miles, meters / 1609.344)
+        }
+    }
+
+    private fun reloadMeasure() {
+        val style = maplibreMap?.style ?: return
+        val start = measureStart
+        val end = measureEnd
+        val points = listOfNotNull(start, end).map { spot ->
+            Feature.fromGeometry(Point.fromLngLat(spot.longitude, spot.latitude))
+        }
+        val line = if (start != null && end != null) {
+            Feature.fromGeometry(
+                LineString.fromLngLats(
+                    listOf(
+                        Point.fromLngLat(start.longitude, start.latitude),
+                        Point.fromLngLat(end.longitude, end.latitude),
+                    ),
+                ),
+            )
+        } else {
+            null
+        }
+        val lineCollection = FeatureCollection.fromFeatures(listOfNotNull(line))
+        val pointCollection = FeatureCollection.fromFeatures(points)
+        val lineSource = style.getSource("measure-line") as? GeoJsonSource
+        if (lineSource == null) {
+            style.addSource(GeoJsonSource("measure-line", lineCollection))
+            style.addSource(GeoJsonSource("measure-points", pointCollection))
+            style.addLayer(
+                LineLayer("measure-line-layer", "measure-line").withProperties(
+                    PropertyFactory.lineColor("#E6A15C"),
+                    PropertyFactory.lineWidth(3.5f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                ),
+            )
+            style.addLayer(
+                CircleLayer("measure-points-layer", "measure-points").withProperties(
+                    PropertyFactory.circleRadius(5f),
                     PropertyFactory.circleColor("#E6A15C"),
                     PropertyFactory.circleStrokeWidth(2f),
                     PropertyFactory.circleStrokeColor("#1A1208"),
                 ),
             )
         } else {
-            existing.setGeoJson(collection)
+            lineSource.setGeoJson(lineCollection)
+            (style.getSource("measure-points") as? GeoJsonSource)?.setGeoJson(pointCollection)
         }
+    }
+
+    private fun pinBitmap(): Bitmap {
+        val density = resources.displayMetrics.density
+        val width = (28 * density).toInt().coerceAtLeast(28)
+        val height = (46 * density).toInt().coerceAtLeast(46)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val stem = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B71C1C")
+            strokeWidth = 2.5f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+        val head = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E53935")
+            style = Paint.Style.FILL
+        }
+        val cx = width / 2f
+        val headY = 10f * density
+        val headRadius = 8f * density
+        canvas.drawLine(cx, headY + headRadius * 0.4f, cx, height - density, stem)
+        canvas.drawCircle(cx, headY, headRadius, head)
+        return bitmap
+    }
+
+    private fun toggleMapTools() {
+        val menu = findViewById<View>(R.id.map_tool_menu)
+        menu.visibility = if (menu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    private fun closeMapTools() {
+        findViewById<View>(R.id.map_tool_menu).visibility = View.GONE
+    }
+
+    private fun setHeadingWanted(wanted: Boolean) {
+        headingWanted = wanted
+        val button = findViewById<MaterialButton>(R.id.btn_map_heading)
+        button.strokeWidth = if (wanted) (2 * resources.displayMetrics.density).toInt() else (1 * resources.displayMetrics.density).toInt()
+        syncHeadingListener()
+    }
+
+    private fun syncHeadingListener() {
+        val arrow = findViewById<View>(R.id.map_heading_arrow)
+        val compass = findViewById<View>(R.id.map_compass)
+        if (!headingWanted) {
+            arrow.visibility = View.GONE
+            compass.visibility = View.INVISIBLE
+            if (headingListening) {
+                mapHeading.stop()
+                headingListening = false
+            }
+            return
+        }
+        if (!headingListening) {
+            headingReference()
+            headingListening = mapHeading.start()
+            if (!headingListening) {
+                headingWanted = false
+                arrow.visibility = View.GONE
+                compass.visibility = View.INVISIBLE
+                showDetails(getString(R.string.map_heading_unavailable))
+                return
+            }
+        }
+        compass.visibility = View.VISIBLE
+        compass.bringToFront()
+        placeCompass()
+        positionHeadingArrow()
+    }
+
+    private fun placeCompass() {
+        val compass = findViewById<View>(R.id.map_compass)
+        compass.invalidate()
+    }
+
+    private fun displayRotation(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return display?.rotation ?: Surface.ROTATION_0
+        }
+        @Suppress("DEPRECATION")
+        return windowManager.defaultDisplay.rotation
+    }
+
+    private fun headingReference() {
+        if (!headingLat.isNaN() && !headingLon.isNaN()) {
+            mapHeading.setLocation(headingLat, headingLon)
+            return
+        }
+        val target = maplibreMap?.cameraPosition?.target ?: return
+        mapHeading.setLocation(target.latitude, target.longitude)
+    }
+
+    private fun noteHeadingFix(latitude: Double, longitude: Double) {
+        headingLat = latitude
+        headingLon = longitude
+        if (headingListening) mapHeading.setLocation(latitude, longitude)
+    }
+
+    private fun positionHeadingArrow() {
+        if (!headingWanted) return
+        val bearing = maplibreMap?.cameraPosition?.bearing?.toFloat() ?: 0f
+        findViewById<View>(R.id.map_heading_arrow).rotation = lastAzimuth - bearing
+        // Bearing is degrees clockwise from north at the top of the screen.
+        findViewById<View>(R.id.map_compass).rotation = -bearing
     }
 
     private fun updateRemoveButton() {
@@ -558,12 +900,56 @@ class MapViewerActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun pinAt(map: MapLibreMap, latLng: LatLng): MapMemoryPin? {
+        if (map.style?.getLayer("memory-pins-layer") == null) return null
+        val screen = map.projection.toScreenLocation(latLng)
+        val pad = 16f * resources.displayMetrics.density
+        val hits = map.queryRenderedFeatures(
+            RectF(screen.x - pad, screen.y - pad, screen.x + pad, screen.y + pad),
+            "memory-pins-layer",
+        )
+        val id = hits.firstOrNull()?.getStringProperty("pinId").orEmpty()
+        if (id.isEmpty()) return null
+        return memoryRepository.getPinById(id)
+    }
+
+    private fun showPinPopup(pin: MapMemoryPin) {
+        popupPin = pin
+        findViewById<TextView>(R.id.tv_pin_popup_title).text = pin.title
+        findViewById<TextView>(R.id.tv_pin_popup_notes).text =
+            pin.notes.ifBlank { getString(R.string.map_pin_notes_empty) }
+        val card = findViewById<View>(R.id.card_pin_popup)
+        card.visibility = View.VISIBLE
+        card.post { placePinPopup(pin) }
+    }
+
+    private fun hidePinPopup() {
+        popupPin = null
+        findViewById<View>(R.id.card_pin_popup).visibility = View.GONE
+    }
+
+    private fun placePinPopup(pin: MapMemoryPin) {
+        val map = maplibreMap ?: return
+        val card = findViewById<View>(R.id.card_pin_popup)
+        if (card.visibility != View.VISIBLE || card.width == 0) return
+        val screen = map.projection.toScreenLocation(LatLng(pin.latitude, pin.longitude))
+        val parent = card.parent as View
+        val gap = 8f * resources.displayMetrics.density
+        var x = screen.x - card.width / 2f
+        var y = screen.y - card.height - 36f * resources.displayMetrics.density
+        x = x.coerceIn(gap, (parent.width - card.width - gap).coerceAtLeast(gap))
+        y = y.coerceIn(gap, (parent.height - card.height - gap).coerceAtLeast(gap))
+        card.x = x
+        card.y = y
+    }
+
     private fun showPinEditor(
         existing: MapMemoryPin?,
         latitude: Double,
         longitude: Double,
         source: String,
         accuracy: Float?,
+        focusNotes: Boolean = false,
     ) {
         val view = layoutInflater.inflate(R.layout.dialog_map_pin, null)
         val coords = view.findViewById<TextView>(R.id.tv_pin_coords)
@@ -572,6 +958,7 @@ class MapViewerActivity : AppCompatActivity() {
         coords.text = formatPinCoords(latitude, longitude, accuracy)
         title.setText(existing?.title.orEmpty())
         notes.setText(existing?.notes.orEmpty())
+        if (focusNotes) notes.requestFocus()
         val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(if (existing == null) R.string.map_pin_new else R.string.map_pin_edit)
             .setView(view)
@@ -618,6 +1005,7 @@ class MapViewerActivity : AppCompatActivity() {
             .setMessage(getString(R.string.map_delete_pin_message, pin.title))
             .setPositiveButton(R.string.map_pin_delete) { _, _ ->
                 if (memoryRepository.deletePin(pin.id)) {
+                    if (popupPin?.id == pin.id) hidePinPopup()
                     reloadPins()
                     showDetails(getString(R.string.map_pin_deleted, pin.title))
                 }
@@ -710,6 +1098,7 @@ class MapViewerActivity : AppCompatActivity() {
         }
         val last = lastKnownFix(manager, LocationManager.GPS_PROVIDER)
         if (last != null && !(respectPan && userMovedMap)) {
+            noteHeadingFix(last.latitude, last.longitude)
             centerCamera(last.latitude, last.longitude, 13.0)
             if (announce) showDetails(getString(R.string.map_start_gps))
             return
@@ -738,6 +1127,7 @@ class MapViewerActivity : AppCompatActivity() {
         }
         val last = lastKnownFix(manager, provider)
         if (last != null) {
+            noteHeadingFix(last.latitude, last.longitude)
             offerGpsPin(last)
             return
         }
@@ -773,6 +1163,7 @@ class MapViewerActivity : AppCompatActivity() {
         val use = gpsUse
         val listener = LocationListener { location ->
             if (use != gpsUse) return@LocationListener
+            noteHeadingFix(location.latitude, location.longitude)
             val mode = gpsWait
             val pan = gpsRespectPan
             val say = gpsAnnounce
@@ -954,6 +1345,7 @@ class MapViewerActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
         private const val EXTRA_MAP_PATH = "extra_map_path"
+        private const val PIN_IMAGE = "ark-pin"
 
         fun createIntent(context: Context, isRedFilterActive: Boolean, mapPath: String? = null): Intent {
             return Intent(context, MapViewerActivity::class.java).apply {

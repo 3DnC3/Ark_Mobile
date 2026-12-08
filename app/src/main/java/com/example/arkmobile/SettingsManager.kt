@@ -86,6 +86,10 @@ class SettingsManager(context: Context) {
         get() = storedLevel(KEY_SCREEN_BRIGHTNESS, ScreenDisplay.DEFAULT_LEVEL)
         set(value) = storeLevel(KEY_SCREEN_BRIGHTNESS, value)
 
+    var selectedAiModelFilename: String
+        get() = prefs.getString(KEY_SELECTED_AI_MODEL, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SELECTED_AI_MODEL, value).apply()
+
     fun windowBrightness(redFilterActive: Boolean): Float {
         return if (redFilterActive) redFilterBrightness else screenBrightness
     }
@@ -112,5 +116,6 @@ class SettingsManager(context: Context) {
         private const val KEY_STORAGE_KIND = "key_storage_kind"
         private const val KEY_STORAGE_SORT = "key_storage_sort"
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
+        private const val KEY_SELECTED_AI_MODEL = "key_selected_ai_model"
     }
 }

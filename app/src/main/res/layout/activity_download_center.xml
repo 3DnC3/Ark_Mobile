@@ -26,7 +26,7 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/btn_back_description"
                 android:src="@android:drawable/ic_menu_revert"
-                android:tint="@color/amber_accent" />
+                app:tint="@color/amber_accent" />
 
             <TextView
                 android:layout_width="0dp"
