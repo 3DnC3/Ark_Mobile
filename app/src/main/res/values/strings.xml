@@ -21,6 +21,9 @@
     <string name="menu_red_filter">RED FILTER</string>
     <string name="menu_settings">SETTINGS</string>
     <string name="menu_locker">LOCKER</string>
+    <string name="menu_tools">TOOLS</string>
+    <string name="empty_container_message">Nothing here yet.</string>
+    <string name="empty_container_subtitle">This section is a placeholder for future updates.</string>
 
     <!-- Library Activity -->
     <string name="repository_directory_label">REPOSITORY DIRECTORY</string>

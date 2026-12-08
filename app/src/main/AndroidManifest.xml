@@ -124,6 +124,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".EmptyContainerActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".map.MapViewerActivity"
             android:exported="false" />
 
