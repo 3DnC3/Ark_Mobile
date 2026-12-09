@@ -271,7 +271,7 @@ class ImportReadersTest {
         val output = ByteArrayOutputStream()
         val copied = FileStreams.copy(input, output)
         assertEquals(20_000L, copied)
-        assertTrue(requested in 1..FileStreams.DEFAULT_BUFFER)
+        assertTrue((requested in (1..FileStreams.DEFAULT_BUFFER)))
         assertEquals("notes.txt", FileStreams.sanitizeFileName("../../secret/notes.txt"))
     }
 
@@ -297,10 +297,12 @@ class ImportReadersTest {
         assertEquals(10, info.minZoom)
         assertEquals(14, info.maxZoom)
         assertEquals(37.7, info.bounds!!.minLatitude, 0.0001)
-        assertEquals(-122.5, info.bounds!!.minLongitude, 0.0001)
+        assertEquals(-122.5, info.bounds.minLongitude, 0.0001)
         assertEquals(12, info.centerZoom)
         assertEquals(3, MbTilesCatalog.xyzRowToTms(0, 2))
-        assertEquals(0 to 0, MbTilesCatalog.tileXY(0.0, 0.0, 0))
+        val (tileX, tileY) = MbTilesCatalog.tileXY(0.0, 0.0, 0)
+        assertEquals(0, tileX)
+        assertEquals(0, tileY)
 
         val vector = MbTilesCatalog.inspect(
             setOf("metadata", "tiles"),

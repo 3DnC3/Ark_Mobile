@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -38,7 +37,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
+import androidx.core.graphics.toColorInt
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
@@ -89,7 +91,7 @@ class MapViewerActivity : AppCompatActivity() {
         MapLayer.BUILDINGS to ProtomapsStyle.BUILDINGS,
         MapLayer.NAMES to ProtomapsStyle.NAMES,
     )
-    private val visibleLayers = styleLayers.map { it.first }.toMutableSet()
+    private val visibleLayers = styleLayers.asSequence().map { (layer, _) -> layer }.toMutableSet()
     private val regionOrder = compareByDescending<MapRegion> { it.poc }
         .thenBy { region ->
             when (region.kind) {
@@ -299,7 +301,7 @@ class MapViewerActivity : AppCompatActivity() {
 
     private fun onMapReady(ready: MapLibreMap) {
         maplibreMap = ready
-        ready.uiSettings.setCompassEnabled(false)
+        ready.uiSettings.isCompassEnabled = false
         ready.uiSettings.isLogoEnabled = false
         ready.uiSettings.isAttributionEnabled = false
         ready.addOnCameraMoveStartedListener { reason ->
@@ -334,7 +336,7 @@ class MapViewerActivity : AppCompatActivity() {
             true
         }
         val archive = pendingArchive
-        if (archive != null && archive.isFile) applyArchive(ready, archive) else applyEmpty(ready)
+        if ((archive != null) && (archive.isFile)) applyArchive(ready, archive) else applyEmpty(ready)
     }
 
     private fun zoom(direction: Int) {
@@ -405,7 +407,7 @@ class MapViewerActivity : AppCompatActivity() {
         updateRemoveButton()
         rememberCenter(file)
         val map = maplibreMap
-        if (map != null) applyArchive(map, file)
+        map?.let { applyArchive(it, file) }
     }
 
     private fun showDownloadDialog() {
@@ -468,6 +470,7 @@ class MapViewerActivity : AppCompatActivity() {
 
     private fun loadDefaultOrFirstMap() {
         val chosen = mapManager.getImportedMapFiles()
+            .asSequence()
             .filter { it.extension.equals("pmtiles", ignoreCase = true) && it.name.startsWith("protomaps-") }
             .maxByOrNull { it.lastModified() }
         if (chosen == null) {
@@ -704,15 +707,15 @@ class MapViewerActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         val width = (28 * density).toInt().coerceAtLeast(28)
         val height = (46 * density).toInt().coerceAtLeast(46)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val stem = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B71C1C")
+            color = "#B71C1C".toColorInt()
             strokeWidth = 2.5f * density
             strokeCap = Paint.Cap.ROUND
         }
         val head = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#E53935")
+            color = "#E53935".toColorInt()
             style = Paint.Style.FILL
         }
         val cx = width / 2f
@@ -725,7 +728,7 @@ class MapViewerActivity : AppCompatActivity() {
 
     private fun toggleMapTools() {
         val menu = findViewById<View>(R.id.map_tool_menu)
-        menu.visibility = if (menu.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        menu.isVisible = !menu.isVisible
     }
 
     private fun closeMapTools() {
@@ -819,12 +822,14 @@ class MapViewerActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
         }
-        column.addView(TextView(themed).apply {
-            text = getString(R.string.map_layer_note)
-            setTextColor(ink)
-            textSize = 14f
-            setPadding(0, 0, 0, pad / 2)
-        })
+        column.addView(
+            TextView(themed).apply {
+                text = getString(R.string.map_layer_note)
+                setTextColor(ink)
+                textSize = 14f
+                setPadding(0, 0, 0, pad / 2)
+            },
+        )
         for ((layer, _) in styleLayers) {
             column.addView(CheckBox(themed).apply {
                 text = getString(layer.labelRes)
@@ -1086,7 +1091,7 @@ class MapViewerActivity : AppCompatActivity() {
 
     private fun gpsProviderOn(): Boolean {
         val manager = getSystemService(LocationManager::class.java) ?: return false
-        return runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+        return runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(defaultValue = false)
     }
 
     private fun requestGpsCenter(respectPan: Boolean, announce: Boolean = true) {
@@ -1350,7 +1355,7 @@ class MapViewerActivity : AppCompatActivity() {
         fun createIntent(context: Context, isRedFilterActive: Boolean, mapPath: String? = null): Intent {
             return Intent(context, MapViewerActivity::class.java).apply {
                 putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive)
-                if (mapPath != null) putExtra(EXTRA_MAP_PATH, mapPath)
+                mapPath?.let { putExtra(EXTRA_MAP_PATH, it) }
             }
         }
 

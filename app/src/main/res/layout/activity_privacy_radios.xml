@@ -5,7 +5,6 @@
     android:id="@+id/root_privacy_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
     android:fillViewport="true"
     tools:context=".PrivacyRadiosActivity">
 

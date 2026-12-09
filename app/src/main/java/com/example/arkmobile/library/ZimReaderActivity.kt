@@ -19,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.LibraryStorageManager
@@ -77,12 +78,19 @@ class ZimReaderActivity : AppCompatActivity() {
             }
         }
         buildScreen()
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = goBack()
-        })
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(enabled = true) {
+                override fun handleOnBackPressed() = goBack()
+            },
+        )
         openArchive()
     }
 
+    // JavaScript is required by local ZIM/kiwix content; file/content access stays disabled.
+    // statusBarColor/navigationBarColor setters still apply pre-API 35.
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -114,7 +122,7 @@ class ZimReaderActivity : AppCompatActivity() {
             hint = getString(R.string.library_zim_search_hint)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(170, 176, 168))
-            setSingleLine(true)
+            isSingleLine = true
         }
         searchRow.addView(searchBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         searchButton = Button(this).apply {
@@ -187,18 +195,18 @@ class ZimReaderActivity : AppCompatActivity() {
                 return@launch
             }
             archive = opened
-            val start = withContext(Dispatchers.IO) {
+            val (startPath, startTitle) = withContext(Dispatchers.IO) {
                 opened.mainPath() to opened.archiveTitle()
             }
             if (isDestroyed) return@launch
-            archiveTitle = start.second
-            titleView.text = start.second.ifBlank { sourceFile.name }
+            archiveTitle = startTitle
+            titleView.text = startTitle.ifBlank { sourceFile.name }
             searchButton.isEnabled = true
             askButton.isEnabled = true
-            if (start.first.isBlank()) {
+            if (startPath.isBlank()) {
                 showMessage(getString(R.string.library_zim_no_main))
             } else {
-                showPath(start.first)
+                showPath(startPath)
             }
         }
     }
@@ -216,7 +224,7 @@ class ZimReaderActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 null
             }
-            if (isDestroyed || currentPath != path) return@launch
+            if ((isDestroyed) || (currentPath != path)) return@launch
             if (item == null) {
                 showMessage(getString(R.string.library_text_unavailable))
                 return@launch
@@ -231,7 +239,7 @@ class ZimReaderActivity : AppCompatActivity() {
     }
 
     private fun goBack() {
-        if (resultsScroll.visibility == View.VISIBLE) {
+        if (resultsScroll.isVisible) {
             resultsScroll.visibility = View.GONE
             return
         }

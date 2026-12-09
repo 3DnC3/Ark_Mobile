@@ -2,6 +2,7 @@ package com.example.arkmobile
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.storage.StorageBrowser
@@ -16,38 +17,38 @@ class SettingsManager(context: Context) {
 
     var isRedFilterActive: Boolean
         get() = prefs.getBoolean(KEY_RED_FILTER, false)
-        set(value) = prefs.edit().putBoolean(KEY_RED_FILTER, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_RED_FILTER, value) }
 
     /** Window brightness while the red filter is on, from 0.02 to 1. */
     var redFilterBrightness: Float
         get() = prefs.getFloat(KEY_RED_FILTER_BRIGHTNESS, RedFilter.DEFAULT_BRIGHTNESS)
             .coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
-        set(value) = prefs.edit()
-            .putFloat(
+        set(value) = prefs.edit {
+            putFloat(
                 KEY_RED_FILTER_BRIGHTNESS,
                 value.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS),
             )
-            .apply()
+        }
 
     /** Empty keeps imports in the documents and maps folders. Otherwise a library category id. */
     var importCategoryId: String
         get() {
             val stored = prefs.getString(KEY_IMPORT_CATEGORY, "").orEmpty()
-            return stored.takeIf { it.isEmpty() || it in LibraryPaths.categories }.orEmpty()
+            return stored.takeIf { (it.isEmpty() || (it in LibraryPaths.categories)) }.orEmpty()
         }
-        set(value) = prefs.edit().putString(KEY_IMPORT_CATEGORY, value).apply()
+        set(value) = prefs.edit { putString(KEY_IMPORT_CATEGORY, value) }
 
     var importAskCategory: Boolean
         get() = prefs.getBoolean(KEY_IMPORT_ASK_CATEGORY, false)
-        set(value) = prefs.edit().putBoolean(KEY_IMPORT_ASK_CATEGORY, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_ASK_CATEGORY, value) }
 
     var importSkipDuplicates: Boolean
         get() = prefs.getBoolean(KEY_IMPORT_SKIP_DUPLICATES, false)
-        set(value) = prefs.edit().putBoolean(KEY_IMPORT_SKIP_DUPLICATES, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_SKIP_DUPLICATES, value) }
 
     var importOpenSingle: Boolean
         get() = prefs.getBoolean(KEY_IMPORT_OPEN_SINGLE, false)
-        set(value) = prefs.edit().putBoolean(KEY_IMPORT_OPEN_SINGLE, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_OPEN_SINGLE, value) }
 
     /** Empty shows every downloaded file. Otherwise a shared library filter id. */
     var libraryListFilter: String
@@ -55,7 +56,7 @@ class SettingsManager(context: Context) {
             val stored = prefs.getString(KEY_LIBRARY_FILTER, "").orEmpty()
             return stored.takeIf { it in LibraryFileQuery.filterChoices() }.orEmpty()
         }
-        set(value) = prefs.edit().putString(KEY_LIBRARY_FILTER, value).apply()
+        set(value) = prefs.edit { putString(KEY_LIBRARY_FILTER, value) }
 
     var libraryListSort: LibraryFileQuery.Sort
         get() {
@@ -63,7 +64,7 @@ class SettingsManager(context: Context) {
             return runCatching { LibraryFileQuery.Sort.valueOf(stored.orEmpty()) }
                 .getOrDefault(LibraryFileQuery.Sort.NAME_ASC)
         }
-        set(value) = prefs.edit().putString(KEY_LIBRARY_SORT, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_LIBRARY_SORT, value.name) }
 
     var storageBrowserKind: StorageBrowser.Kind
         get() {
@@ -71,7 +72,7 @@ class SettingsManager(context: Context) {
             return runCatching { StorageBrowser.Kind.valueOf(stored.orEmpty()) }
                 .getOrDefault(StorageBrowser.Kind.ALL)
         }
-        set(value) = prefs.edit().putString(KEY_STORAGE_KIND, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_STORAGE_KIND, value.name) }
 
     var storageBrowserSort: StorageBrowser.Sort
         get() {
@@ -79,29 +80,22 @@ class SettingsManager(context: Context) {
             return runCatching { StorageBrowser.Sort.valueOf(stored.orEmpty()) }
                 .getOrDefault(StorageBrowser.Sort.NAME_ASC)
         }
-        set(value) = prefs.edit().putString(KEY_STORAGE_SORT, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_STORAGE_SORT, value.name) }
 
     /** Window brightness while the red filter is off. */
     var screenBrightness: Float
-        get() = storedLevel(KEY_SCREEN_BRIGHTNESS, ScreenDisplay.DEFAULT_LEVEL)
-        set(value) = storeLevel(KEY_SCREEN_BRIGHTNESS, value)
+        get() = prefs.getFloat(KEY_SCREEN_BRIGHTNESS, ScreenDisplay.DEFAULT_LEVEL)
+            .coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
+        set(value) = prefs.edit {
+            putFloat(KEY_SCREEN_BRIGHTNESS, value.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS))
+        }
 
     var selectedAiModelFilename: String
         get() = prefs.getString(KEY_SELECTED_AI_MODEL, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_SELECTED_AI_MODEL, value).apply()
+        set(value) = prefs.edit { putString(KEY_SELECTED_AI_MODEL, value) }
 
     fun windowBrightness(redFilterActive: Boolean): Float {
         return if (redFilterActive) redFilterBrightness else screenBrightness
-    }
-
-    private fun storedLevel(key: String, default: Float): Float {
-        return prefs.getFloat(key, default).coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
-    }
-
-    private fun storeLevel(key: String, value: Float) {
-        prefs.edit()
-            .putFloat(key, value.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS))
-            .apply()
     }
 
     companion object {

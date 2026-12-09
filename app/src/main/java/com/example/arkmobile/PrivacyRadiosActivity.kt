@@ -1,6 +1,5 @@
 package com.example.arkmobile
 
-import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -73,7 +72,7 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         val visible = controller.visibleRadios()
         visible.forEachIndexed { index, radio ->
             if (index > 0) holder.addView(divider())
-            val subtitle = if (radio == PrivacySettingsController.Radio.AIRPLANE &&
+            val subtitle = if ((radio == PrivacySettingsController.Radio.AIRPLANE) &&
                 controller.canWriteSecureSettings()
             ) {
                 getString(R.string.privacy_airplane_subtitle_secure)
@@ -97,11 +96,8 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         awaitingSystem = savedInstanceState?.getBoolean(STATE_AWAITING) == true
         goDarkActive = savedInstanceState?.getBoolean(STATE_GO_DARK) == true
         syncing = true
-        masterSwitch.isChecked = if (savedInstanceState != null) {
-            savedInstanceState.getBoolean(STATE_MASTER)
-        } else {
-            rows.keys.any { controller.isEnabled(it) == true }
-        }
+        masterSwitch.isChecked = savedInstanceState?.getBoolean(STATE_MASTER)
+            ?: rows.keys.any { controller.isEnabled(it) == true }
         syncing = false
     }
 
@@ -110,7 +106,7 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         refresh()
         if (!askedBluetooth && controller.needsBluetoothConnectPermission()) {
             askedBluetooth = true
-            bluetoothPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            bluetoothPermission.launch("android.permission.BLUETOOTH_CONNECT")
         }
         if (awaitingSystem) {
             awaitingSystem = false

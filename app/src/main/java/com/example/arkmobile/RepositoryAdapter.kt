@@ -22,7 +22,7 @@ class RepositoryAdapter(
 ) : RecyclerView.Adapter<RepositoryAdapter.ViewHolder>() {
 
     private val selected = linkedSetOf<String>().apply {
-        val present = files.map { it.absolutePath }.toSet()
+        val present = files.asSequence().map { it.absolutePath }.toSet()
         addAll(initialSelection.intersect(present))
     }
 
@@ -31,14 +31,14 @@ class RepositoryAdapter(
     fun selectAll() {
         selected.clear()
         files.forEach { selected.add(it.absolutePath) }
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size)
         onSelectionChanged(selectedFiles())
     }
 
     fun clearSelection() {
         if (selected.isEmpty()) return
         selected.clear()
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size)
         onSelectionChanged(emptyList())
     }
 

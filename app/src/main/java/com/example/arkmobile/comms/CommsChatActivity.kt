@@ -14,6 +14,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.R
@@ -67,7 +68,7 @@ class CommsChatActivity : AppCompatActivity() {
                 it.withCurrentNames(names, state.selfLongName, state.selfShortName)
             },
         )
-        adapter.notifyDataSetChanged()
+        adapter.submitList(messages)
         if (messages.isNotEmpty()) {
             findViewById<RecyclerView>(R.id.rv_messages).scrollToPosition(messages.lastIndex)
         }
@@ -109,9 +110,27 @@ class CommsChatActivity : AppCompatActivity() {
     }
 
     private class MessageAdapter(
-        private val items: List<MeshMessage>,
+        items: List<MeshMessage>,
     ) : RecyclerView.Adapter<MessageAdapter.Holder>() {
+        private val current = items.toMutableList()
         private val clock: DateFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
+
+        fun submitList(newItems: List<MeshMessage>) {
+            val snapshot = newItems.toList()
+            val diff = DiffUtil.calculateDiff(
+                object : DiffUtil.Callback() {
+                    override fun getOldListSize() = current.size
+                    override fun getNewListSize() = snapshot.size
+                    override fun areItemsTheSame(oldPos: Int, newPos: Int) =
+                        current[oldPos].localId == snapshot[newPos].localId
+                    override fun areContentsTheSame(oldPos: Int, newPos: Int) =
+                        current[oldPos] == snapshot[newPos]
+                },
+            )
+            current.clear()
+            current.addAll(snapshot)
+            diff.dispatchUpdatesTo(this)
+        }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val view = LayoutInflater.from(parent.context).inflate(R.layout.item_comms_message, parent, false)
@@ -119,7 +138,7 @@ class CommsChatActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            val message = items[position]
+            val message = current[position]
             holder.sender.text = MeshThreads.senderLabel(message.senderLongName, message.senderShortName)
             holder.body.text = message.body
             val time = clock.format(Date(message.sentAt))
@@ -129,7 +148,7 @@ class CommsChatActivity : AppCompatActivity() {
             holder.bubble.layoutParams = params
         }
 
-        override fun getItemCount(): Int = items.size
+        override fun getItemCount(): Int = current.size
 
         class Holder(view: View) : RecyclerView.ViewHolder(view) {
             val bubble: View = view.findViewById(R.id.message_bubble)

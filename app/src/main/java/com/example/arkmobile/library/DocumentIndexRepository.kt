@@ -20,7 +20,7 @@ internal object DocumentIndexRules {
         val normalized = slashPath.trim('/')
         require(normalized.isNotBlank()) { "Relative path cannot be blank." }
         val parts = normalized.split('/')
-        require(parts.none { it.isBlank() || it == "." || it == ".." }) {
+        require(parts.none { (it.isBlank() || (it == ".") || (it == "..")) }) {
             "Relative path must be normalized and remain inside the library directory."
         }
         return parts.joinToString("/")
@@ -173,14 +173,12 @@ class DocumentIndexRepository(
      * Marks an EXTRACTING document ready only when its ID-associated sidecar is a completed,
      * non-empty regular file whose size matches [extractedSizeBytes].
      */
-    fun markExtractionReady(documentId: String, extractedSizeBytes: Long): Boolean {
-        if (extractedSizeBytes <= 0L) return false
-        return withExtractionDeletion {
+    fun markExtractionReady(documentId: String, extractedSizeBytes: Long): Boolean =
+        extractedSizeBytes > 0L && withExtractionDeletion {
             synchronized(this) {
                 markExtractionReadyLocked(documentId, extractedSizeBytes)
             }
         }
-    }
 
     private fun markExtractionReadyLocked(documentId: String, extractedSizeBytes: Long): Boolean {
         val ready = inTransaction { db ->
@@ -287,18 +285,6 @@ class DocumentIndexRepository(
     @Synchronized
     override fun isExtractionActive(documentId: String): Boolean = activeExtractions.contains(documentId)
 
-    @Synchronized
-    fun findDocumentsNeedingExtraction(): List<IndexedDocument> = queryMany(
-        "${DocumentIndexDatabase.COL_EXTRACTION_STATUS} IN (?, ?)",
-        arrayOf(DocumentExtractionStatus.PENDING.name, DocumentExtractionStatus.FAILED.name),
-    )
-
-    @Synchronized
-    fun findReadyDocuments(): List<IndexedDocument> = queryMany(
-        "${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?",
-        arrayOf(DocumentExtractionStatus.READY.name),
-    )
-
     override fun close() {
         withExtractionDeletion {
             synchronized(this) {
@@ -379,23 +365,6 @@ class DocumentIndexRepository(
         }
     }
 
-    private fun queryMany(selection: String, args: Array<String>): List<IndexedDocument> {
-        val db = dbHelper.readableDatabase
-        val documents = mutableListOf<IndexedDocument>()
-        db.query(
-            DocumentIndexDatabase.TABLE_DOCUMENTS,
-            null,
-            selection,
-            args,
-            null,
-            null,
-            "${DocumentIndexDatabase.COL_RELATIVE_PATH} COLLATE NOCASE",
-        ).use { cursor ->
-            while (cursor.moveToNext()) documents += parse(cursor)
-        }
-        return documents
-    }
-
     private fun parse(cursor: Cursor): IndexedDocument {
         fun string(column: String): String =
             cursor.getString(cursor.getColumnIndexOrThrow(column))
@@ -428,15 +397,17 @@ class DocumentIndexRepository(
         )
     }
 
+    // No KTX transaction{} exists for the framework SQLiteDatabase (only Room's
+    // SupportSQLiteDatabase has one); manual transaction handling is intentional.
+    @android.annotation.SuppressLint("UseKtx")
     private fun <T> inTransaction(block: (android.database.sqlite.SQLiteDatabase) -> T): T {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
-        try {
-            val result = block(db)
-            db.setTransactionSuccessful()
-            return result
+        val result = try {
+            block(db).also { db.setTransactionSuccessful() }
         } finally {
             db.endTransaction()
         }
+        return result
     }
 }

@@ -50,6 +50,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
         loadText()
     }
 
+    @Suppress("DEPRECATION") // statusBarColor/navigationBarColor setters still apply pre-API 35
     private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -59,10 +60,12 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(8), dp(12), dp(8))
         }
-        toolbar.addView(Button(this).apply {
-            text = getString(R.string.btn_back_description)
-            setOnClickListener { finish() }
-        })
+        toolbar.addView(
+            Button(this).apply {
+                text = getString(R.string.btn_back_description)
+                setOnClickListener { finish() }
+            },
+        )
         toolbar.addView(TextView(this).apply {
             text = sourceFile.name
             textSize = 18f
@@ -85,7 +88,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             textSize = 16f
             setTextIsSelectable(true)
             setPadding(dp(18), dp(14), dp(18), dp(24))
-            setText(getString(R.string.library_reader_loading))
+            text = getString(R.string.library_reader_loading)
         }
         root.addView(ScrollView(this).apply {
             isFillViewport = true
@@ -122,11 +125,10 @@ class TextDocumentReaderActivity : AppCompatActivity() {
                     body.text = loaded.text
                     if (extractedDocx && loaded.text.isBlank()) showOriginalFallback()
                 },
-                onFailure = {
-                    body.text = it.message ?: getString(R.string.library_text_unavailable)
-                    if (extractedDocx) showOriginalFallback()
-                },
-            )
+            ) {
+                body.text = it.message ?: getString(R.string.library_text_unavailable)
+                if (extractedDocx) showOriginalFallback()
+            }
         }
     }
 
@@ -134,14 +136,14 @@ class TextDocumentReaderActivity : AppCompatActivity() {
         val dbFile = File(File(libraryDir, "databases"), "document_index.db")
         check(dbFile.isFile) { getString(R.string.library_docx_extraction_missing) }
 
-        val indexed = com.example.arkmobile.library.DocumentIndexRepository(this, libraryDir).use { index ->
+        val indexed = DocumentIndexRepository(this, libraryDir).use { index ->
             index.findByPath(relativePath)
         } ?: error(getString(R.string.library_docx_extraction_missing))
-        check(indexed.extractionStatus == com.example.arkmobile.library.DocumentExtractionStatus.READY) {
+        check(indexed.extractionStatus == DocumentExtractionStatus.READY) {
             getString(R.string.library_docx_extraction_missing)
         }
-        check(indexed.sidecarName == "${indexed.documentId}.txt" &&
-            indexed.sidecarName.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.txt$"))
+        check(((indexed.sidecarName == "${indexed.documentId}.txt") &&
+            indexed.sidecarName.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.txt$")))
         ) { getString(R.string.library_docx_extraction_invalid) }
 
         val sidecarRelativePath = "documents/extracted/by-id/${indexed.sidecarName}"
@@ -167,7 +169,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             while (output.length < limit) {
                 val count = reader.read(buffer, 0, minOf(buffer.size, limit - output.length))
                 if (count < 0) break
-                output.append(buffer, 0, count)
+                output.appendRange(buffer, 0, count)
             }
             if (output.length == limit && reader.read() != -1) truncated = true
         }

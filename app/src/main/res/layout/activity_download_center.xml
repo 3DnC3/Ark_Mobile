@@ -4,7 +4,6 @@
     android:id="@+id/root_download"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
     android:fillViewport="true">
 
     <LinearLayout
@@ -90,7 +89,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:background="@drawable/bg_input"
-            android:hint="@string/download_query_hint"
             android:imeOptions="actionSearch"
             android:importantForAutofill="no"
             android:inputType="text"
@@ -107,6 +105,7 @@
 
         <LinearLayout
             android:id="@+id/layout_kiwix_filters"
+            android:baselineAligned="false"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"

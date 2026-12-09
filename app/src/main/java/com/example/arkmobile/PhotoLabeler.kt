@@ -3,7 +3,7 @@ package com.example.arkmobile
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
+import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
@@ -17,9 +17,9 @@ object PhotoBitmaps {
     fun decodeUpright(path: String, maxSide: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if ((bounds.outWidth <= 0) || (bounds.outHeight <= 0)) return null
         var sample = 1
-        while (bounds.outWidth / sample > maxSide || bounds.outHeight / sample > maxSide) {
+        while (((bounds.outWidth / sample) > maxSide) || ((bounds.outHeight / sample) > maxSide)) {
             sample *= 2
         }
         val sampled = BitmapFactory.decodeFile(
@@ -59,9 +59,11 @@ class PhotoLabeler {
         )
         return try {
             labeler.process(image).await()
+                .asSequence()
                 .map { LabelScore(it.text, it.confidence) }
                 .sortedByDescending { it.confidence }
                 .take(6)
+                .toList()
         } finally {
             labeler.close()
             bitmap.recycle()

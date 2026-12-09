@@ -1,9 +1,9 @@
-@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
-
 package com.example.arkmobile.comms
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import androidx.core.content.edit
 import com.juul.kable.Advertisement
 import com.juul.kable.Peripheral
 import com.juul.kable.Scanner
@@ -40,6 +40,8 @@ import org.meshtastic.sdk.transport.ble.BleTransport
  * SDK 0.2.0 connects a Kable peripheral. The 0.3 scanner is not in that release, so the scan
  * uses the same Kable stack the BLE transport is built on and then hands the radio to [BleTransport].
  */
+// StaticFieldLeak: the only Context held (app, set in prepare()) is the applicationContext.
+@SuppressLint("StaticFieldLeak")
 object MeshRadio {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -82,7 +84,7 @@ object MeshRadio {
         notifier = onStatus
         serviceBound = true
         val token = ++generation
-        if (scanJob?.isActive != true && sessionJob?.isActive != true) {
+        if ((scanJob?.isActive != true) && (sessionJob?.isActive != true)) {
             startScan(token)
         }
         publish()
@@ -114,13 +116,13 @@ object MeshRadio {
         val token = ++generation
         scope.launch {
             stopSession()
-            if (generation == token && serviceBound) startScan(token)
+            if ((generation == token) && serviceBound) startScan(token)
         }
     }
 
     fun messages(conversationId: String): List<MeshMessage> = store?.messages(conversationId).orEmpty()
 
-    suspend fun send(channelIndex: Int?, peerNode: Int?, text: String): String? {
+    fun send(channelIndex: Int?, peerNode: Int?, text: String): String? {
         val body = text.trim()
         if (body.isEmpty()) return null
         if (MeshThreads.textTooLong(body)) return "That message is longer than 233 bytes."
@@ -151,12 +153,12 @@ object MeshRadio {
             )
             publish()
             scope.launch {
-                val status = when (val outcome = handle.await()) {
+                val status = when (handle.await()) {
                     SendOutcome.Success -> "sent"
                     is SendOutcome.Failure -> "failed"
                 }
                 val saved = store?.messages(conversationId)?.lastOrNull { it.packetId == handle.id.raw }
-                if (saved != null) store?.updateStatus(saved.localId, status)
+                saved?.let { store?.updateStatus(it.localId, status) }
                 publish()
             }
             null
@@ -176,7 +178,7 @@ object MeshRadio {
             long_name = longName.trim()
             short_name = shortName.trim()
         }.build()
-        return when (val result = client.admin.setOwner(updated)) {
+        return when (client.admin.setOwner(updated)) {
             is AdminResult.Success -> {
                 selfLong = longName.trim()
                 selfShort = shortName.trim()
@@ -235,7 +237,7 @@ object MeshRadio {
     }
 
     private fun rememberRadio(advertisement: Advertisement) {
-        val address = advertisement.identifier.toString()
+        val address = advertisement.identifier
         ads[address] = advertisement
         publish()
     }
@@ -260,7 +262,7 @@ object MeshRadio {
         val name = advertisement.name?.takeIf { it.isNotBlank() } ?: "Meshtastic"
         connectedAddress = address
         connectedName = name
-        prefs().edit().putString(KEY_ADDRESS, address).putString(KEY_NAME, name).apply()
+        prefs().edit { putString(KEY_ADDRESS, address); putString(KEY_NAME, name) }
         scanJob?.cancel()
         scanJob = null
         val previous = sessionJob
@@ -313,7 +315,7 @@ object MeshRadio {
     private fun onConnection(state: ConnectionState) {
         when (state) {
             ConnectionState.Connected -> {
-                prefs().edit().putString(KEY_ADDRESS, connectedAddress).apply()
+                prefs().edit { putString(KEY_ADDRESS, connectedAddress) }
                 setPhase(MeshPhase.CONNECTED, "Connected to $connectedName")
             }
             is ConnectionState.Connecting -> {
@@ -379,7 +381,7 @@ object MeshRadio {
 
     private fun ingest(packet: MeshPacket) {
         val text = packet.asText()?.takeIf { it.isNotBlank() } ?: return
-        val from = packet.`from`
+        val from = packet.from
         val to = packet.to
         if (store?.hasPacket(packet.id, from) == true) return
         val channel = packet.channel.coerceIn(0, 7)
@@ -406,13 +408,13 @@ object MeshRadio {
     private fun publish() {
         val showRadios = phase != MeshPhase.CONNECTED && phase != MeshPhase.CONFIGURING
         val radios = if (showRadios) {
-            ads.map { (address, advertisement) ->
+            ads.asSequence().map { (address, advertisement) ->
                 FoundRadio(
                     address = address,
                     name = advertisement.name?.takeIf { it.isNotBlank() } ?: "Meshtastic",
                     rssi = advertisement.rssi,
                 )
-            }.sortedByDescending { it.rssi }
+            }.sortedByDescending { it.rssi }.toList()
         } else {
             emptyList()
         }

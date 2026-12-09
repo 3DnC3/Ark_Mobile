@@ -7,7 +7,6 @@
     <color name="text_primary">#D5D0C4</color>
     <color name="text_secondary">#8E8A7E</color>
     <color name="field_green">#3DDC5A</color>
-    <color name="header_line">#6A6558</color>
 
     <!-- Red Filter Mode Colors -->
     <color name="red_accent">#FF3333</color>

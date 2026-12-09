@@ -92,7 +92,7 @@ class ImportCategorizationTest {
         val fixture = newDocument("Dentist - Part 01.pdf", bytes)
         fixture.volume.xattrSupported = false
         val occupied = File(fixture.library, "02_DOCUMENTS/02_Medical_Health/Dentist - Part 01.pdf")
-        occupied.parentFile.mkdirs()
+        occupied.parentFile?.mkdirs()
         occupied.writeBytes("KEEP".toByteArray())
         val filing = categorize(fixture, medicalText())
         assertTrue(filing.filed)
@@ -357,7 +357,7 @@ class ImportCategorizationTest {
         val other = File(fixture.library, "documents/already.pdf")
         other.writeBytes("leave-me".toByteArray())
         val filed = File(fixture.library, "02_DOCUMENTS/02_Medical_Health/already.pdf")
-        filed.parentFile.mkdirs()
+        filed.parentFile?.mkdirs()
         filed.writeBytes("filed-already".toByteArray())
         val pending = File(fixture.library, "databases/categorize-pending")
         pending.mkdirs()
@@ -389,7 +389,7 @@ class ImportCategorizationTest {
     private fun newDocument(name: String, bytes: ByteArray): Fixture {
         val root = library()
         val source = File(root, "documents/$name")
-        source.parentFile.mkdirs()
+        source.parentFile?.mkdirs()
         source.writeBytes(bytes)
         val index = MemoryCategoryIndex(root)
         val id = UUID.randomUUID().toString()
@@ -414,7 +414,7 @@ class ImportCategorizationTest {
 
     private fun pdfsUnder(directory: File): List<File> {
         if (!directory.exists()) return emptyList()
-        return directory.walkTopDown().filter { it.isFile && it.extension.equals("pdf", true) }.toList()
+        return directory.walkTopDown().filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }.toList()
     }
 
     private fun unsupportedAttributeErrno(volume: HostCategoryVolume, library: File): Int {
@@ -425,7 +425,7 @@ class ImportCategorizationTest {
         val label = file.documentId()
         file.close()
         val identity = dir.identityAt("xattr-errno.bin")
-        if (identity != null) dir.unlinkIfIdentity("xattr-errno.bin", identity)
+        identity?.let { dir.unlinkIfIdentity("xattr-errno.bin", it) }
         dir.close()
         check(label == null)
         volume.extendedAttributeCalls = 0

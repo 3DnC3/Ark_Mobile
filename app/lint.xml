@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Version-availability advisories only. Upgrades are evaluated separately:
+         meshtastic 0.2 -> 0.7 and litertlm are major API jumps, and Compose BOM
+         2026.12 requires compileSdk 37.1+ (only android-37.0 is installed). -->
+    <issue id="NewerVersionAvailable" severity="ignore" />
+    <issue id="GradleDependency" severity="ignore" />
+
+    <!-- TrustAllX509TrustManager hits are inside the third-party bcpkix jar
+         bundled with PDFBox, not in app code. -->
+    <issue id="TrustAllX509TrustManager">
+        <ignore regexp=".*bcpkix.*" />
+    </issue>
+
+    <!-- AAPT requires adaptive-icon XML to live in a v26-qualified folder even
+         though minSdk is 26; merging into mipmap-anydpi breaks resource linking. -->
+    <issue id="ObsoleteSdkInt">
+        <ignore regexp=".*folder configuration.*" />
+    </issue>
+</lint>

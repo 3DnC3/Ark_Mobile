@@ -30,7 +30,7 @@ class StorageEntryAdapter(
 ) : RecyclerView.Adapter<StorageEntryAdapter.ViewHolder>() {
 
     private val selected = linkedSetOf<String>().apply {
-        val present = rows.map { keyOf(it) }.toSet()
+        val present = rows.asSequence().map { keyOf(it) }.toSet()
         addAll(initialSelection.intersect(present))
     }
 
@@ -41,14 +41,14 @@ class StorageEntryAdapter(
     fun selectAll() {
         selected.clear()
         rows.filter { it.selectable }.forEach { selected.add(keyOf(it)) }
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, rows.size)
         onSelectionChanged(selectedRows())
     }
 
     fun clearSelection() {
         if (selected.isEmpty()) return
         selected.clear()
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, rows.size)
         onSelectionChanged(emptyList())
     }
 
@@ -73,7 +73,7 @@ class StorageEntryAdapter(
         val key = keyOf(row)
         val selectedNow = selected.contains(key)
         val accent = ContextCompat.getColor(context, R.color.amber_accent)
-        val ink = if (row.directory || row.file == null) {
+        val ink = if ((row.directory) || (row.file == null)) {
             accent
         } else {
             ContextCompat.getColor(context, RepositoryAdapter.extensionColor(row.file.extension))

@@ -11,7 +11,6 @@
     <string name="menu_comms">COMMS</string>
     <string name="menu_identify">IDENTIFY</string>
     <string name="identify_user_prompt">Identify this photo.</string>
-    <string name="identify_camera_permission">Camera permission is required to take an identification photo.</string>
     <string name="identify_no_camera">No camera app is available on this device.</string>
     <string name="identify_library_status">Status: Library search\nThe chat model is not used for identification.</string>
     <string name="identify_camera_button">Photo</string>
@@ -30,11 +29,17 @@
     <string name="empty_library_title">No Repositories Downloaded Yet</string>
     <string name="empty_library_subtitle">Tap Download Center below to select and download repositories from the GitHub database.</string>
     <string name="open_download_center">OPEN DOWNLOAD CENTER</string>
-    <string name="library_selected_count">%1$d selected</string>
+    <plurals name="library_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
     <string name="library_delete_files">Delete</string>
     <string name="library_delete_title">Delete from library</string>
     <string name="library_delete_one">Delete %1$s? If the library catalog or identify index includes this file, that entry is removed too.</string>
-    <string name="library_delete_many">Delete %1$d files? If the library catalog or identify index includes them, those entries are removed too.</string>
+    <plurals name="library_delete_many">
+        <item quantity="one">Delete %1$d file? If the library catalog or identify index includes it, that entry is removed too.</item>
+        <item quantity="other">Delete %1$d files? If the library catalog or identify index includes them, those entries are removed too.</item>
+    </plurals>
     <string name="library_delete_confirm">Delete</string>
     <string name="library_select_file">Select %1$s</string>
     <string name="library_file_type">%1$s file</string>
@@ -50,6 +55,21 @@
     <string name="ai_menu_quick_prompts">Quick Prompts</string>
     <string name="ai_menu_clear_chat">Clear Chat History</string>
     <string name="ai_menu_chat_cleared">Chat history cleared.</string>
+    <string name="ai_tier_description">%1$s\nSize: %2$s | System: %3$s | %4$s</string>
+    <string name="ai_state_active">Installed (Active)</string>
+    <string name="ai_state_installed">Installed</string>
+    <string name="ai_state_not_downloaded">Not downloaded</string>
+    <string name="ai_download_connecting">Connecting…</string>
+    <string name="ai_downloading_progress">Downloading %1$d%% (%2$d MB / %3$d MB)</string>
+    <string name="ai_download_cancelled">Download cancelled</string>
+    <string name="ai_download_failed">Download failed: %1$s</string>
+    <string name="ai_no_model_installed">No model installed. Select a tier below to download.</string>
+    <string name="ai_model_active_prefix">Active</string>
+    <string name="ai_model_installed_prefix">Installed</string>
+    <string name="ai_model_status_format">%1$s: %2$s (%3$d MB)</string>
+    <string name="ai_model_loading">Loading %1$s…</string>
+    <string name="ai_init_error">Initialization error: %1$s</string>
+    <string name="pdf_zoom_percent">%1$d%%</string>
     <string name="label_local_ai_status">LOCAL AI MODEL STATUS</string>
     <string name="ai_status_loaded">Loaded</string>
     <string name="ai_status_unloaded">Unloaded</string>
@@ -280,7 +300,6 @@
 
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>
-    <string name="sublabel_red_filter">Enable low-light red filter to preserve night vision</string>
     <string name="label_red_filter_brightness">Red filter brightness · %1$d%%</string>
     <string name="label_red_filter_brightness_cd">Red filter brightness</string>
     <string name="sublabel_red_filter_wavelength">Deep red, 630–650 nm. This brightness is used while the filter is on.</string>
@@ -296,7 +315,10 @@
     <string name="btn_open_map">Open map</string>
     <string name="btn_preview_text">Preview text</string>
     <string name="import_empty">No files chosen yet.</string>
-    <string name="import_batch_status">%1$d of %2$d finished · %3$d failed</string>
+    <plurals name="import_batch_status">
+        <item quantity="one">%1$d of %2$d finished · %3$d failed</item>
+        <item quantity="other">%1$d of %2$d finished · %3$d failed</item>
+    </plurals>
     <string name="comms_node_name">Node name</string>
     <string name="comms_disconnect">Disconnect</string>
     <string name="comms_nearby_radios">Nearby radios</string>
@@ -333,7 +355,6 @@
     <string name="library_file_location">%1$s · %2$s</string>
     <string name="download_start">Download</string>
     <string name="download_cancel">Cancel</string>
-    <string name="download_results">Matching items</string>
     <string name="download_results_count">Matching items (%1$d of %2$d)</string>
     <string name="download_load_more">Load more</string>
     <string name="download_load_more_busy">Loading more…</string>
@@ -383,7 +404,6 @@
     <string name="map_measure_miles">%1$.2f mi</string>
     <string name="map_heading">Heading</string>
     <string name="map_heading_unavailable">This phone has no compass, so the heading arrow cannot point.</string>
-    <string name="map_regions">Regions</string>
     <string name="map_remove">Remove map</string>
     <string name="map_layers_title">Map layers</string>
     <string name="map_layer_streets">Streets and roads</string>

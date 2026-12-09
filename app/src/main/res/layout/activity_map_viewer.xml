@@ -5,8 +5,8 @@
     android:id="@+id/root_map_layout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
-    tools:context=".map.MapViewerActivity">
+    tools:context=".map.MapViewerActivity"
+    tools:ignore="MergeRootFrame">
 
     <FrameLayout
         android:id="@+id/map_container"
@@ -279,6 +279,7 @@
                     android:id="@+id/tv_measure_km"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     android:text="@string/map_measure_km_label"
                     android:textSize="13sp"
@@ -297,6 +298,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:text="@string/map_measure_mi_label"
                     android:textSize="13sp" />
 

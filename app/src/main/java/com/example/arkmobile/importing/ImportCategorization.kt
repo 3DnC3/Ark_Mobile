@@ -26,7 +26,7 @@ private val ELIGIBLE = setOf("pdf", "txt", "md", "docx")
 private val MARKER_NAME = Regex(
     "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.g([1-9][0-9]{0,8})\\.txt$",
 )
-private val ACCEPTED = LibraryPaths.categoryLabels.map { it.first }.toSet()
+private val ACCEPTED = LibraryPaths.categoryLabels.asSequence().map { it.first }.toSet()
 
 internal data class CategoryFiling(
     val file: File,
@@ -68,9 +68,9 @@ internal fun libraryRelative(library: File, file: File): String? {
     return try {
         val root = library.canonicalFile
         val canonical = file.canonicalFile
-        if (canonical == root || !LibraryPaths.isInside(root, canonical)) return null
+        if ((canonical == root) || (!LibraryPaths.isInside(root, canonical))) return null
         DocumentIndexRules.normalizeRelativePath(canonical.relativeTo(root).path)
-    } catch (error: Exception) {
+    } catch (_: Exception) {
         null
     }
 }
@@ -93,7 +93,7 @@ internal object ImportCategorization {
     private val activeDocumentIds = HashSet<String>()
 
     fun installAndroidLog() {
-        log = { message -> android.util.Log.i("ImportCategorization", message) }
+        log = { message -> timber.log.Timber.tag("ImportCategorization").i(message) }
     }
 
     suspend fun recoverPending(library: File, index: CategoryIndex) {
@@ -140,7 +140,7 @@ internal object ImportCategorization {
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             val file = when {
                 source.isFile -> source
                 held.file.isFile -> held.file
@@ -181,7 +181,7 @@ internal object ImportCategorization {
         core.use { dirs ->
             val pendingFile = File(root, "databases/categorize-pending")
             val markers = readMarkers(dirs.pending, pendingFile)
-            val ids = markers.map { it.id }.distinct()
+            val ids = markers.asSequence().map { it.id }.distinct().toList()
             for (id in ids) {
                 if (id in activeDocumentIds) continue
                 try {
@@ -228,8 +228,8 @@ internal object ImportCategorization {
             val stagingName = "$documentId.bin"
             val reserved = marker(
                 documentId, generation, relative, "02_DOCUMENTS/$category/$sourceName",
-                sourceIdentity.size, EMPTY_HASH, stagingName, 0, 0, sourceIdentity.device, sourceIdentity.inode,
-                "reserved", category,
+                sourceIdentity.size, stagingName, sourceIdentity.device, sourceIdentity.inode,
+                category,
             )
             if (!writeMarker(core.pending, reserved, state)) return stay(source, NOTE_LEFT)
             generation += 1
@@ -350,7 +350,6 @@ internal object ImportCategorization {
                 destInode = identity.inode,
                 hash = hash,
                 index = index,
-                state = state,
             )
         } finally {
             destination.close()
@@ -413,12 +412,11 @@ internal object ImportCategorization {
                 return
             }
             if (destination.fsync() != 0) return
-            val sourceIdentity = VolumeIdentity(marker.sourceDev, marker.sourceIno, marker.size, 0, 0, true)
+            val sourceIdentity = VolumeIdentity(marker.sourceDev, marker.sourceIno, marker.size, 0, 0, regular = true)
             finishPublication(
                 documents, destination, core.pending, File(root, "databases/categorize-pending"),
                 sourceFile, sourceName, marker.source, sourceIdentity, File(root, marker.dest), destName, marker.dest,
                 marker.id, marker.category, marker.stagingDev, marker.stagingIno, marker.sha256, index,
-                AttemptState(renamed = true, destName = destName),
             )
         } finally {
             destination.close()
@@ -444,10 +442,8 @@ internal object ImportCategorization {
         destInode: Long,
         hash: String,
         index: CategoryIndex,
-        state: AttemptState,
     ): CategoryFiling {
-        val current = index.findById(documentId)
-        if (current == null) return stay(source, NOTE_LEFT)
+        val current = index.findById(documentId) ?: return stay(source, NOTE_LEFT)
         if (current.relativePath != destRelative) {
             if (current.relativePath != sourceRelative) return stay(if (source.isFile) source else destFile, NOTE_LEFT)
             if (!index.updatePath(documentId, destFile)) return stay(source, NOTE_LEFT)
@@ -623,15 +619,14 @@ private fun verifyOwned(
 ): Boolean {
     if (inode == 0L) return false
     val opened = dir.openRead(name)
-    if (opened.code != 0 || opened.file == null) return false
-    return opened.file.use { file ->
+    return opened.code == 0 && (opened.file?.use { file ->
         val identity = file.identity()
         identity.regular &&
             identity.device == device &&
             identity.inode == inode &&
             identity.size == size &&
             hashReadable(file) == hash
-    }
+    } == true)
 }
 
 private fun probeFailed(reason: String) {
@@ -810,12 +805,12 @@ private fun VolumeFile.readProbe(max: Int): ProbeRead {
     while (total <= max) {
         val count = read(buffer)
         if (count == 0) break
-        if (count < 0) return ProbeRead(null, -count, false)
+        if (count < 0) return ProbeRead(null, -count, tooLong = false)
         if (total + count > max) return ProbeRead(null, 0, true)
         out.write(buffer, 0, count)
         total += count
     }
-    return ProbeRead(out.toByteArray(), 0, false)
+    return ProbeRead(out.toByteArray(), 0, tooLong = false)
 }
 
 internal fun VolumeFile.readAtMost(max: Int): ByteArray? {
@@ -903,10 +898,9 @@ private fun validDest(dest: String, category: String): Boolean {
     return parts.size == 3 && parts[0] == "02_DOCUMENTS" && parts[1] == category && singleComponent(parts[2])
 }
 
-private fun singleComponent(name: String): Boolean {
-    if (name.isEmpty() || name == "." || name == "..") return false
-    return !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')
-}
+private fun singleComponent(name: String): Boolean =
+    name.isNotEmpty() && (name != ".") && (name != "..") &&
+        !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')
 
 private fun marker(
     id: String,
@@ -914,13 +908,9 @@ private fun marker(
     source: String,
     dest: String,
     size: Long,
-    sha256: String,
     stagingName: String,
-    stagingDev: Long,
-    stagingIno: Long,
     sourceDev: Long,
     sourceIno: Long,
-    phase: String,
     category: String,
 ): CategoryMarker = CategoryMarker(
     id = id,
@@ -928,13 +918,13 @@ private fun marker(
     source = source,
     dest = dest,
     size = size,
-    sha256 = sha256,
+    sha256 = EMPTY_HASH,
     staging = "databases/categorize-staging/$stagingName",
-    stagingDev = stagingDev,
-    stagingIno = stagingIno,
+    stagingDev = 0,
+    stagingIno = 0,
     sourceDev = sourceDev,
     sourceIno = sourceIno,
-    phase = phase,
+    phase = "reserved",
     category = category,
 )
 

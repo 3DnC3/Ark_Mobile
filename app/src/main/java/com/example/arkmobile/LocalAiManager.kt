@@ -2,7 +2,7 @@ package com.example.arkmobile
 
 import android.content.Context
 import android.os.SystemClock
-import android.util.Log
+import timber.log.Timber
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -78,10 +78,10 @@ class LocalAiManager(context: Context) {
         val selectedName = settingsManager.selectedAiModelFilename
         if (selectedName.isNotBlank()) {
             val selected = File(modelsDir, selectedName)
-            if (selected.isFile && selected.length() > 0L) return selected
+            if ((selected.isFile) && (selected.length() > 0L)) return selected
         }
         val preferred = File(modelsDir, AppConstants.AI_MODEL_FILENAME)
-        if (preferred.isFile && preferred.length() > 0L) return preferred
+        if ((preferred.isFile) && (preferred.length() > 0L)) return preferred
         return modelsDir.listFiles()?.firstOrNull { file ->
             file.isFile && file.length() > 0L && file.extension.equals("litertlm", ignoreCase = true)
         }
@@ -188,7 +188,7 @@ class LocalAiManager(context: Context) {
 
             val generationId = beginGeneration()
             val startedAt = SystemClock.elapsedRealtime()
-            Log.i(TAG, "phase=generate start generation=$generationId")
+            Timber.tag(TAG).i("phase=generate start generation=$generationId")
             try {
                 liveConversation.sendMessageAsync(
                     prompt,
@@ -199,14 +199,14 @@ class LocalAiManager(context: Context) {
                                 if (text.isNotEmpty()) emitEvent(AiResponseEvent.Channel(name, text))
                             }
                             val text = message.contents.contents
+                                .asSequence()
                                 .filterIsInstance<Content.Text>()
                                 .joinToString(separator = "") { it.text }
                             if (text.isNotEmpty()) emitEvent(AiResponseEvent.Text(text))
                         }
 
                         override fun onDone() {
-                            Log.i(
-                                TAG,
+                            Timber.tag(TAG).i(
                                 "phase=generate done generation=$generationId elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                             )
                             litertWorker.execute { finishGeneration(generationId, cancelled = false) }
@@ -214,10 +214,9 @@ class LocalAiManager(context: Context) {
                         }
 
                         override fun onError(throwable: Throwable) {
-                            Log.e(
-                                TAG,
-                                "phase=generate error generation=$generationId type=${throwable.javaClass.simpleName} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
+                            Timber.tag(TAG).e(
                                 throwable,
+                                "phase=generate error generation=$generationId type=${throwable.javaClass.simpleName} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                             )
                             val cancelled = throwable is CancellationException
                             litertWorker.execute {
@@ -233,7 +232,7 @@ class LocalAiManager(context: Context) {
                     },
                 )
             } catch (throwable: Throwable) {
-                Log.e(TAG, "phase=send failed type=${throwable.javaClass.simpleName}", throwable)
+                Timber.tag(TAG).e(throwable, "phase=send failed type=${throwable.javaClass.simpleName}")
                 terminalSeen = true
                 cancelRequested = false
                 if (conversation?.isAlive == true) {
@@ -259,7 +258,7 @@ class LocalAiManager(context: Context) {
             try {
                 litertWorker.execute { requestCancel(activeGeneration) }
             } catch (rejected: RejectedExecutionException) {
-                Log.i(TAG, "phase=cancel skipped type=${rejected.javaClass.simpleName}")
+                Timber.tag(TAG).i("phase=cancel skipped type=${rejected.javaClass.simpleName}")
             }
         }
     }
@@ -322,13 +321,11 @@ class LocalAiManager(context: Context) {
         openEngine()
     }
 
-    private fun ensureReady(): Boolean {
-        if (disposed.get()) return false
-        if (phase == Phase.Failed) return false
-        if (phase == Phase.Ready && engine?.isInitialized() == true && conversation?.isAlive == true) {
-            return true
-        }
-        return openEngine()
+    private fun ensureReady(): Boolean = when {
+        disposed.get() -> false
+        phase == Phase.Failed -> false
+        (phase == Phase.Ready) && (engine?.isInitialized() == true) && (conversation?.isAlive == true) -> true
+        else -> openEngine()
     }
 
     private fun openEngine(): Boolean {
@@ -366,8 +363,7 @@ class LocalAiManager(context: Context) {
         return try {
             val startedAt = SystemClock.elapsedRealtime()
             created.initialize()
-            Log.i(
-                TAG,
+            Timber.tag(TAG).i(
                 "phase=initialize maxNumTokens=$maxNumTokens elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
             )
             if (created.isInitialized()) {
@@ -377,13 +373,12 @@ class LocalAiManager(context: Context) {
                 null
             }
         } catch (throwable: Throwable) {
-            Log.e(
-                TAG,
-                "phase=initialize failed type=${throwable.javaClass.simpleName} maxNumTokens=$maxNumTokens",
+            Timber.tag(TAG).e(
                 throwable,
+                "phase=initialize failed type=${throwable.javaClass.simpleName} maxNumTokens=$maxNumTokens",
             )
             if (maxNumTokens == MAX_NUM_TOKENS && isOutOfMemory(throwable) && !disposed.get()) {
-                Log.i(TAG, "phase=initialize retry maxNumTokens=$RETRY_NUM_TOKENS")
+                Timber.tag(TAG).i("phase=initialize retry maxNumTokens=$RETRY_NUM_TOKENS")
                 createInitializedEngine(RETRY_NUM_TOKENS)
             } else {
                 noteFailure(failureText(throwable))
@@ -405,7 +400,7 @@ class LocalAiManager(context: Context) {
             publish()
             true
         } catch (throwable: Throwable) {
-            Log.e(TAG, "phase=conversation failed type=${throwable.javaClass.simpleName}", throwable)
+            Timber.tag(TAG).e(throwable, "phase=conversation failed type=${throwable.javaClass.simpleName}")
             closeEngineOnce()
             noteFailure(failureText(throwable))
             false
@@ -429,9 +424,9 @@ class LocalAiManager(context: Context) {
             cancelRequested = true
             try {
                 liveConversation.cancelProcess()
-                Log.i(TAG, "phase=cancel generation=$generationId")
+                Timber.tag(TAG).i("phase=cancel generation=$generationId")
             } catch (throwable: Throwable) {
-                Log.e(TAG, "phase=cancel failed type=${throwable.javaClass.simpleName}", throwable)
+                Timber.tag(TAG).e(throwable, "phase=cancel failed type=${throwable.javaClass.simpleName}")
             }
         }
     }

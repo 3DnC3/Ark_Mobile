@@ -2,12 +2,11 @@ package com.example.arkmobile.storage
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
-import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.example.arkmobile.R
 import com.example.arkmobile.library.LibraryDownloadService
@@ -26,20 +25,20 @@ object StorageLocations {
         return if (Build.VERSION.SDK_INT >= 30) {
             Environment.isExternalStorageManager()
         } else {
-            ContextCompat.checkSelfPermission(
+            (ContextCompat.checkSelfPermission(
                 context,
                 android.Manifest.permission.READ_EXTERNAL_STORAGE,
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
-                ContextCompat.checkSelfPermission(
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED) &&
+                (ContextCompat.checkSelfPermission(
                     context,
                     android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED)
         }
     }
 
     fun accessIntent(context: Context): Intent {
-        val specific = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-            data = Uri.parse("package:${context.packageName}")
+        val specific = Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION").apply {
+            data = "package:${context.packageName}".toUri()
         }
         return specific
     }
@@ -47,15 +46,14 @@ object StorageLocations {
     fun places(context: Context): List<StoragePlace> {
         val granted = canReadShared(context)
         val places = mutableListOf<StoragePlace>()
-        sharedVolumes(context).forEach { volume ->
-            val directory = volume.directory
+        sharedVolumes(context).forEach { (label, directory) ->
             val locked = !granted && directory != null
             val detail = when {
                 directory == null -> context.getString(R.string.storage_not_mounted)
                 locked -> context.getString(R.string.storage_locked_detail)
                 else -> spaceLabel(context, directory)
             }
-            places += StoragePlace(volume.label, directory, locked, detail)
+            places += StoragePlace(label, directory, locked, detail)
         }
         appPlace(context, context.getString(R.string.storage_app_files), context.filesDir)?.let { places += it }
         context.getExternalFilesDir(null)?.let { dir ->
@@ -66,7 +64,7 @@ object StorageLocations {
     }
 
     fun roots(context: Context): List<File> {
-        return places(context).filter { !it.locked }.mapNotNull { it.directory }
+        return places(context).asSequence().filter { !it.locked }.mapNotNull { it.directory }.toList()
     }
 
     private fun appPlace(context: Context, label: String, directory: File): StoragePlace? {
@@ -82,7 +80,7 @@ object StorageLocations {
                 LibraryDownloadService.formatBytes(stat.availableBytes),
                 LibraryDownloadService.formatBytes(stat.totalBytes),
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ""
         }
     }

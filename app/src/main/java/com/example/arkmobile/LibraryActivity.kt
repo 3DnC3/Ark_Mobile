@@ -27,7 +27,6 @@ import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryFileVisibility
 import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryPaths
-import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import java.io.File
@@ -94,18 +93,20 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun selectedFilter(): LibraryCategoryOption {
         val spinner = findViewById<Spinner>(R.id.spinner_library_category)
-        return spinner.selectedItem as? LibraryCategoryOption
-            ?: LibraryCategoryOption(LibraryFileQuery.FILTER_ALL, getString(R.string.library_category_all))
+        return ((spinner.selectedItem as? LibraryCategoryOption)
+            ?: LibraryCategoryOption(LibraryFileQuery.FILTER_ALL, getString(R.string.library_category_all)))
     }
 
     private fun loadRepositories() {
         val filter = selectedFilter()
         val allFiles = LibraryFileQuery.listed(storageManager.getDownloadedFiles())
+            .asSequence()
             .filter { file ->
                 LibraryFileVisibility.isUserContent(storageManager.libraryDir, file) &&
                     LibraryFileQuery.matchesFilter(storageManager.libraryDir, file, filter.id)
             }
             .sortedBy { it.name.lowercase() }
+            .toList()
         val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
         val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
         val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
@@ -144,14 +145,14 @@ class LibraryActivity : AppCompatActivity() {
         val bar = findViewById<LinearLayout>(R.id.layout_file_actions)
         bar.visibility = if (selected.isEmpty()) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.tv_selection_count).text =
-            getString(R.string.library_selected_count, selected.size)
+            resources.getQuantityString(R.plurals.library_selected_count, selected.size, selected.size)
     }
 
     private fun confirmDelete(files: List<File>) {
         val message = if (files.size == 1) {
             getString(R.string.library_delete_one, files.first().name)
         } else {
-            getString(R.string.library_delete_many, files.size)
+            resources.getQuantityString(R.plurals.library_delete_many, files.size, files.size)
         }
         val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(R.string.library_delete_title)
@@ -181,9 +182,7 @@ class LibraryActivity : AppCompatActivity() {
         val error = DocumentIndexRepository(this, storageManager.libraryDir).use { index ->
             LibraryFileIndex.delete(storageManager.libraryDir, files, index)
         }
-        if (error != null) {
-            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-        }
+        error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         loadRepositories()
     }
 

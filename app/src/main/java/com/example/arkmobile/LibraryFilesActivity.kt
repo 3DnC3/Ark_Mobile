@@ -27,7 +27,6 @@ import com.example.arkmobile.library.LibraryFileVisibility
 import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryPaths
-import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import java.io.File
 
@@ -134,7 +133,7 @@ class LibraryFilesActivity : AppCompatActivity() {
         }
 
         empty.visibility = View.GONE
-        val kept = fileAdapter?.selectedFiles()?.map { it.absolutePath }?.toSet().orEmpty()
+        val kept = fileAdapter?.selectedFiles()?.asSequence()?.map { it.absolutePath }?.toSet().orEmpty()
         val adapter = RepositoryAdapter(
             files = visible,
             onOpen = ::openFile,
@@ -150,11 +149,11 @@ class LibraryFilesActivity : AppCompatActivity() {
         val bar = findViewById<LinearLayout>(R.id.layout_file_actions)
         bar.visibility = if (selected.isEmpty()) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.tv_selection_count).text =
-            getString(R.string.library_selected_count, selected.size)
+            resources.getQuantityString(R.plurals.library_selected_count, selected.size, selected.size)
         val total = fileAdapter?.itemCount ?: 0
         val selectAll = findViewById<MaterialButton>(R.id.btn_select_all)
         selectAll.isEnabled = total > 0
-        val allChosen = total > 0 && selected.size == total
+        val allChosen = ((total > 0) && (selected.size == total))
         selectAll.text = getString(
             if (allChosen) R.string.library_clear_selection else R.string.library_select_all,
         )
@@ -174,7 +173,7 @@ class LibraryFilesActivity : AppCompatActivity() {
         val message = if (files.size == 1) {
             getString(R.string.library_delete_one, files.first().name)
         } else {
-            getString(R.string.library_delete_many, files.size)
+            resources.getQuantityString(R.plurals.library_delete_many, files.size, files.size)
         }
         val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(R.string.library_delete_title)
@@ -204,9 +203,7 @@ class LibraryFilesActivity : AppCompatActivity() {
         val error = DocumentIndexRepository(this, storage.libraryDir).use { index ->
             LibraryFileIndex.delete(storage.libraryDir, files, index)
         }
-        if (error != null) {
-            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
-        }
+        error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         reload()
     }
 

@@ -1,6 +1,5 @@
 package com.example.arkmobile
 
-import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.os.BatteryManager
@@ -31,12 +30,12 @@ class MainActivity : AppCompatActivity() {
     private val tileSpacing = TileSpacing()
 
     private val settingsLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == RESULT_OK) {
             val redFilterState = result.data?.getBooleanExtra(
                 SettingsActivity.EXTRA_RED_FILTER_ACTIVE,
-                isRedFilterActive
+                isRedFilterActive,
             ) ?: isRedFilterActive
             if (redFilterState != isRedFilterActive) {
                 applyRedFilterState(redFilterState)
@@ -88,7 +87,7 @@ class MainActivity : AppCompatActivity() {
                     EmptyContainerActivity.createIntent(this, isRedFilterActive, R.string.menu_tools),
                 )
                 "locker" -> startActivity(
-                    EmptyContainerActivity.createIntent(this, isRedFilterActive, R.string.menu_locker),
+                    com.example.arkmobile.locker.ui.LockerActivity.createIntent(this, isRedFilterActive),
                 )
                 "red_filter" -> {
                     toggleRedFilter()
@@ -133,8 +132,8 @@ class MainActivity : AppCompatActivity() {
             ScreenDisplay.apply(
                 window,
                 settingsManager,
-                false,
-                ContextCompat.getColor(this, R.color.bg_dark),
+                redFilterActive = false,
+                barColorWhenOff = ContextCompat.getColor(this, R.color.bg_dark),
             )
         }
     }
@@ -167,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         val divider = findViewById<View>(R.id.home_divider)
         val availW = root.width - root.paddingLeft - root.paddingRight
         val availH = root.height - root.paddingTop - root.paddingBottom
-        if (availW <= 0 || availH <= 0) return
+        if ((availW <= 0) || (availH <= 0)) return
 
         val density = resources.displayMetrics.density
         val topGap = (4 * density).roundToInt()
@@ -176,8 +175,8 @@ class MainActivity : AppCompatActivity() {
             divider.height.coerceAtLeast((1 * density).roundToInt())
 
         fun metrics(width: Int): HomeMetrics {
-            val bannerH = (width * BANNER_H / BANNER_W).roundToInt().coerceAtLeast(1)
-            val cardW = (width * CARD_W / BANNER_W).roundToInt().coerceAtLeast(1)
+            val bannerH = ((width * BANNER_H) / BANNER_W).roundToInt().coerceAtLeast(1)
+            val cardW = ((width * CARD_W) / BANNER_W).roundToInt().coerceAtLeast(1)
             val cardH = (cardW * CARD_H / CARD_W).roundToInt().coerceAtLeast(1)
             val hGap = ((width * GUTTER / BANNER_W).roundToInt() / 2) * 2
             val vGap = (midGap / 2) * 2

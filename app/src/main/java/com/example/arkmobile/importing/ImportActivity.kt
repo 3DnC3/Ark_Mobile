@@ -25,7 +25,6 @@ import com.example.arkmobile.map.MapViewerActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.launch
-import java.io.File
 
 class ImportActivity : AppCompatActivity() {
 
@@ -36,7 +35,7 @@ class ImportActivity : AppCompatActivity() {
     private var categoryOverride: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        if (uris.isEmpty()) return@registerForActivityResult
         startImport(uris)
     }
 
@@ -89,7 +88,7 @@ class ImportActivity : AppCompatActivity() {
             updateBatchLabel()
             val only = jobs.singleOrNull()
             if (SettingsManager(this@ImportActivity).importOpenSingle &&
-                only?.status == ImportStatus.SUCCESS
+                (only?.status == ImportStatus.SUCCESS)
             ) {
                 openJob(only)
             }
@@ -163,7 +162,7 @@ class ImportActivity : AppCompatActivity() {
                 it.status == ImportStatus.SKIPPED
         }
         val failed = jobs.count { it.status == ImportStatus.FAILED }
-        label.text = getString(R.string.import_batch_status, done, jobs.size, failed)
+        label.text = resources.getQuantityString(R.plurals.import_batch_status, jobs.size, done, jobs.size, failed)
     }
 
     private fun applyThemeColors() {

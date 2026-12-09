@@ -4,7 +4,6 @@
     android:id="@+id/root_scroll_view"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
     android:orientation="vertical"
     tools:context=".MainActivity">
 

@@ -77,7 +77,7 @@ class StorageBrowserActivity : AppCompatActivity() {
             val dir = File(path)
             if (dir.isDirectory) stack.add(dir)
         }
-        savedInstanceState?.getStringArrayList(STATE_TRANSFER)?.map { File(it) }?.filter { it.exists() }
+        savedInstanceState?.getStringArrayList(STATE_TRANSFER)?.asSequence()?.map { File(it) }?.filter { it.exists() }?.toList()
             ?.takeIf { it.isNotEmpty() }
             ?.let { files ->
                 transfer = Transfer(files, savedInstanceState.getBoolean(STATE_MOVE))
@@ -119,9 +119,12 @@ class StorageBrowserActivity : AppCompatActivity() {
                 .getOrDefault(StorageBrowser.Sort.NAME_ASC)
         }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = goBack()
-        })
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(enabled = true) {
+                override fun handleOnBackPressed() = goBack()
+            },
+        )
         applyThemeColors()
         ready = true
         reload()
@@ -158,13 +161,13 @@ class StorageBrowserActivity : AppCompatActivity() {
                     Snapshot(directory, applied, listed?.size ?: 0, null)
                 }
             }
-            if (generation != loadGeneration || directory?.path != stack.lastOrNull()?.path) return@launch
+            if ((generation != loadGeneration) || (directory?.path != stack.lastOrNull()?.path)) return@launch
             bind(snapshot, query)
         }
     }
 
     private fun bind(snapshot: Snapshot, query: String) {
-        val kept = fileAdapter?.selectedRows()?.map { StorageEntryAdapter.keyOf(it) }?.toSet().orEmpty()
+        val kept = fileAdapter?.selectedRows()?.asSequence()?.map { StorageEntryAdapter.keyOf(it) }?.toSet().orEmpty()
         val rows = if (snapshot.directory == null) {
             rootRows(snapshot.places.orEmpty(), query)
         } else {
@@ -310,7 +313,7 @@ class StorageBrowserActivity : AppCompatActivity() {
     private fun showSelection(selected: List<StorageRow>) {
         renderChrome(selected)
         findViewById<TextView>(R.id.tv_selection_count).text =
-            getString(R.string.library_selected_count, selected.size)
+            resources.getQuantityString(R.plurals.library_selected_count, selected.size, selected.size)
         val selectAll = findViewById<MaterialButton>(R.id.btn_select_all)
         val total = fileAdapter?.selectableCount() ?: 0
         selectAll.isEnabled = total > 0 && transfer == null
@@ -371,7 +374,7 @@ class StorageBrowserActivity : AppCompatActivity() {
                 .setDataAndType(uri, mime)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(view)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             showDetails(file)
         }
     }
@@ -417,10 +420,10 @@ class StorageBrowserActivity : AppCompatActivity() {
             runStorage {
                 val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
                 val block = StorageMaintenance.catalogBlocks(library, listOf(file))
-                if (block != null) return@runStorage block
+                block?.let { return@runStorage it }
                 val (dest, error) = StorageBrowser.rename(file, name, StorageLocations.roots(this), library)
-                if (error != null) return@runStorage error
-                if (library != null && dest != null) StorageMaintenance.noteMove(library, file, dest) else null
+                error?.let { return@runStorage it }
+                if (dest != null) StorageMaintenance.noteMove(library, file, dest) else null
             }
         }
     }
@@ -468,7 +471,7 @@ class StorageBrowserActivity : AppCompatActivity() {
             for (source in pending.files) {
                 val (dest, error) = StorageBrowser.transfer(source, destDir, roots, pending.move, library)
                 if (error != null) return@runStorage error
-                if (pending.move && library != null && dest != null) {
+                if (pending.move && dest != null) {
                     val noted = StorageMaintenance.noteMove(library, source, dest)
                     if (noted != null) return@runStorage noted
                 }
@@ -494,12 +497,9 @@ class StorageBrowserActivity : AppCompatActivity() {
                     val library = libraryDir() ?: return@runStorage MarkerDirectoryGuard.UNRESOLVED_MESSAGE
                     val roots = StorageLocations.roots(this)
                     val block = StorageMaintenance.catalogBlocks(library, files)
-                    if (block != null) return@runStorage block
-                    val documentIndex = DocumentIndexRepository(applicationContext, library)
-                    try {
+                    block?.let { return@runStorage it }
+                    DocumentIndexRepository(applicationContext, library).use { documentIndex ->
                         StorageMaintenance.deleteSelection(library, files, roots, documentIndex)
-                    } finally {
-                        documentIndex?.close()
                     }
                 }
             }
@@ -561,10 +561,10 @@ class StorageBrowserActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
                 startActivity(StorageLocations.accessIntent(this))
-            } catch (e: ActivityNotFoundException) {
+            } catch (_: ActivityNotFoundException) {
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                } catch (e2: ActivityNotFoundException) {
+                } catch (_: ActivityNotFoundException) {
                     toast(R.string.storage_grant_failed)
                 }
             }

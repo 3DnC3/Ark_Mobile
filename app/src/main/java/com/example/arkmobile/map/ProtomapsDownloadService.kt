@@ -8,7 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.util.Log
+import timber.log.Timber
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.arkmobile.LibraryStorageManager
@@ -93,7 +93,7 @@ class ProtomapsDownloadService : Service() {
         val east = intent?.getDoubleExtra(EXTRA_EAST, Double.NaN) ?: Double.NaN
         val north = intent?.getDoubleExtra(EXTRA_NORTH, Double.NaN) ?: Double.NaN
         val fileName = runCatching { ProtomapsFiles.fileName(regionId) }.getOrNull()
-        if (fileName == null || !boundsOk(west, south, east, north)) {
+        if ((fileName == null) || (!boundsOk(west, south, east, north))) {
             startInForeground("The map download was not started")
             ProtomapsDownloads.failed("The map download was not started.")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -136,7 +136,7 @@ class ProtomapsDownloadService : Service() {
         val url = try {
             ProtomapsTransfer.latestArchiveUrl()
         } catch (error: Exception) {
-            Log.w(TAG, "Map download failed before the tiles started", error)
+            Timber.tag(TAG).w(error, "Map download failed before the tiles started")
             ProtomapsDownloads.failed(error.message ?: "Could not reach Protomaps.")
             notifyDone(error.message ?: "Could not reach Protomaps")
             return
@@ -147,7 +147,7 @@ class ProtomapsDownloadService : Service() {
                 bounds = bounds,
                 destination = destination,
                 cancelled = { cancelRequested },
-                onProgress = { stage, written, total ->
+            ) { stage, written, total ->
                     ProtomapsDownloads.publish(ProtomapsDownloadState.Running(title, stage, written, total))
                     val text = if (total > 0L) {
                         "$title · $stage · ${LibraryDownloadService.formatBytes(written)} of ${LibraryDownloadService.formatBytes(total)}"
@@ -155,11 +155,10 @@ class ProtomapsDownloadService : Service() {
                         "$title · $stage"
                     }
                     update(text)
-                },
-            )
+            }
             destination
         } catch (error: Exception) {
-            Log.w(TAG, "Map download failed", error)
+            Timber.tag(TAG).w(error, "Map download failed")
             File(maps, "$fileName.partial").delete()
             File(maps, "$fileName.tiles").delete()
             if (destination.length() <= PmTiles.HEADER_BYTES) destination.delete()
@@ -198,7 +197,6 @@ class ProtomapsDownloadService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.map_download_notification),
@@ -220,14 +218,14 @@ class ProtomapsDownloadService : Service() {
         private const val EXTRA_NORTH = "north"
 
         fun start(context: Context, region: MapRegion) {
-            val box = region.bounds
+            val (west, south, east, north) = region.bounds
             val intent = Intent(context, ProtomapsDownloadService::class.java)
                 .putExtra(EXTRA_REGION, region.id)
                 .putExtra(EXTRA_TITLE, region.name)
-                .putExtra(EXTRA_WEST, box.minLongitude)
-                .putExtra(EXTRA_SOUTH, box.minLatitude)
-                .putExtra(EXTRA_EAST, box.maxLongitude)
-                .putExtra(EXTRA_NORTH, box.maxLatitude)
+                .putExtra(EXTRA_WEST, west)
+                .putExtra(EXTRA_SOUTH, south)
+                .putExtra(EXTRA_EAST, east)
+                .putExtra(EXTRA_NORTH, north)
             ContextCompat.startForegroundService(context, intent)
         }
 

@@ -123,10 +123,18 @@ class MapCompassView @JvmOverloads constructor(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = false
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP) performClick()
+        return false
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return false
+    }
 
     override fun onDraw(canvas: Canvas) {
-        if (width <= 0 || height <= 0) return
+        if ((width <= 0) || (height <= 0)) return
 
         val cx = width / 2f
         val cy = height / 2f
@@ -135,7 +143,7 @@ class MapCompassView @JvmOverloads constructor(
         val maxRadiusW = (width / 2f) - margin
         val maxRadiusH = (height / 2f) - margin
         val outerRadius = min(maxRadiusW, maxRadiusH)
-        if (outerRadius < 40f * density) return
+        if (outerRadius < (40f * density)) return
 
         // Draw thin ring with dark outline shadow for contrast
         canvas.drawCircle(cx, cy, outerRadius, ringOutline)
@@ -214,7 +222,7 @@ class MapCompassView @JvmOverloads constructor(
             "N", null, "NE", null,
             "E", null, "SE", null,
             "S", null, "SW", null,
-            "W", null, "NW", null
+            "W", null, "NW", null,
         )
     }
 }

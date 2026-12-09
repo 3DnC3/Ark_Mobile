@@ -13,6 +13,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.isNotEmpty
 import androidx.core.widget.NestedScrollView
 import com.example.arkmobile.library.LibraryPaths
 import com.google.android.material.card.MaterialCardView
@@ -88,7 +89,7 @@ class ImportSettingsActivity : AppCompatActivity() {
         checked: Boolean,
         onChange: (Boolean) -> Unit,
     ) {
-        if (parent.childCount > 0) parent.addView(divider())
+        if (parent.isNotEmpty()) parent.addView(divider())
         val row = layoutInflater.inflate(R.layout.item_privacy_radio, parent, false)
         row.findViewById<TextView>(R.id.tv_radio_title).text = title
         row.findViewById<TextView>(R.id.tv_radio_subtitle).text = subtitle

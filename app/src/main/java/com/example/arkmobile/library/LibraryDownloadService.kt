@@ -62,7 +62,7 @@ class LibraryDownloadService : Service() {
         job = scope.launch {
             try {
                 runDownload(spec)
-            } catch (e: CancellationException) {
+            } catch (_: CancellationException) {
                 if (LibraryDownloads.ui.value.running) {
                     finishFailure("Download stopped.", deletePartial = null)
                 }
@@ -81,10 +81,10 @@ class LibraryDownloadService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun runDownload(spec: DownloadSpec) {
+    private fun runDownload(spec: DownloadSpec) {
         val storage = LibraryStorageManager(this)
         val placed = LibraryPaths.place(storage.libraryDir, spec.category, spec.fileName, spec.extension)
-        if (placed == null || !LibraryPaths.isInside(storage.libraryDir, placed.destination)) {
+        if ((placed == null) || (!LibraryPaths.isInside(storage.libraryDir, placed.destination))) {
             finishFailure("That file cannot be saved in the library.", deletePartial = null)
             return
         }
@@ -124,9 +124,8 @@ class LibraryDownloadService : Service() {
                     )
                     startInForeground(message)
                 },
-                cancelled = { LibraryDownloads.cancelRequested },
-            )
-        } catch (e: CancellationException) {
+            ) { LibraryDownloads.cancelRequested }
+        } catch (_: CancellationException) {
             if (LibraryDownloads.cancelRequested) placed.partial.delete()
             finishFailure(
                 if (LibraryDownloads.cancelRequested) "Download cancelled." else "Download stopped.",
@@ -242,15 +241,13 @@ class LibraryDownloadService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.download_notification_channel),
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            manager?.createNotificationChannel(channel)
-        }
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.download_notification_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        manager?.createNotificationChannel(channel)
     }
 
     private fun specFrom(intent: Intent?): DownloadSpec? {
@@ -334,7 +331,7 @@ class LibraryDownloadService : Service() {
                 size /= 1024.0
                 unit += 1
             }
-            return if (unit == 0) "${bytes.coerceAtLeast(0L)} B" else String.format("%.1f %s", size, units[unit])
+            return if (unit == 0) "${bytes.coerceAtLeast(0L)} B" else String.format(java.util.Locale.US, "%.1f %s", size, units[unit])
         }
     }
 }

@@ -17,7 +17,8 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation" />
+        android:usesPermissionFlags="neverForLocation"
+        tools:ignore="UnusedAttribute" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -125,6 +126,10 @@
 
         <activity
             android:name=".EmptyContainerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".locker.ui.LockerActivity"
             android:exported="false" />
 
         <activity

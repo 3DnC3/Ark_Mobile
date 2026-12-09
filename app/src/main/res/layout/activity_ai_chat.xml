@@ -5,7 +5,6 @@
     android:id="@+id/root_chat_layout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
     android:orientation="vertical"
     tools:context=".AiChatActivity">
 
@@ -283,6 +282,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:importantForAutofill="no"
             android:background="@color/card_bg"
             android:hint="@string/prompt_hint"
             android:inputType="textMultiLine"

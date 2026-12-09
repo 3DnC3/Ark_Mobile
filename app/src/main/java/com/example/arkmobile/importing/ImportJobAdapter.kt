@@ -30,7 +30,7 @@ class ImportJobAdapter(
     fun setRedFilterActive(active: Boolean) {
         if (isRedFilterActive == active) return
         isRedFilterActive = active
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, jobs.size)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -59,15 +59,19 @@ class ImportJobAdapter(
         holder.name.text = job.displayName
         holder.stage.text = job.stage
         holder.progress.progressTintList = ColorStateList.valueOf(accent)
-        if (job.status == ImportStatus.WORKING && job.progress < 0) {
-            holder.progress.isIndeterminate = true
-            holder.progress.visibility = View.VISIBLE
-        } else if (job.status == ImportStatus.WORKING || job.status == ImportStatus.WAITING) {
-            holder.progress.isIndeterminate = false
-            holder.progress.visibility = View.VISIBLE
-            holder.progress.progress = job.progress.coerceIn(0, 100)
-        } else {
-            holder.progress.visibility = View.GONE
+        when {
+            ((job.status == ImportStatus.WORKING) && (job.progress < 0)) -> {
+                holder.progress.isIndeterminate = true
+                holder.progress.visibility = View.VISIBLE
+            }
+            ((job.status == ImportStatus.WORKING) || (job.status == ImportStatus.WAITING)) -> {
+                holder.progress.isIndeterminate = false
+                holder.progress.visibility = View.VISIBLE
+                holder.progress.progress = job.progress.coerceIn(0, 100)
+            }
+            else -> {
+                holder.progress.visibility = View.GONE
+            }
         }
         if (job.error.isNullOrBlank()) {
             holder.error.visibility = View.GONE

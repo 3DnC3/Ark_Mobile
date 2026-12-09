@@ -26,6 +26,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.R
@@ -85,10 +86,12 @@ class PdfReaderActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        toolbar.addView(Button(this).apply {
-            text = getString(R.string.btn_back_description)
-            setOnClickListener { finish() }
-        })
+        toolbar.addView(
+            Button(this).apply {
+                text = getString(R.string.btn_back_description)
+                setOnClickListener { finish() }
+            },
+        )
         toolbar.addView(TextView(this).apply {
             text = fileName
             textSize = 16f
@@ -114,7 +117,7 @@ class PdfReaderActivity : AppCompatActivity() {
         })
         zoomLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
-            text = "100%"
+            text = getString(R.string.pdf_zoom_percent, 100)
             textSize = 12f
             setPadding(dp(3), 0, dp(3), 0)
         }
@@ -172,10 +175,9 @@ class PdfReaderActivity : AppCompatActivity() {
                         renderer = { renderer },
                         widthPx = { max(dp(240), pages.width - dp(20)) },
                         zoom = { zoom },
-                        onRenderError = { message ->
-                            if (!closing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                        },
-                    )
+                    ) { message ->
+                        if (!closing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    }
                     pages.adapter = pageAdapter
                     updatePageLabel()
                 }
@@ -196,7 +198,7 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private fun changeZoom(delta: Float) {
         zoom = (zoom + delta).coerceIn(MIN_ZOOM, MAX_ZOOM)
-        zoomLabel.text = "${(zoom * 100).toInt()}%"
+        zoomLabel.text = getString(R.string.pdf_zoom_percent, (zoom * 100).toInt())
         pageAdapter?.zoomChanged()
     }
 
@@ -214,7 +216,7 @@ class PdfReaderActivity : AppCompatActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val requested = input.text.toString().toIntOrNull()
-                if (requested == null || requested !in 1..pageCount) {
+                if ((requested == null) || (requested !in (1..pageCount))) {
                     Toast.makeText(this, R.string.library_page_number_invalid, Toast.LENGTH_SHORT).show()
                 } else {
                     pages.scrollToPosition(requested - 1)
@@ -320,7 +322,7 @@ class PdfReaderActivity : AppCompatActivity() {
             holder.image.setImageDrawable(null)
             val targetWidth = (widthPx() * zoom()).toInt().coerceAtLeast(1)
             val cacheKey = "$position:$targetWidth"
-            val cached = bitmapCache.get(cacheKey)
+            val cached = bitmapCache[cacheKey]
             if (cached != null) {
                 showBitmap(holder, cached)
                 holder.future = null
@@ -353,7 +355,7 @@ class PdfReaderActivity : AppCompatActivity() {
             check(!closed) { "The PDF reader is closing." }
             val document = renderer() ?: error("The PDF is not ready.")
             val page = document.openPage(index)
-            try {
+            return page.use {
                 val fitScale = targetWidth.toFloat() / page.width.toFloat()
                 var width = max(1, (page.width * fitScale).toInt())
                 var height = max(1, (page.height * fitScale).toInt())
@@ -363,16 +365,14 @@ class PdfReaderActivity : AppCompatActivity() {
                     width = max(1, (width * reduction).toInt())
                     height = max(1, (height * reduction).toInt())
                 }
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val bitmap = createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 try {
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    return bitmap
+                    bitmap
                 } catch (error: Throwable) {
                     bitmap.recycle()
                     throw error
                 }
-            } finally {
-                page.close()
             }
         }
 

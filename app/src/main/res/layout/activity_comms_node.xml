@@ -4,7 +4,6 @@
     android:id="@+id/root_comms_node"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark"
     android:orientation="vertical"
     android:padding="16dp">
 
@@ -44,6 +43,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
+        android:labelFor="@+id/et_long_name"
         android:text="@string/comms_long_name"
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
@@ -64,6 +64,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
+        android:labelFor="@+id/et_short_name"
         android:text="@string/comms_short_name"
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />

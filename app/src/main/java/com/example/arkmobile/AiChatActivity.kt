@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -87,9 +87,9 @@ class AiChatActivity : AppCompatActivity() {
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
         zimExcerpt = intent.getStringExtra(EXTRA_ZIM_EXCERPT)?.takeIf { it.isNotBlank() }
         zimSource = intent.getStringExtra(EXTRA_ZIM_SOURCE)?.takeIf { it.isNotBlank() }
-        identifyMode = savedInstanceState?.getBoolean(STATE_IDENTIFY_MODE) == true ||
+        identifyMode = ((savedInstanceState?.getBoolean(STATE_IDENTIFY_MODE) == true) ||
             intent.getBooleanExtra(EXTRA_IDENTIFY_MODE, false) ||
-            !intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()
+            (!intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()))
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
 
         setupUI()
@@ -316,7 +316,7 @@ class AiChatActivity : AppCompatActivity() {
             setDropDownViewResource(R.layout.item_spinner_dropdown)
         }
         spinner.adapter = adapter
-        spinner.setPopupBackgroundDrawable(ColorDrawable(cardBgColor))
+        spinner.setPopupBackgroundDrawable(cardBgColor.toDrawable())
 
         val activeFile = localAiManager.findAvailableModelFile()
         val initialIndex = modelTiers.indexOfFirst { it.modelFileName == activeFile?.name }.coerceAtLeast(0)
@@ -430,11 +430,14 @@ class AiChatActivity : AppCompatActivity() {
             status.isLoaded
 
         val stateLabel = when {
-            isSelectedActive -> "Installed (Active)"
-            isSelectedDownloaded -> "Installed"
-            else -> "Not downloaded"
+            isSelectedActive -> getString(R.string.ai_state_active)
+            isSelectedDownloaded -> getString(R.string.ai_state_installed)
+            else -> getString(R.string.ai_state_not_downloaded)
         }
-        tvDesc.text = "${selected.description}\nSize: ${selected.sizeMB} | System: ${selected.ramRequired} | $stateLabel"
+        tvDesc.text = getString(
+            R.string.ai_tier_description,
+            selected.description, selected.sizeMB, selected.ramRequired, stateLabel,
+        )
 
         val downloading = modelDownloadJob?.isActive == true
         val busy = downloading || generating || status is AiModelStatus.Loading
@@ -500,7 +503,7 @@ class AiChatActivity : AppCompatActivity() {
         progressBar.visibility = View.VISIBLE
         tvProgress.visibility = View.VISIBLE
         progressBar.isIndeterminate = true
-        tvProgress.text = "Connecting..."
+        tvProgress.text = getString(R.string.ai_download_connecting)
 
         modelDownloadJob?.cancel()
         modelDownloadJob = lifecycleScope.launch(Dispatchers.IO) {
@@ -541,7 +544,7 @@ class AiChatActivity : AppCompatActivity() {
                     error("Server returned HTTP $responseCode")
                 }
 
-                val activeConnection = checkNotNull(connection)
+                val activeConnection = connection
                 val contentLength = activeConnection.contentLengthLong
                 val totalBytes = contentLength.takeIf { it > 0L } ?: tier.expectedSizeBytes
                 var bytesWritten = 0L
@@ -571,7 +574,7 @@ class AiChatActivity : AppCompatActivity() {
                                 withContext(Dispatchers.Main) {
                                     progressBar.isIndeterminate = false
                                     progressBar.progress = percent
-                                    tvProgress.text = "Downloading $percent% ($writtenMb MB / $totalMb MB)"
+                                    tvProgress.text = getString(R.string.ai_downloading_progress, percent, writtenMb, totalMb)
                                 }
                             }
                         }
@@ -603,18 +606,18 @@ class AiChatActivity : AppCompatActivity() {
                     localAiManager.switchModel(tier.modelFileName)
                     updateModelControls()
                 }
-            } catch (e: CancellationException) {
+            } catch (_: CancellationException) {
                 if (partialFile.exists()) partialFile.delete()
                 withContext(Dispatchers.Main) {
                     progressBar.visibility = View.GONE
-                    tvProgress.text = "Download cancelled"
+                    tvProgress.text = getString(R.string.ai_download_cancelled)
                     updateModelControls()
                 }
             } catch (e: Exception) {
                 if (partialFile.exists()) partialFile.delete()
                 withContext(Dispatchers.Main) {
                     progressBar.visibility = View.GONE
-                    tvProgress.text = "Download failed: ${e.message}"
+                    tvProgress.text = getString(R.string.ai_download_failed, e.message.orEmpty())
                     Toast.makeText(this@AiChatActivity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
                     updateModelControls()
                 }
@@ -657,21 +660,23 @@ class AiChatActivity : AppCompatActivity() {
 
         when (status) {
             is AiModelStatus.NotInstalled -> {
-                tvStatus.text = "No model installed. Select a tier below to download."
+                tvStatus.text = getString(R.string.ai_no_model_installed)
             }
             is AiModelStatus.Ready -> {
                 val modelFile = status.modelFile
                 val sizeMB = modelFile.length() / (1024 * 1024)
-                val prefix = if (status.isLoaded) "Active" else "Installed"
-                tvStatus.text = "$prefix: ${modelFile.name} ($sizeMB MB)"
+                val prefix = getString(
+                    if (status.isLoaded) R.string.ai_model_active_prefix else R.string.ai_model_installed_prefix,
+                )
+                tvStatus.text = getString(R.string.ai_model_status_format, prefix, modelFile.name, sizeMB)
             }
             is AiModelStatus.Loading -> {
                 val file = localAiManager.findAvailableModelFile()
                 val fileName = file?.name ?: AppConstants.AI_MODEL_FILENAME
-                tvStatus.text = "Loading $fileName…"
+                tvStatus.text = getString(R.string.ai_model_loading, fileName)
             }
             is AiModelStatus.Error -> {
-                tvStatus.text = "Initialization error: ${status.message}"
+                tvStatus.text = getString(R.string.ai_init_error, status.message)
             }
         }
         updateModelControls()
@@ -696,7 +701,7 @@ class AiChatActivity : AppCompatActivity() {
 
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.scrollToPosition(aiMessageIndex)
-        setSearching(true)
+        setSearching(active = true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
                 localAiManager.identifyPhoto(photoPath).collect { token ->
@@ -717,7 +722,7 @@ class AiChatActivity : AppCompatActivity() {
                     chatAdapter.notifyItemChanged(aiMessageIndex)
                 }
             } finally {
-                if (!isDestroyed) setSearching(false)
+                if (!isDestroyed) setSearching(active = false)
             }
         }
     }
@@ -805,7 +810,7 @@ class AiChatActivity : AppCompatActivity() {
         chatAdapter.notifyItemRangeInserted(aiMessageIndex - 1, 2)
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.scrollToPosition(aiMessageIndex)
-        setSearching(true)
+        setSearching(active = true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
                 localAiManager.answerExplanation(prompt).collect { token ->
@@ -826,7 +831,7 @@ class AiChatActivity : AppCompatActivity() {
                     chatAdapter.notifyItemChanged(aiMessageIndex)
                 }
             } finally {
-                if (!isDestroyed) setSearching(false)
+                if (!isDestroyed) setSearching(active = false)
             }
         }
     }
@@ -876,20 +881,26 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun modelPrompt(prompt: String, attached: String?): Pair<String, String?> {
-        try {
+        val result = try {
             if (!attached.isNullOrBlank()) {
                 val source = zimSource ?: getString(R.string.library_branch_zim)
-                return ZimText.prompt(attached, prompt) to getString(R.string.ai_archive_note, source)
+                ZimText.prompt(attached, prompt) to getString(R.string.ai_archive_note, source)
+            } else {
+                val found = ZimReference.excerpt(this, storageManager.libraryDir, prompt)
+                if (found == null) {
+                    prompt to null
+                } else {
+                    ZimText.prompt(found.text, prompt) to getString(R.string.ai_archive_note, found.source)
+                }
             }
-            val found = ZimReference.excerpt(this, storageManager.libraryDir, prompt) ?: return prompt to null
-            return ZimText.prompt(found.text, prompt) to getString(R.string.ai_archive_note, found.source)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return prompt to null
+            prompt to null
         } catch (_: LinkageError) {
-            return prompt to null
+            prompt to null
         }
+        return result
     }
 
     private fun renderResponse(

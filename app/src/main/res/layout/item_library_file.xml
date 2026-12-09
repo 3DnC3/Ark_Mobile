@@ -47,6 +47,7 @@
                 android:textAllCaps="true"
                 android:textSize="8sp"
                 android:textStyle="bold"
+                tools:ignore="SmallSp"
                 tools:text="PDF" />
 
         </FrameLayout>
