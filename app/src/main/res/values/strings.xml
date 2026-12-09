@@ -85,11 +85,12 @@
     <string name="ai_delete_cancel">Cancel</string>
     <string name="ai_delete_confirm">Delete</string>
     <string name="sender_user">YOU</string>
-    <string name="sender_ai">OFFLINE AI</string>
+    <string name="sender_ai">ARK CHAT</string>
     <string name="prompt_hint">Type prompt for local AI&#8230;</string>
     <string name="btn_send">SEND</string>
     <string name="btn_stop">STOP</string>
     <string name="ai_response_stopped">Response stopped.</string>
+    <string name="ai_empty_response">The model returned no response. Please try again.</string>
     <string name="quick_water">Water Purification</string>
     <string name="quick_first_aid">First Aid</string>
     <string name="quick_shelter">Emergency Shelter</string>
@@ -296,7 +297,7 @@
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
     <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>
-    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\nThe ZIM reader links libzim 9.8.2, which is GPL-2.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
+    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nArk Mobile itself is licensed under the Apache License 2.0.\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\nThe ZIM reader links libzim 9.8.2, which is GPL-2.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
 
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>

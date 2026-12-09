@@ -143,6 +143,9 @@ class AiChatActivity : AppCompatActivity() {
         recyclerView.layoutManager = LinearLayoutManager(this).apply {
             stackFromEnd = true
         }
+        // No item animations: change animations on every streamed token made
+        // the growing bubble flicker/jump instead of expanding smoothly.
+        recyclerView.itemAnimator = null
         recyclerView.adapter = chatAdapter
 
         val etInput = findViewById<EditText>(R.id.et_prompt_input)
@@ -707,19 +710,19 @@ class AiChatActivity : AppCompatActivity() {
                 localAiManager.identifyPhoto(photoPath).collect { token ->
                     if (isDestroyed) return@collect
                     aiMessage.text = token
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
-                    recyclerView.scrollToPosition(aiMessageIndex)
+                    // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
                 if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (!isDestroyed) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } finally {
                 if (!isDestroyed) setSearching(active = false)
@@ -745,7 +748,10 @@ class AiChatActivity : AppCompatActivity() {
         chatAdapter.notifyItemInserted(aiMessageIndex)
 
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
-        recyclerView.smoothScrollToPosition(aiMessageIndex)
+        // One-time jump to the new exchange; streaming updates after this rely on
+        // stackFromEnd (below) to stay pinned to the bottom instead of being
+        // scrolled on every token, which fought the layout and bounced the view.
+        recyclerView.scrollToPosition(aiMessageIndex)
 
         val attached = zimExcerpt
         val useAttached = !attached.isNullOrBlank() && !zimExcerptUsed
@@ -763,6 +769,7 @@ class AiChatActivity : AppCompatActivity() {
             }
             val answer = StringBuilder()
             val channels = linkedMapOf<String, StringBuilder>()
+            var lastUiUpdateMs = 0L
             localAiManager.generateResponseStream(prepared.first).collect { event ->
                     if (isDestroyed) return@collect
                     when (event) {
@@ -793,11 +800,27 @@ class AiChatActivity : AppCompatActivity() {
                         val rendered = renderResponse(channels, answer)
                         if (rendered.isNotEmpty()) aiMessage.text = rendered
                     }
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
-                    recyclerView.smoothScrollToPosition(aiMessageIndex)
+                    // No manual scroll here: stackFromEnd keeps the last item
+                    // anchored to the bottom as it grows. Repaint at most every
+                    // ~80ms (and only rebind the text) so the bubble expands in
+                    // fewer, smoother steps instead of jumping on every token.
+                    val now = SystemClock.elapsedRealtime()
+                    val terminal = event !is AiResponseEvent.Text && event !is AiResponseEvent.Channel
+                    if (terminal || lastUiUpdateMs == 0L || now - lastUiUpdateMs >= 80L) {
+                        lastUiUpdateMs = now
+                        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                    }
                 }
+            if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
+                // Safety net: never strand the placeholder if the stream ends empty.
+                aiMessage.text = getString(R.string.ai_empty_response)
+            }
             } finally {
-                if (!isDestroyed) setGenerating(false)
+                if (!isDestroyed) {
+                    // Flush any tokens coalesced by the ~80ms throttle above.
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                    setGenerating(false)
+                }
             }
         }
     }
@@ -816,19 +839,19 @@ class AiChatActivity : AppCompatActivity() {
                 localAiManager.answerExplanation(prompt).collect { token ->
                     if (isDestroyed) return@collect
                     aiMessage.text = token
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
-                    recyclerView.scrollToPosition(aiMessageIndex)
+                    // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
                 if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 if (!isDestroyed) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
-                    chatAdapter.notifyItemChanged(aiMessageIndex)
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } finally {
                 if (!isDestroyed) setSearching(active = false)

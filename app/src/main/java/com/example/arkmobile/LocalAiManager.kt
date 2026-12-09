@@ -189,26 +189,61 @@ class LocalAiManager(context: Context) {
             val generationId = beginGeneration()
             val startedAt = SystemClock.elapsedRealtime()
             Timber.tag(TAG).i("phase=generate start generation=$generationId")
+            val emittedContent = AtomicBoolean(false)
+            val retriedEmpty = AtomicBoolean(false)
+            fun sendAttempt() {
             try {
+                val liveConversation = conversation
+                    ?: throw IllegalStateException("The local model could not start.")
                 liveConversation.sendMessageAsync(
                     prompt,
                     object : MessageCallback {
                         override fun onMessage(message: Message) {
                             if (generationId != activeGeneration) return
                             for ((name, text) in message.channels) {
-                                if (text.isNotEmpty()) emitEvent(AiResponseEvent.Channel(name, text))
+                                if (text.isNotEmpty()) {
+                                    emittedContent.set(true)
+                                    emitEvent(AiResponseEvent.Channel(name, text))
+                                }
                             }
                             val text = message.contents.contents
                                 .asSequence()
                                 .filterIsInstance<Content.Text>()
                                 .joinToString(separator = "") { it.text }
-                            if (text.isNotEmpty()) emitEvent(AiResponseEvent.Text(text))
+                            if (text.isNotEmpty()) {
+                                emittedContent.set(true)
+                                emitEvent(AiResponseEvent.Text(text))
+                            }
                         }
 
                         override fun onDone() {
                             Timber.tag(TAG).i(
                                 "phase=generate done generation=$generationId elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                             )
+                            val empty = !emittedContent.get()
+                            if (empty && !cancelRequested && generationId == activeGeneration &&
+                                retriedEmpty.compareAndSet(false, true)
+                            ) {
+                                // Native side finished instantly with no output: the reused
+                                // conversation's KV cache has filled the engine context size.
+                                // Reset it and retry this prompt once on a fresh conversation
+                                // instead of leaving the UI on an empty placeholder.
+                                Timber.tag(TAG).w("phase=generate empty-retry generation=$generationId")
+                                litertWorker.execute {
+                                    closeConversationOnce()
+                                    if (recreateConversation()) {
+                                        sendAttempt()
+                                    } else {
+                                        emitEvent(AiResponseEvent.Failed(errorMessage ?: "The local model could not start."))
+                                        finishGeneration(generationId, cancelled = false)
+                                        producer.close()
+                                    }
+                                }
+                                return
+                            }
+                            if (empty && generationId == activeGeneration) {
+                                emitEvent(AiResponseEvent.Failed("The model returned no response. Please try again."))
+                            }
                             litertWorker.execute { finishGeneration(generationId, cancelled = false) }
                             producer.close()
                         }
@@ -219,8 +254,30 @@ class LocalAiManager(context: Context) {
                                 "phase=generate error generation=$generationId type=${throwable.javaClass.simpleName} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                             )
                             val cancelled = throwable is CancellationException
+                            val empty = !emittedContent.get()
+                            if (empty && !cancelled && !cancelRequested && generationId == activeGeneration &&
+                                retriedEmpty.compareAndSet(false, true)
+                            ) {
+                                // Instant native failure with no output (e.g. prefill exceeding
+                                // the remaining KV state). The conversation is poisoned from
+                                // here on, so reset it and retry once on a fresh one.
+                                Timber.tag(TAG).w("phase=generate empty-retry (error) generation=$generationId")
+                                litertWorker.execute {
+                                    closeConversationOnce()
+                                    if (recreateConversation()) {
+                                        sendAttempt()
+                                    } else {
+                                        emitEvent(AiResponseEvent.Failed(errorMessage ?: failureText(throwable)))
+                                        finishGeneration(generationId, cancelled = false)
+                                        producer.close()
+                                    }
+                                }
+                                return
+                            }
                             litertWorker.execute {
-                                finishGeneration(generationId, cancelled = cancelled || cancelRequested)
+                                // Any error poisons the conversation for later turns (its
+                                // native task state is failed), including mid-response ones.
+                                finishGeneration(generationId, cancelled = cancelled || cancelRequested || !empty)
                             }
                             if (cancelled) {
                                 emitEvent(AiResponseEvent.Stopped)
@@ -235,23 +292,22 @@ class LocalAiManager(context: Context) {
                 Timber.tag(TAG).e(throwable, "phase=send failed type=${throwable.javaClass.simpleName}")
                 terminalSeen = true
                 cancelRequested = false
-                if (conversation?.isAlive == true) {
-                    phase = Phase.Ready
+                // A synchronous send failure can leave the conversation poisoned
+                // (e.g. KV state exhausted); always reset it for the next turn.
+                closeConversationOnce()
+                if (disposed.get()) {
+                    closeEngineOnce()
+                    phase = Phase.Closed
                     publish()
+                    shutdownWorker()
                 } else {
-                    closeConversationOnce()
-                    if (disposed.get()) {
-                        closeEngineOnce()
-                        phase = Phase.Closed
-                        publish()
-                        shutdownWorker()
-                    } else {
-                        recreateConversation()
-                    }
+                    recreateConversation()
                 }
                 emitEvent(AiResponseEvent.Failed(failureText(throwable)))
                 producer.close()
             }
+            }
+            sendAttempt()
         }
         awaitClose {
             // Collector cancellation does not stop native generation by itself.
@@ -332,6 +388,10 @@ class LocalAiManager(context: Context) {
         phase = Phase.Initializing
         errorMessage = null
         publish()
+        // Never hold two engines: on this path the previous engine/conversation
+        // is unusable, and leaking it would strand ~3GB of native memory.
+        closeConversationOnce()
+        closeEngineOnce()
         val opened = createInitializedEngine(MAX_NUM_TOKENS) ?: return false
         if (disposed.get()) {
             // initialize() succeeded, then the screen was destroyed.
@@ -377,9 +437,10 @@ class LocalAiManager(context: Context) {
                 throwable,
                 "phase=initialize failed type=${throwable.javaClass.simpleName} maxNumTokens=$maxNumTokens",
             )
-            if (maxNumTokens == MAX_NUM_TOKENS && isOutOfMemory(throwable) && !disposed.get()) {
-                Timber.tag(TAG).i("phase=initialize retry maxNumTokens=$RETRY_NUM_TOKENS")
-                createInitializedEngine(RETRY_NUM_TOKENS)
+            val halved = maxNumTokens / 2
+            if (halved >= 1024 && isOutOfMemory(throwable) && !disposed.get()) {
+                Timber.tag(TAG).i("phase=initialize retry maxNumTokens=$halved")
+                createInitializedEngine(halved)
             } else {
                 noteFailure(failureText(throwable))
                 null
@@ -538,10 +599,10 @@ class LocalAiManager(context: Context) {
 
     companion object {
         private const val TAG = "LocalAiManager"
-        private const val MAX_NUM_TOKENS = 1024
-        private const val RETRY_NUM_TOKENS = 512
+        private const val MAX_NUM_TOKENS = 3072
         private const val THINKING_TOKEN_BUDGET = 256
-        private const val MAX_OUTPUT_TOKENS = 512
+        // Long answers used to stop mid-sentence at 512 tokens.
+        private const val MAX_OUTPUT_TOKENS = 1024
 
         private fun failureText(throwable: Throwable): String {
             val detail = throwable.message?.takeIf { it.isNotBlank() } ?: throwable.javaClass.simpleName

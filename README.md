@@ -98,12 +98,11 @@ Fork the repository, create a feature branch, and open a Pull Request. For large
 
 ---
 
-## License & Usage Terms
+## License
 
-**Ark** (including Ark Mobile, Ark PC, and Ark Server) is a free public resource.
+**Ark Mobile** is licensed under the [Apache License 2.0](LICENSE) — you may use, modify, and redistribute it, including commercially, provided the license and copyright notices are retained. It is provided "as is", without warranty of any kind, and the license does not grant rights to the **Ark** name or branding.
 
-- **Permitted:** Free use of the apps and knowledge packs, inspecting/studying the source, personal modifications, and submitting improvements back to the project.
-- **Restricted:** No commercial or monetary use. You may not rebrand, rename, or redistribute this software as a separate project — the **Ark** name and banner must be preserved.
+Some bundled third-party components keep their own licenses (for example, libzim under GPL-2.0-or-later and the Meshtastic SDK under GPL-3.0-or-later); see the in-app About screen and `app/src/main/cpp/third_party/libzim/NOTICE`.
 
 ---
 

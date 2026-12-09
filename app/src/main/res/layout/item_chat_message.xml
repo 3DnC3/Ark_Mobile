@@ -33,7 +33,7 @@
                 android:textColor="@color/amber_accent"
                 android:textSize="11sp"
                 android:textStyle="bold"
-                tools:text="OFFLINE AI" />
+                tools:text="ARK CHAT" />
 
             <ImageView
                 android:id="@+id/iv_message_photo"
