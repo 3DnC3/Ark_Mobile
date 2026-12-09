@@ -37,11 +37,6 @@ data class KiwixFeed(
     val prevUrl: String?,
 )
 
-data class KiwixFilterOption(
-    val id: String,
-    val label: String,
-)
-
 sealed class KiwixResult {
     data class Success(val feed: KiwixFeed) : KiwixResult()
     data class Failed(val message: String) : KiwixResult()

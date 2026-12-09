@@ -28,6 +28,10 @@ import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryPaths
 import com.google.android.material.button.MaterialButton
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -89,9 +93,16 @@ class LibraryFilesActivity : AppCompatActivity() {
     }
 
     private fun reload() {
-        cached = LibraryFileQuery.listed(storage.getDownloadedFiles())
-            .filter { LibraryFileVisibility.isUserContent(storage.libraryDir, it) }
-        render()
+        // Listing walks the filesystem; keep it off the UI thread.
+        lifecycleScope.launch {
+            val listed = withContext(Dispatchers.IO) {
+                LibraryFileQuery.listed(storage.getDownloadedFiles())
+                    .filter { LibraryFileVisibility.isUserContent(storage.libraryDir, it) }
+            }
+            if (isFinishing || isDestroyed) return@launch
+            cached = listed
+            render()
+        }
     }
 
     private fun render() {

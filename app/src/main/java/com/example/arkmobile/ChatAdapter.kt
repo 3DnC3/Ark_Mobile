@@ -1,6 +1,8 @@
 package com.example.arkmobile
 
+import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.util.LruCache
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.StyleSpan
@@ -14,6 +16,8 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.card.MaterialCardView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 // Markdown **bold** emitted by the model (TextView does not parse it natively).
 // Unmatched trailing ** while streaming stays literal until its pair arrives.
@@ -105,22 +109,47 @@ class ChatAdapter(
 
     companion object {
         const val PAYLOAD_TEXT = "text"
+
+        // Shared across adapter instances; decoded chat photos are reused while scrolling.
+        private val photoCache = object : LruCache<String, Bitmap>(
+            (Runtime.getRuntime().maxMemory() / 1024 / 8).toInt().coerceAtLeast(2048),
+        ) {
+            override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
+        }
+        private val photoExecutor: ExecutorService = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "chat-photo").apply { isDaemon = true }
+        }
     }
 
     private fun bindPhoto(photo: ImageView, message: ChatMessage) {
         val path = message.imagePath
-        photo.setImageDrawable(null)
         if (path.isNullOrBlank()) {
+            photo.setTag(null)
+            photo.setImageDrawable(null)
             photo.visibility = View.GONE
             return
         }
-        val bitmap = PhotoBitmaps.decodeUpright(path, 720)
-        if (bitmap == null) {
-            photo.visibility = View.GONE
-            return
-        }
-        photo.visibility = View.VISIBLE
         photo.contentDescription = message.text
-        photo.setImageBitmap(bitmap)
+        val cached = photoCache.get(path)
+        if (cached != null) {
+            photo.setTag(path)
+            photo.setImageBitmap(cached)
+            photo.visibility = View.VISIBLE
+            return
+        }
+        // Decode off the UI thread: doing this synchronously in bind() janked scrolling.
+        photo.setTag(path)
+        photo.setImageDrawable(null)
+        photo.visibility = View.GONE
+        photoExecutor.execute {
+            val bitmap = PhotoBitmaps.decodeUpright(path, 720)
+            if (bitmap != null) photoCache.put(path, bitmap)
+            photo.post {
+                if (photo.getTag() == path && bitmap != null) {
+                    photo.setImageBitmap(bitmap)
+                    photo.visibility = View.VISIBLE
+                }
+            }
+        }
     }
 }

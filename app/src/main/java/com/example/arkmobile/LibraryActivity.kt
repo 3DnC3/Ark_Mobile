@@ -29,6 +29,10 @@ import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryPaths
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class LibraryActivity : AppCompatActivity() {
@@ -99,45 +103,51 @@ class LibraryActivity : AppCompatActivity() {
 
     private fun loadRepositories() {
         val filter = selectedFilter()
-        val allFiles = LibraryFileQuery.listed(storageManager.getDownloadedFiles())
-            .asSequence()
-            .filter { file ->
-                LibraryFileVisibility.isUserContent(storageManager.libraryDir, file) &&
-                    LibraryFileQuery.matchesFilter(storageManager.libraryDir, file, filter.id)
+        // Listing and filtering walk the filesystem; keep that off the UI thread.
+        lifecycleScope.launch {
+            val allFiles = withContext(Dispatchers.IO) {
+                LibraryFileQuery.listed(storageManager.getDownloadedFiles())
+                    .asSequence()
+                    .filter { file ->
+                        LibraryFileVisibility.isUserContent(storageManager.libraryDir, file) &&
+                            LibraryFileQuery.matchesFilter(storageManager.libraryDir, file, filter.id)
+                    }
+                    .sortedBy { it.name.lowercase() }
+                    .toList()
             }
-            .sortedBy { it.name.lowercase() }
-            .toList()
-        val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
-        val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
-        val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
-        val emptySubtitle = findViewById<TextView>(R.id.tv_empty_subtitle)
-        if (filter.id.isEmpty()) {
-            emptyTitle.setText(R.string.empty_library_title)
-            emptySubtitle.setText(R.string.empty_library_subtitle)
-        } else {
-            emptyTitle.text = getString(R.string.library_empty_category, filter.label)
-            emptySubtitle.setText(R.string.library_empty_category_subtitle)
-        }
+            if (isFinishing || isDestroyed) return@launch
+            val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
+            val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
+            val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
+            val emptySubtitle = findViewById<TextView>(R.id.tv_empty_subtitle)
+            if (filter.id.isEmpty()) {
+                emptyTitle.setText(R.string.empty_library_title)
+                emptySubtitle.setText(R.string.empty_library_subtitle)
+            } else {
+                emptyTitle.text = getString(R.string.library_empty_category, filter.label)
+                emptySubtitle.setText(R.string.library_empty_category_subtitle)
+            }
 
-        if (allFiles.isEmpty()) {
-            emptyLayout.visibility = View.VISIBLE
-            recyclerView.visibility = View.GONE
-            fileAdapter = null
-            showSelection(emptyList())
-        } else {
-            emptyLayout.visibility = View.GONE
-            recyclerView.visibility = View.VISIBLE
-            if (recyclerView.layoutManager == null) {
-                recyclerView.layoutManager = LinearLayoutManager(this)
+            if (allFiles.isEmpty()) {
+                emptyLayout.visibility = View.VISIBLE
+                recyclerView.visibility = View.GONE
+                fileAdapter = null
+                showSelection(emptyList())
+            } else {
+                emptyLayout.visibility = View.GONE
+                recyclerView.visibility = View.VISIBLE
+                if (recyclerView.layoutManager == null) {
+                    recyclerView.layoutManager = LinearLayoutManager(this@LibraryActivity)
+                }
+                val adapter = RepositoryAdapter(
+                    files = allFiles,
+                    onOpen = ::openFile,
+                    onSelectionChanged = ::showSelection,
+                )
+                fileAdapter = adapter
+                recyclerView.adapter = adapter
+                showSelection(emptyList())
             }
-            val adapter = RepositoryAdapter(
-                files = allFiles,
-                onOpen = ::openFile,
-                onSelectionChanged = ::showSelection,
-            )
-            fileAdapter = adapter
-            recyclerView.adapter = adapter
-            showSelection(emptyList())
         }
     }
 

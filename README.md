@@ -62,7 +62,7 @@ A tile-based home screen (with live battery and field-mode status) launches ever
 - Custom compass with live heading, GPS locate, and GPS pin drop
 - **Memory pins**: tap anywhere to save, edit (notes, accuracy), and revisit pins — stored in a local database
 - **Measure tool**: two-tap distance measurement in metric or imperial
-- Overlays from GPX, KML, and GeoJSON files
+- Overlays from GPX and KML files
 
 ### 📡 Comms (Meshtastic mesh radio)
 
