@@ -16,7 +16,6 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
     val items = db.itemDao().observeAll()
     val categories = db.categoryDao().observeAll()
     val settings = db.settingsDao().observe()
-    val pets = db.petDao().observeAll()
     val plans = db.planDao().observeAll()
 
     suspend fun seedIfNeeded() = db.withTransaction {
@@ -29,12 +28,6 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
         db.settingsDao().insertIfMissing(SettingsEntity())
     }
 
-    /** Restores preloaded items; custom items are untouched. */
-    suspend fun resetToDefaults() = db.withTransaction {
-        db.itemDao().deleteSeeded()
-        insertSeedItems()
-    }
-
     private suspend fun insertSeedItems() {
         val ids = db.categoryDao().all().associateBy({ it.name }) { it.id }
         db.itemDao().insertAll(SeedData.items.mapNotNull { s -> ids[s.category]?.let { s.toEntity(it) } })
@@ -44,8 +37,6 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
     suspend fun deleteItem(item: ItemEntity) = db.itemDao().delete(item)
     suspend fun adjust(id: Long, delta: Double) = db.itemDao().adjust(id, delta)
     suspend fun saveSettings(s: SettingsEntity) = db.settingsDao().upsert(s)
-    suspend fun addPet(p: PetEntity) = db.petDao().insert(p)
-    suspend fun removePet(p: PetEntity) = db.petDao().delete(p)
     suspend fun addCategory(name: String): Long =
         db.categoryDao().insert(CategoryEntity(name = name, isCustom = true, sortOrder = 1000))
     suspend fun savePlan(p: PlanEntity) = db.planDao().insert(p)
@@ -55,7 +46,6 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
             categories = db.categoryDao().all(),
             items = db.itemDao().allItemsIncludingHidden(),
             settings = db.settingsDao().get() ?: SettingsEntity(),
-            pets = db.petDao().all(),
             plans = db.planDao().all(),
         )
         return LockerCrypto.encrypt(json, password)
@@ -71,11 +61,9 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
         db.withTransaction {
             db.itemDao().deleteAll()
             db.categoryDao().deleteAll()
-            db.petDao().deleteAll()
             db.planDao().deleteAll()
             snapshot.categories.forEach { db.categoryDao().insert(it) }
             db.itemDao().insertAll(snapshot.items)
-            snapshot.pets.forEach { db.petDao().insert(it) }
             snapshot.plans.forEach { db.planDao().insert(it) }
             db.settingsDao().upsert(snapshot.settings)
         }

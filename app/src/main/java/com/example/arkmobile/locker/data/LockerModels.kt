@@ -5,17 +5,25 @@ import kotlinx.coroutines.flow.Flow
 
 enum class RuleType {
     PER_PERSON_PER_DAY, PER_PET_PER_DAY, PER_INFANT_PER_DAY,
-    PER_PERSON, PER_PET, PER_HOUSEHOLD, PER_DEVICE,
+    PER_ADULT_PER_DAY, PER_CHILD_PER_DAY,
+    PER_PERSON, PER_PET, PER_INFANT, PER_ADULT, PER_CHILD,
+    PER_ADULT_CHILD_PET,
+    PER_LOCATION, PER_HOUSEHOLD,
     PER_HOUSEHOLD_PER_DAY,
     PER_PERSON_PER_PERIOD,   // rate x people x ceil(days / periodDays)
     PLAN_DAYS_MIN,           // target = max(rate, planDays), unit is "days"
     PET_PLAN_DAYS_MIN,       // same, but 0 when household has no pets
     FIXED                    // target = rate
 }
+
+/** Base amount per adult-equivalent per day for the weighted Water/Food rules. */
+const val WATER_RATE_PER_DAY = 1.0
+const val FOOD_RATE_PER_DAY = 2000.0
+
 enum class WaterRole { NONE, STORED, TREATMENT }
 enum class Basis { OFFICIAL, RULE_OF_THUMB, CUSTOM }
 enum class Scenario { BUGOUT, BUG_IN, BOTH }
-enum class PlanPreset(val days: Int?) { H72(3), D30(30), M3(90), M6(180), Y1(365), CUSTOM(null) }
+enum class PlanPreset(val days: Int?) { H72(3), D7(7), D14(14), D30(30), M3(90), M6(180), Y1(365), CUSTOM(null) }
 
 @Entity(tableName = "categories")
 data class CategoryEntity(
@@ -33,12 +41,9 @@ data class ItemEntity(
     val unit: String,
     val onHand: Double = 0.0,
     val ruleType: RuleType = RuleType.FIXED,
-    val rate: Double = 1.0,
     val periodDays: Int = 7,
-    val childFactor: Double = 1.0,
-    val infantFactor: Double = 0.0,
     val waterRole: WaterRole = WaterRole.NONE,
-    val manualTarget: Double? = null,      // non-null = target locked by user
+    val targetLock: Double? = null,        // non-null = user overrides the calculated target
     val excluded: Boolean = false,         // ignored in score and shopping list
     val hidden: Boolean = false,
     val isCustom: Boolean = false,
@@ -58,31 +63,31 @@ data class SettingsEntity(
     val adults: Int = 2,
     val children: Int = 0,
     val infants: Int = 0,
-    val devices: Int = 3,
+    val pets: Int = 0,
     val planPreset: PlanPreset = PlanPreset.H72,
     val customPlanDays: Int = 14,
-    val storedWaterDays: Int = 14,
+    val storedWaterGallons: Double = 0.0,
+    val adultWeight: Double = 1.0,
+    val childWeight: Double = 0.80,
+    val infantWeight: Double = 0.35,
+    val petWeight: Double = 0.50,
 )
 
-@Entity(tableName = "pets")
-data class PetEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String,
-    val type: String = "dog"
-)
-
-/** A named snapshot of plan duration + household + stored-water days. */
+/** A named snapshot of plan duration + household. */
 @Entity(tableName = "plans")
 data class PlanEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val planPreset: PlanPreset,
     val customPlanDays: Int,
-    val storedWaterDays: Int,
     val adults: Int,
     val children: Int,
     val infants: Int,
-    val devices: Int
+    val pets: Int = 0,
+    val adultWeight: Double = 1.0,
+    val childWeight: Double = 0.80,
+    val infantWeight: Double = 0.35,
+    val petWeight: Double = 0.50
 )
 
 @Dao
@@ -104,7 +109,6 @@ interface ItemDao {
     @Delete suspend fun delete(item: ItemEntity)
     @Query("UPDATE items SET onHand = MAX(0, onHand + :delta) WHERE id = :id")
     suspend fun adjust(id: Long, delta: Double)
-    @Query("DELETE FROM items WHERE isCustom = 0") suspend fun deleteSeeded()
     @Query("SELECT * FROM items WHERE hidden = 0") suspend fun allItems(): List<ItemEntity>
     @Query("SELECT * FROM items") suspend fun allItemsIncludingHidden(): List<ItemEntity>
     @Query("DELETE FROM items") suspend fun deleteAll()
@@ -119,15 +123,6 @@ interface SettingsDao {
 }
 
 @Dao
-interface PetDao {
-    @Query("SELECT * FROM pets") fun observeAll(): Flow<List<PetEntity>>
-    @Query("SELECT * FROM pets") suspend fun all(): List<PetEntity>
-    @Insert suspend fun insert(p: PetEntity): Long
-    @Delete suspend fun delete(p: PetEntity)
-    @Query("DELETE FROM pets") suspend fun deleteAll()
-}
-
-@Dao
 interface PlanDao {
     @Query("SELECT * FROM plans ORDER BY name") fun observeAll(): Flow<List<PlanEntity>>
     @Query("SELECT * FROM plans") suspend fun all(): List<PlanEntity>
@@ -137,13 +132,12 @@ interface PlanDao {
 }
 
 @Database(
-    entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PetEntity::class, PlanEntity::class],
-    version = 2, exportSchema = true
+    entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PlanEntity::class],
+    version = 4, exportSchema = true
 )
 abstract class LockerDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun itemDao(): ItemDao
     abstract fun settingsDao(): SettingsDao
-    abstract fun petDao(): PetDao
     abstract fun planDao(): PlanDao
 }

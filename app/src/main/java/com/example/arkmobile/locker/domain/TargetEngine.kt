@@ -5,8 +5,9 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-data class Household(val adults: Int, val children: Int, val infants: Int, val pets: Int, val devices: Int)
-data class PlanContext(val planDays: Int, val storedWaterDays: Int, val household: Household)
+data class Household(val adults: Int, val children: Int, val infants: Int, val pets: Int)
+data class Weights(val adult: Double, val child: Double, val infant: Double, val pet: Double)
+data class PlanContext(val planDays: Int, val storedWaterGallons: Double, val household: Household, val weights: Weights)
 enum class Status { RED, YELLOW, GREEN }
 
 data class ItemState(
@@ -16,7 +17,7 @@ data class ItemState(
     val ratio: Double,
     val status: Status,
     val daysOfSupply: Double?,
-    val shortfall: Double,
+    val shortfall: Double
 )
 
 data class WaterCoverage(val storedDays: Double, val treatableDays: Double) {
@@ -25,49 +26,79 @@ data class WaterCoverage(val storedDays: Double, val treatableDays: Double) {
 
 object TargetEngine {
 
+    /** Default dependent weights (used when no Target Lock overrides are saved). */
+    const val ADULT_WEIGHT = 1.0
+    const val CHILD_WEIGHT = 0.80
+    const val INFANT_WEIGHT = 0.35
+    const val PET_WEIGHT = 0.50
+
     fun planDays(s: SettingsEntity): Int = s.planPreset.days ?: s.customPlanDays.coerceAtLeast(1)
+
+    /** Weighted dependent count used by the shared Water and Food calculations. */
+    fun weightedDependents(h: Household, w: Weights): Double =
+        h.adults * w.adult + h.children * w.child + h.infants * w.infant + h.pets * w.pet
 
     private fun daysFor(item: ItemEntity, ctx: PlanContext): Int = when (item.waterRole) {
         WaterRole.NONE -> ctx.planDays
-        WaterRole.STORED -> min(ctx.planDays, ctx.storedWaterDays)
-        WaterRole.TREATMENT -> max(0, ctx.planDays - ctx.storedWaterDays)
+        WaterRole.STORED -> ctx.planDays
+        WaterRole.TREATMENT -> ctx.planDays
     }
 
-    private fun people(item: ItemEntity, h: Household): Double =
-        h.adults + (h.children * item.childFactor) + (h.infants * item.infantFactor)
-
     fun target(item: ItemEntity, ctx: PlanContext): Double {
-        item.manualTarget?.let { return it }
+        item.targetLock?.let { return it }
         val h = ctx.household
         val days = daysFor(item, ctx)
-        val p = people(item, h)
+        val weighted = weightedDependents(h, ctx.weights)
         return when (item.ruleType) {
-            RuleType.PER_PERSON_PER_DAY -> item.rate * p * days
-            RuleType.PER_PET_PER_DAY -> item.rate * h.pets * days
-            RuleType.PER_INFANT_PER_DAY -> item.rate * h.infants * days
-            RuleType.PER_PERSON -> item.rate * p
-            RuleType.PER_PET -> item.rate * h.pets
-            RuleType.PER_HOUSEHOLD -> item.rate
-            RuleType.PER_DEVICE -> item.rate * h.devices
-            RuleType.PER_HOUSEHOLD_PER_DAY -> item.rate * days
+            // Shared consumables: only these use the weighted dependent count.
+            RuleType.PER_PERSON_PER_DAY -> if (item.waterRole == WaterRole.STORED) {
+                (baseAmount(item) * weighted * days - ctx.storedWaterGallons).coerceAtLeast(0.0)
+            } else {
+                baseAmount(item) * weighted * days
+            }
+            RuleType.PER_PERSON -> baseAmount(item) * weighted
             RuleType.PER_PERSON_PER_PERIOD ->
-                item.rate * p * ceil(days.toDouble() / item.periodDays.coerceAtLeast(1))
-            RuleType.PLAN_DAYS_MIN -> max(item.rate, days.toDouble())
-            RuleType.PET_PLAN_DAYS_MIN -> if (h.pets == 0) 0.0 else max(item.rate, days.toDouble())
-            RuleType.FIXED -> item.rate
+                baseAmount(item) * weighted * ceil(days.toDouble() / item.periodDays.coerceAtLeast(1))
+            // Audience-specific rules use raw dependent counts (no weights).
+            RuleType.PER_ADULT_PER_DAY -> baseAmount(item) * h.adults * days
+            RuleType.PER_CHILD_PER_DAY -> baseAmount(item) * h.children * days
+            RuleType.PER_PET_PER_DAY -> baseAmount(item) * h.pets * days
+            RuleType.PER_INFANT_PER_DAY -> baseAmount(item) * h.infants * days
+            RuleType.PER_ADULT -> baseAmount(item) * h.adults
+            RuleType.PER_CHILD -> baseAmount(item) * h.children
+            RuleType.PER_INFANT -> baseAmount(item) * h.infants
+            RuleType.PER_PET -> baseAmount(item) * h.pets
+            RuleType.PER_ADULT_CHILD_PET -> baseAmount(item) * (h.adults + h.children + h.pets)
+            RuleType.PER_LOCATION, RuleType.PER_HOUSEHOLD -> baseAmount(item)
+            RuleType.PER_HOUSEHOLD_PER_DAY -> baseAmount(item) * days
+            RuleType.PLAN_DAYS_MIN -> max(baseAmount(item), days.toDouble())
+            RuleType.PET_PLAN_DAYS_MIN -> if (h.pets == 0) 0.0 else max(baseAmount(item), days.toDouble())
+            RuleType.FIXED -> baseAmount(item)
         }
+    }
+
+    /**
+     * Stored base amount per dependent/household. Only the shared Water and
+     * Food items have preset base amounts; everything else counts in units (1).
+     */
+    private fun baseAmount(item: ItemEntity): Double = when {
+        item.waterRole != WaterRole.NONE -> WATER_RATE_PER_DAY
+        item.ruleType == RuleType.PER_PERSON_PER_DAY && item.unit.contains("OTHER") -> FOOD_RATE_PER_DAY
+        else -> 1.0
     }
 
     /** Units consumed per day, or null when the rule is not a consumption rule. */
     fun dailyUse(item: ItemEntity, ctx: PlanContext): Double? {
         val h = ctx.household
-        val p = people(item, h)
+        val weighted = weightedDependents(h, ctx.weights)
         val use = when (item.ruleType) {
-            RuleType.PER_PERSON_PER_DAY -> item.rate * p
-            RuleType.PER_PET_PER_DAY -> item.rate * h.pets
-            RuleType.PER_INFANT_PER_DAY -> item.rate * h.infants
-            RuleType.PER_HOUSEHOLD_PER_DAY -> item.rate
-            RuleType.PER_PERSON_PER_PERIOD -> (item.rate * p) / item.periodDays.coerceAtLeast(1)
+            RuleType.PER_PERSON_PER_DAY -> baseAmount(item) * weighted
+            RuleType.PER_ADULT_PER_DAY -> baseAmount(item) * h.adults
+            RuleType.PER_CHILD_PER_DAY -> baseAmount(item) * h.children
+            RuleType.PER_PET_PER_DAY -> baseAmount(item) * h.pets
+            RuleType.PER_INFANT_PER_DAY -> baseAmount(item) * h.infants
+            RuleType.PER_HOUSEHOLD_PER_DAY -> baseAmount(item)
+            RuleType.PER_PERSON_PER_PERIOD -> (baseAmount(item) * weightedDependents(h, ctx.weights)) / item.periodDays.coerceAtLeast(1)
             else -> return null
         }
         return if (use > 0.0) use else null

@@ -8,19 +8,25 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.example.arkmobile.locker.data.*
 import com.example.arkmobile.locker.domain.*
@@ -30,8 +36,14 @@ internal fun statusColor(s: Status) = when (s) {
     Status.RED -> Color(0xFFD32F2F); Status.YELLOW -> Color(0xFFF9A825); Status.GREEN -> Color(0xFF2E7D32)
 }
 internal fun presetLabel(p: PlanPreset) = when (p) {
-    PlanPreset.H72 -> "72 hours"; PlanPreset.D30 -> "30 days"; PlanPreset.M3 -> "3 months"
-    PlanPreset.M6 -> "6 months"; PlanPreset.Y1 -> "1 year"; PlanPreset.CUSTOM -> "Custom"
+    PlanPreset.H72 -> "72 hours"
+    PlanPreset.D7 -> "7 days"
+    PlanPreset.D14 -> "14 days"
+    PlanPreset.D30 -> "30 days"
+    PlanPreset.M3 -> "3 months"
+    PlanPreset.M6 -> "6 months"
+    PlanPreset.Y1 -> "1 year"
+    PlanPreset.CUSTOM -> "Custom"
 }
 
 private enum class LockerTab { LOCKER, EXPIRING, SHOPPING, PLANS }
@@ -59,6 +71,38 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
         topBar = {
             TopAppBar(
                 title = { Text("Locker") },
+                actions = {
+                    ui?.let {
+                        val status = when {
+                            it.readiness < 0.5 -> Status.RED
+                            it.readiness < 1.0 -> Status.YELLOW
+                            else -> Status.GREEN
+                        }
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.sp,
+                                    ),
+                                ) {
+                                    append("Total Preparedness ")
+                                }
+                                withStyle(
+                                    SpanStyle(
+                                        color = statusColor(status),
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                ) {
+                                    append("${(it.readiness * 100).toInt()}%")
+                                }
+                            },
+                            maxLines = 1,
+                            modifier = Modifier.padding(end = 16.dp),
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(
                         onClick = {
@@ -78,28 +122,34 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
-                    selected = tab == LockerTab.LOCKER,
-                    onClick = { tab = LockerTab.LOCKER },
+                    selected = tab == LockerTab.LOCKER && !showHousehold,
+                    onClick = { tab = LockerTab.LOCKER; showHousehold = false },
                     icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                     label = { Text("Locker") },
                 )
                 NavigationBarItem(
-                    selected = tab == LockerTab.EXPIRING,
-                    onClick = { tab = LockerTab.EXPIRING },
+                    selected = tab == LockerTab.EXPIRING && !showHousehold,
+                    onClick = { tab = LockerTab.EXPIRING; showHousehold = false },
                     icon = { Icon(Icons.Filled.DateRange, contentDescription = null) },
                     label = { Text("Expiring") },
                 )
                 NavigationBarItem(
-                    selected = tab == LockerTab.SHOPPING,
-                    onClick = { tab = LockerTab.SHOPPING },
+                    selected = tab == LockerTab.SHOPPING && !showHousehold,
+                    onClick = { tab = LockerTab.SHOPPING; showHousehold = false },
                     icon = { Icon(Icons.Filled.ShoppingCart, contentDescription = null) },
-                    label = { Text("Shopping List") },
+                    label = { Text("Shopping") },
                 )
                 NavigationBarItem(
-                    selected = tab == LockerTab.PLANS,
-                    onClick = { tab = LockerTab.PLANS },
+                    selected = tab == LockerTab.PLANS && !showHousehold,
+                    onClick = { tab = LockerTab.PLANS; showHousehold = false },
                     icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                     label = { Text("Plans") },
+                )
+                NavigationBarItem(
+                    selected = showHousehold,
+                    onClick = { showHousehold = true },
+                    icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                    label = { Text("Dependents") },
                 )
             }
         },
@@ -117,8 +167,8 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                 tab == LockerTab.PLANS -> PlansScreen(ui, vm) { showHousehold = true }
                 else -> {
                     val cat = ui.categories.firstOrNull { it.category.id == openCategory }
-                    if (cat == null) HomeScreen(ui, vm, onOpen = { openCategory = it }, onOpenHousehold = { showHousehold = true }) { selectedItemId = it.id }
-                    else CategoryScreen(cat, vm) { selectedItemId = it.id }
+                    if (cat == null) HomeScreen(ui, vm, onOpen = { openCategory = it }) { selectedItemId = it.id }
+                    else CategoryScreen(cat, vm, ui.settings.storedWaterGallons) { selectedItemId = it.id }
                 }
             }
         }
@@ -173,21 +223,56 @@ private fun GroupCard(title: String, states: List<ItemState>, showWeight: Boolea
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun <T> SelectField(
+    label: String,
+    value: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        onSelect(option)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun HomeScreen(
     ui: LockerUiState,
     vm: LockerViewModel,
     onOpen: (Long) -> Unit,
-    onOpenHousehold: () -> Unit,
     onOpenItem: (ItemEntity) -> Unit,
 ) {
     var mode by remember { mutableStateOf(GroupMode.CATEGORY) }
+    val scenarioOptions = listOf("All" to null, "Bugout" to Scenario.BUGOUT, "Bug-in" to Scenario.BUG_IN)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlanPreset.entries.forEach { p ->
-                FilterChip(selected = ui.settings.planPreset == p, onClick = { vm.selectPlan(p) }, label = { Text(presetLabel(p)) })
-            }
-        }
+        SelectField(
+            label = "Preparedness Duration",
+            value = presetLabel(ui.settings.planPreset),
+            options = PlanPreset.entries,
+            optionLabel = { presetLabel(it) },
+            onSelect = { vm.selectPlan(it) },
+        )
         if (ui.settings.planPreset == PlanPreset.CUSTOM) {
             OutlinedTextField(
                 value = ui.settings.customPlanDays.toString(),
@@ -195,25 +280,20 @@ private fun HomeScreen(
                 label = { Text("Custom plan (days)") }, singleLine = true
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf("All" to null, "Bugout" to Scenario.BUGOUT, "Bug-in" to Scenario.BUG_IN).forEach { (l, s) ->
-                FilterChip(selected = ui.scenarioFilter == s, onClick = { vm.setScenarioFilter(s) }, label = { Text(l) })
-            }
-            TextButton(onClick = onOpenHousehold) { Text("Household") }
-        }
-        Text("Readiness ${(ui.readiness * 100).toInt()}% for ${ui.planDays} days", style = MaterialTheme.typography.titleMedium)
-        ui.waterCoverage?.let {
-            Text("Water: ${fmt(it.storedDays)} days stored + ${fmt(it.treatableDays)} treatable = ${fmt(it.total)} of ${ui.planDays} days")
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GroupMode.entries.forEach { m ->
-                FilterChip(
-                    selected = mode == m,
-                    onClick = { mode = m },
-                    label = { Text(m.name.lowercase().replaceFirstChar { it.titlecase() }) },
-                )
-            }
-        }
+        SelectField(
+            label = "Scenario",
+            value = scenarioOptions.first { it.second == ui.scenarioFilter }.first,
+            options = scenarioOptions,
+            optionLabel = { it.first },
+            onSelect = { vm.setScenarioFilter(it.second) },
+        )
+        SelectField(
+            label = "Group by",
+            value = mode.name.lowercase().replaceFirstChar { it.titlecase() },
+            options = GroupMode.entries,
+            optionLabel = { it.name.lowercase().replaceFirstChar { c -> c.titlecase() } },
+            onSelect = { mode = it },
+        )
         when (mode) {
             GroupMode.CATEGORY -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ui.categories) { c ->
@@ -249,9 +329,29 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun CategoryScreen(c: CategoryUi, vm: LockerViewModel, onOpenItem: (ItemEntity) -> Unit) {
+private fun CategoryScreen(
+    c: CategoryUi,
+    vm: LockerViewModel,
+    storedWaterGallons: Double,
+    onOpenItem: (ItemEntity) -> Unit,
+) {
     Column {
         Text(c.category.name, style = MaterialTheme.typography.titleLarge)
+        if (c.category.name == "Water") {
+            var gallonsText by remember(storedWaterGallons) {
+                mutableStateOf(if (storedWaterGallons == 0.0) "" else fmt(storedWaterGallons))
+            }
+            OutlinedTextField(
+                value = gallonsText,
+                onValueChange = { text ->
+                    gallonsText = text
+                    text.toDoubleOrNull()?.let { vm.setStoredWaterGallons(it) }
+                },
+                label = { FieldLabel("Stored water (gallons)", HELP_STORED_WATER) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(c.items, key = { it.item.id }) { st ->
                 Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
@@ -276,62 +376,52 @@ private fun AddItemDialog(
     onDismiss: () -> Unit, onSave: (ItemEntity, String?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var unit by remember { mutableStateOf("each") }
+    var unit by remember { mutableStateOf("") }
     var onHand by remember { mutableStateOf("0") }
-    var rate by remember { mutableStateOf("1") }
-    var rule by remember { mutableStateOf(RuleType.PER_HOUSEHOLD) }
+
     var catId by remember { mutableLongStateOf(defaultCategoryId) }
     var newCat by remember { mutableStateOf("") }
-    var manualTarget by remember { mutableStateOf("") }
     var scenario by remember { mutableStateOf(Scenario.BOTH) }
-    var ruleMenu by remember { mutableStateOf(false) }
     var catMenu by remember { mutableStateOf(false) }
-    var scenarioMenu by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add supply") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(unit, { unit = it }, label = { Text("Unit") }, singleLine = true)
-                OutlinedTextField(onHand, { onHand = it }, label = { Text("On hand") }, singleLine = true)
-                Box {
-                    TextButton(onClick = { catMenu = true }) { Text("Category: ${categories.firstOrNull { it.id == catId }?.name ?: "-"}") }
-                    DropdownMenu(catMenu, { catMenu = false }) {
-                        categories.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { catId = c.id; catMenu = false }) }
-                    }
-                }
-                OutlinedTextField(newCat, { newCat = it }, label = { Text("Or new category (optional)") }, singleLine = true)
-                Box {
-                    TextButton(onClick = { ruleMenu = true }) { Text("Rule: ${rule.name}") }
-                    DropdownMenu(ruleMenu, { ruleMenu = false }) {
-                        RuleType.entries.forEach { r -> DropdownMenuItem(text = { Text(r.name) }, onClick = { rule = r; ruleMenu = false }) }
-                    }
-                }
-                OutlinedTextField(rate, { rate = it }, label = { Text("Rate / amount") }, singleLine = true)
-                OutlinedTextField(
-                    manualTarget, { manualTarget = it },
-                    label = { Text("Manual target (blank = rule-based, 0 = no target)") }, singleLine = true
-                )
-                Box {
-                    TextButton(onClick = { scenarioMenu = true }) { Text("Scenario: ${scenarioLabel(scenario)}") }
-                    DropdownMenu(scenarioMenu, { scenarioMenu = false }) {
-                        Scenario.entries.forEach { s ->
-                            DropdownMenuItem(text = { Text(scenarioLabel(s)) }, onClick = { scenario = s; scenarioMenu = false })
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedTextField(name, { name = it }, label = { FieldLabel("Name", HELP_NAME) }, singleLine = true)
+                UnitTextField(unit, { unit = it }, help = HELP_UNIT)
+                OutlinedTextField(onHand, { onHand = it }, label = { FieldLabel("On hand", HELP_ON_HAND) }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        TextButton(onClick = { catMenu = true }) { Text("Category: ${categories.firstOrNull { it.id == catId }?.name ?: "-"}") }
+                        DropdownMenu(catMenu, { catMenu = false }) {
+                            categories.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { catId = c.id; catMenu = false }) }
                         }
                     }
+                    HelpIcon("Category", HELP_CATEGORY)
                 }
+                OutlinedTextField(newCat, { newCat = it }, label = { FieldLabel("Or new category (optional)", HELP_NEW_CATEGORY) }, singleLine = true)
+                DropdownRow(
+                    label = "Scenario",
+                    value = scenarioLabel(scenario),
+                    options = Scenario.entries,
+                    optionLabel = { scenarioLabel(it) },
+                    onSelect = { scenario = it },
+                    help = HELP_SCENARIO,
+                )
             }
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank(), onClick = {
                 onSave(
                     ItemEntity(
-                        categoryId = catId, name = name.trim(), unit = unit.trim(),
+                        categoryId = catId, name = name.trim(), unit = unit.trim().ifBlank { "Each (EA)" },
                         onHand = onHand.toDoubleOrNull() ?: 0.0,
-                        ruleType = rule, rate = rate.toDoubleOrNull() ?: 1.0, isCustom = true,
-                        manualTarget = manualTarget.takeIf { it.isNotBlank() }?.toDoubleOrNull(),
+                        ruleType = RuleType.PER_LOCATION, isCustom = true,
                         scenario = scenario,
                     ),
                     newCat.ifBlank { null }

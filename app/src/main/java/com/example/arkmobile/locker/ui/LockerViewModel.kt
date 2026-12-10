@@ -16,7 +16,6 @@ data class CategoryUi(val category: CategoryEntity, val items: List<ItemState>, 
 data class LockerUiState(
     val settings: SettingsEntity,
     val planDays: Int,
-    val pets: List<PetEntity>,
     val categories: List<CategoryUi>,
     val readiness: Double,
     val shoppingList: List<ItemState>,
@@ -33,18 +32,32 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
 
     init { viewModelScope.launch { repo.seedIfNeeded() } }
 
-    // Everything recalculates here whenever plan, household, pets, items or filter change.
+    // Everything recalculates here whenever plan, household, items or filter change.
     private val combinedState: StateFlow<LockerUiState?> = combine(
-        repo.items, repo.categories, repo.settings, repo.pets, scenarioFilter,
-    ) { items, cats, settingsOrNull, pets, filter ->
+        repo.items, repo.categories, repo.settings, scenarioFilter,
+    ) { items, cats, settingsOrNull, filter ->
         val s = settingsOrNull ?: SettingsEntity()
         val days = TargetEngine.planDays(s)
-        val ctx = PlanContext(days, s.storedWaterDays, Household(s.adults, s.children, s.infants, pets.size, s.devices))
-        val visible = items.filter { ((filter == null) || (it.scenario == Scenario.BOTH) || (it.scenario == filter)) }
+        val ctx = PlanContext(
+            days,
+            s.storedWaterGallons,
+            Household(s.adults, s.children, s.infants, s.pets),
+            Weights(s.adultWeight, s.childWeight, s.infantWeight, s.petWeight),
+        )
+        val hasDependents = (s.adults + s.children + s.infants + s.pets) > 0
+        val visible = items.filter { item ->
+            val scenarioOk = (filter == null) || (item.scenario == Scenario.BOTH) || (item.scenario == filter)
+            val dependentOk = hasDependents ||
+                (item.waterRole == WaterRole.NONE &&
+                    item.ruleType != RuleType.PER_ADULT_CHILD_PET &&
+                    item.name != "Water Treatment System" &&
+                    item.name != "Water treatment replacement cartridges")
+            scenarioOk && dependentOk
+        }
         val states = visible.map { TargetEngine.evaluate(it, ctx) }
         val byCat = states.groupBy { it.item.categoryId }
         LockerUiState(
-            settings = s, planDays = days, pets = pets,
+            settings = s, planDays = days,
             categories = cats.map { c ->
                 val list = byCat[c.id].orEmpty()
                 CategoryUi(c, list, TargetEngine.readiness(list))
@@ -67,9 +80,21 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
     fun setCustomDays(d: Int) = viewModelScope.launch {
         repo.saveSettings(settings().copy(planPreset = PlanPreset.CUSTOM, customPlanDays = d.coerceAtLeast(1)))
     }
-    fun setStoredWaterDays(d: Int) = viewModelScope.launch { repo.saveSettings(settings().copy(storedWaterDays = d.coerceAtLeast(0))) }
-    fun setHousehold(adults: Int, children: Int, infants: Int, devices: Int) = viewModelScope.launch {
-        repo.saveSettings(settings().copy(adults = adults, children = children, infants = infants, devices = devices))
+    fun setStoredWaterGallons(gallons: Double) = viewModelScope.launch {
+        repo.saveSettings(settings().copy(storedWaterGallons = gallons.coerceAtLeast(0.0)))
+    }
+    fun setHousehold(adults: Int, children: Int, infants: Int, pets: Int) = viewModelScope.launch {
+        repo.saveSettings(settings().copy(adults = adults, children = children, infants = infants, pets = pets))
+    }
+    fun setWeights(adult: Double, child: Double, infant: Double, pet: Double) = viewModelScope.launch {
+        repo.saveSettings(
+            settings().copy(
+                adultWeight = adult.coerceIn(0.0, 10.0),
+                childWeight = child.coerceIn(0.0, 10.0),
+                infantWeight = infant.coerceIn(0.0, 10.0),
+                petWeight = pet.coerceIn(0.0, 10.0),
+            ),
+        )
     }
     fun setScenarioFilter(s: Scenario?) { scenarioFilter.value = s }
 
@@ -81,8 +106,9 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
                 name = name.trim(),
                 planPreset = s.planPreset,
                 customPlanDays = s.customPlanDays,
-                storedWaterDays = s.storedWaterDays,
-                adults = s.adults, children = s.children, infants = s.infants, devices = s.devices,
+                adults = s.adults, children = s.children, infants = s.infants, pets = s.pets,
+                adultWeight = s.adultWeight, childWeight = s.childWeight,
+                infantWeight = s.infantWeight, petWeight = s.petWeight,
             )
         )
     }
@@ -93,9 +119,10 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
             settings().copy(
                 planPreset = plan.planPreset,
                 customPlanDays = plan.customPlanDays,
-                storedWaterDays = plan.storedWaterDays,
                 adults = plan.adults, children = plan.children,
-                infants = plan.infants, devices = plan.devices,
+                infants = plan.infants, pets = plan.pets,
+                adultWeight = plan.adultWeight, childWeight = plan.childWeight,
+                infantWeight = plan.infantWeight, petWeight = plan.petWeight,
             )
         )
     }
@@ -113,9 +140,6 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
     fun adjust(id: Long, delta: Double) = viewModelScope.launch { repo.adjust(id, delta) }
     fun saveItem(item: ItemEntity) = viewModelScope.launch { repo.saveItem(item) }
     fun deleteItem(item: ItemEntity) = viewModelScope.launch { repo.deleteItem(item) }
-    fun resetToDefaults() = viewModelScope.launch { repo.resetToDefaults() }
-    fun addPet(name: String, type: String) = viewModelScope.launch { repo.addPet(PetEntity(name = name, type = type)) }
-    fun removePet(p: PetEntity) = viewModelScope.launch { repo.removePet(p) }
 
     /** Add a supply that is not on the preloaded list; optionally creates a new category. */
     fun addCustomItem(item: ItemEntity, newCategoryName: String?) = viewModelScope.launch {

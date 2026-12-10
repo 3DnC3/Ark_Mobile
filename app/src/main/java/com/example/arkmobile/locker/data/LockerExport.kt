@@ -17,7 +17,6 @@ object LockerExportJson {
         categories: List<CategoryEntity>,
         items: List<ItemEntity>,
         settings: SettingsEntity,
-        pets: List<PetEntity>,
         plans: List<PlanEntity>,
     ): String {
         val root = JSONObject()
@@ -38,10 +37,10 @@ object LockerExportJson {
             items.forEach { i ->
                 put(JSONObject().apply {
                     put("id", i.id); put("categoryId", i.categoryId); put("name", i.name); put("unit", i.unit)
-                    put("onHand", i.onHand); put("ruleType", i.ruleType.name); put("rate", i.rate)
-                    put("periodDays", i.periodDays); put("childFactor", i.childFactor); put("infantFactor", i.infantFactor)
+                    put("onHand", i.onHand); put("ruleType", i.ruleType.name)
+                    put("periodDays", i.periodDays)
                     put("waterRole", i.waterRole.name)
-                    put("manualTarget", i.manualTarget ?: JSONObject.NULL)
+                    put("targetLock", i.targetLock ?: JSONObject.NULL)
                     put("excluded", i.excluded); put("hidden", i.hidden); put("isCustom", i.isCustom)
                     put("basis", i.basis.name); put("scenario", i.scenario.name)
                     put("location", i.location ?: JSONObject.NULL)
@@ -55,18 +54,19 @@ object LockerExportJson {
         })
         root.put("settings", JSONObject().apply {
             put("adults", settings.adults); put("children", settings.children); put("infants", settings.infants)
-            put("devices", settings.devices); put("planPreset", settings.planPreset.name)
-            put("customPlanDays", settings.customPlanDays); put("storedWaterDays", settings.storedWaterDays)
-        })
-        root.put("pets", JSONArray().apply {
-            pets.forEach { p -> put(JSONObject().apply { put("id", p.id); put("name", p.name); put("type", p.type) }) }
+            put("pets", settings.pets); put("planPreset", settings.planPreset.name)
+            put("customPlanDays", settings.customPlanDays); put("storedWaterGallons", settings.storedWaterGallons)
+            put("adultWeight", settings.adultWeight); put("childWeight", settings.childWeight)
+            put("infantWeight", settings.infantWeight); put("petWeight", settings.petWeight)
         })
         root.put("plans", JSONArray().apply {
             plans.forEach { p ->
                 put(JSONObject().apply {
                     put("id", p.id); put("name", p.name); put("planPreset", p.planPreset.name)
-                    put("customPlanDays", p.customPlanDays); put("storedWaterDays", p.storedWaterDays)
-                    put("adults", p.adults); put("children", p.children); put("infants", p.infants); put("devices", p.devices)
+                    put("customPlanDays", p.customPlanDays)
+                    put("adults", p.adults); put("children", p.children); put("infants", p.infants); put("pets", p.pets)
+                    put("adultWeight", p.adultWeight); put("childWeight", p.childWeight)
+                    put("infantWeight", p.infantWeight); put("petWeight", p.petWeight)
                 })
             }
         })
@@ -77,7 +77,6 @@ object LockerExportJson {
         val categories: List<CategoryEntity>,
         val items: List<ItemEntity>,
         val settings: SettingsEntity,
-        val pets: List<PetEntity>,
         val plans: List<PlanEntity>,
     )
 
@@ -103,12 +102,10 @@ object LockerExportJson {
                 unit = o.optString("unit", "each"),
                 onHand = o.optDouble("onHand", 0.0),
                 ruleType = runCatching { RuleType.valueOf(o.optString("ruleType", "FIXED")) }.getOrDefault(RuleType.FIXED),
-                rate = o.optDouble("rate", 1.0),
                 periodDays = o.optInt("periodDays", 7),
-                childFactor = o.optDouble("childFactor", 1.0),
-                infantFactor = o.optDouble("infantFactor", 0.0),
                 waterRole = runCatching { WaterRole.valueOf(o.optString("waterRole", "NONE")) }.getOrDefault(WaterRole.NONE),
-                manualTarget = o.optNullableDouble("manualTarget"),
+                targetLock = if (o.has("targetLock")) o.optNullableDouble("targetLock")
+                else o.optNullableDouble("manualTarget"),
                 excluded = o.optBoolean("excluded"),
                 hidden = o.optBoolean("hidden"),
                 isCustom = o.optBoolean("isCustom"),
@@ -123,18 +120,21 @@ object LockerExportJson {
             )
         }
         val so = root.getJSONObject("settings")
+        val storedGallons = if (so.has("storedWaterGallons")) {
+            so.optDouble("storedWaterGallons", 0.0)
+        } else {
+            so.optInt("storedWaterDays", 0).toDouble()
+        }
         val settings = SettingsEntity(
             adults = so.optInt("adults", 2), children = so.optInt("children", 0), infants = so.optInt("infants", 0),
-            devices = so.optInt("devices", 3),
+            pets = if (so.has("pets")) so.optInt("pets", 0) else (root.optJSONArray("pets")?.length() ?: 0),
             planPreset = runCatching { PlanPreset.valueOf(so.optString("planPreset", "H72")) }.getOrDefault(PlanPreset.H72),
-            customPlanDays = so.optInt("customPlanDays", 14), storedWaterDays = so.optInt("storedWaterDays", 14),
+            customPlanDays = so.optInt("customPlanDays", 14), storedWaterGallons = storedGallons,
+            adultWeight = if (so.has("adultWeight")) so.optDouble("adultWeight", 1.0) else 1.0,
+            childWeight = if (so.has("childWeight")) so.optDouble("childWeight", 0.80) else 0.80,
+            infantWeight = if (so.has("infantWeight")) so.optDouble("infantWeight", 0.35) else 0.35,
+            petWeight = if (so.has("petWeight")) so.optDouble("petWeight", 0.50) else 0.50,
         )
-        val pets = mutableListOf<PetEntity>()
-        val pa = root.optJSONArray("pets") ?: JSONArray()
-        for (i in 0 until pa.length()) {
-            val o = pa.getJSONObject(i)
-            pets += PetEntity(o.optLong("id"), o.getString("name"), o.optString("type", "dog"))
-        }
         val plans = mutableListOf<PlanEntity>()
         val pla = root.optJSONArray("plans") ?: JSONArray()
         for (i in 0 until pla.length()) {
@@ -142,12 +142,16 @@ object LockerExportJson {
             plans += PlanEntity(
                 id = o.optLong("id"), name = o.optString("name", "Plan"),
                 planPreset = runCatching { PlanPreset.valueOf(o.optString("planPreset", "H72")) }.getOrDefault(PlanPreset.H72),
-                customPlanDays = o.optInt("customPlanDays", 14), storedWaterDays = o.optInt("storedWaterDays", 14),
+                customPlanDays = o.optInt("customPlanDays", 14),
                 adults = o.optInt("adults", 2), children = o.optInt("children", 0),
-                infants = o.optInt("infants", 0), devices = o.optInt("devices", 3),
+                infants = o.optInt("infants", 0), pets = o.optInt("pets", 0),
+                adultWeight = if (o.has("adultWeight")) o.optDouble("adultWeight", 1.0) else 1.0,
+                childWeight = if (o.has("childWeight")) o.optDouble("childWeight", 0.80) else 0.80,
+                infantWeight = if (o.has("infantWeight")) o.optDouble("infantWeight", 0.35) else 0.35,
+                petWeight = if (o.has("petWeight")) o.optDouble("petWeight", 0.50) else 0.50,
             )
         }
-        return Snapshot(cats, items, settings, pets, plans)
+        return Snapshot(cats, items, settings, plans)
     }
 }
 

@@ -3,11 +3,20 @@
 package com.example.arkmobile.locker.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -125,11 +134,11 @@ internal fun PlansScreen(ui: LockerUiState, vm: LockerViewModel, onOpenHousehold
         Text(
             "${presetLabel(ui.settings.planPreset)} (${ui.planDays} days) • " +
                 "${ui.settings.adults} adults, ${ui.settings.children} children, ${ui.settings.infants} infants, " +
-                "${ui.pets.size} pets, ${ui.settings.devices} devices • ${ui.settings.storedWaterDays} days stored water",
+                "${ui.settings.pets} pets • ${fmt(ui.settings.storedWaterGallons)} gal stored water",
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onOpenHousehold) { Text("Household settings") }
+            Button(onClick = onOpenHousehold) { Text("Dependents") }
         }
         HorizontalDivider()
         Text("Save current plan", style = MaterialTheme.typography.titleMedium)
@@ -150,8 +159,7 @@ internal fun PlansScreen(ui: LockerUiState, vm: LockerViewModel, onOpenHousehold
                     Column(Modifier.padding(12.dp)) {
                         Text(plan.name, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "${presetLabel(plan.planPreset)} • ${plan.adults}A/${plan.children}C/${plan.infants}I • " +
-                                "${plan.devices} devices • ${plan.storedWaterDays}d stored water",
+                            "${presetLabel(plan.planPreset)} • ${plan.adults}A/${plan.children}C/${plan.infants}I/${plan.pets}P",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,94 +301,294 @@ internal fun HouseholdScreen(ui: LockerUiState, vm: LockerViewModel, onBack: () 
     var adults by remember { mutableIntStateOf(s.adults) }
     var children by remember { mutableIntStateOf(s.children) }
     var infants by remember { mutableIntStateOf(s.infants) }
-    var devices by remember { mutableIntStateOf(s.devices) }
-    var storedWater by remember { mutableStateOf(s.storedWaterDays.toString()) }
-    var petName by remember { mutableStateOf("") }
-    var petType by remember { mutableStateOf("dog") }
-    var confirmReset by remember { mutableStateOf(false) }
+    var pets by remember { mutableIntStateOf(s.pets) }
+    var adultWeight by remember { mutableStateOf(s.adultWeight.toString()) }
+    var childWeight by remember { mutableStateOf(s.childWeight.toString()) }
+    var infantWeight by remember { mutableStateOf(s.infantWeight.toString()) }
+    var petWeight by remember { mutableStateOf(s.petWeight.toString()) }
 
-    fun applyHousehold() = vm.setHousehold(adults, children, infants, devices)
+    fun applyHousehold() = vm.setHousehold(adults, children, infants, pets)
+    fun applyWeights() {
+        val a = adultWeight.toDoubleOrNull()
+        val c = childWeight.toDoubleOrNull()
+        val i = infantWeight.toDoubleOrNull()
+        val p = petWeight.toDoubleOrNull()
+        if (a != null && c != null && i != null && p != null) vm.setWeights(a, c, i, p)
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onBack) { Text("Done") }
             }
-            Text("Household", style = MaterialTheme.typography.titleLarge)
+            Text("Dependents", style = MaterialTheme.typography.titleLarge)
         }
         item { StepperRow("Adults", adults) { adults = it.coerceAtLeast(0); applyHousehold() } }
         item { StepperRow("Children", children) { children = it.coerceAtLeast(0); applyHousehold() } }
         item { StepperRow("Infants", infants) { infants = it.coerceAtLeast(0); applyHousehold() } }
-        item { StepperRow("Devices", devices) { devices = it.coerceAtLeast(0); applyHousehold() } }
+        item { StepperRow("Pets", pets) { pets = it.coerceAtLeast(0); applyHousehold() } }
+        item { HorizontalDivider() }
         item {
-            OutlinedTextField(
-                value = storedWater,
-                onValueChange = { v ->
-                    storedWater = v
-                    v.toIntOrNull()?.let(vm::setStoredWaterDays)
-                },
-                label = { Text("Stored water days") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        item { Text("Pets", style = MaterialTheme.typography.titleMedium) }
-        items(ui.pets, key = { it.id }) { pet ->
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("${pet.name} (${pet.type})", style = MaterialTheme.typography.bodyLarge)
-                TextButton(onClick = { vm.removePet(pet) }) { Text("Remove") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Target Lock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                HelpIcon("Target Lock", HELP_TARGET_LOCK)
             }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(petName, { petName = it }, label = { Text("Pet name") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(petType, { petType = it }, label = { Text("Type") }, singleLine = true, modifier = Modifier.weight(0.6f))
-                Button(
-                    enabled = petName.isNotBlank(),
-                    onClick = { vm.addPet(petName.trim(), petType.trim().ifBlank { "dog" }); petName = "" },
-                ) { Text("Add") }
-            }
-        }
-        item {
-            HorizontalDivider()
-            TextButton(onClick = { confirmReset = true }) { Text("Reset to defaults") }
             Text(
-                "Restores preloaded items; custom items are kept.",
+                "Weights used for Water and Food. Editing a value changes that dependent type's share of the calculation.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        item {
+            WeightEditRow("Adult", adultWeight) { adultWeight = it; applyWeights() }
+            WeightEditRow("Child", childWeight) { childWeight = it; applyWeights() }
+            WeightEditRow("Infant", infantWeight) { infantWeight = it; applyWeights() }
+            WeightEditRow("Pet", petWeight) { petWeight = it; applyWeights() }
+        }
     }
-    if (confirmReset) {
+}
+
+@Composable
+private fun WeightEditRow(label: String, value: String, onChange: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("$label weight:", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.width(110.dp),
+        )
+    }
+}
+
+private val UNIT_OPTIONS = listOf(
+    "Bag (BG)",
+    "Barrel (BBL)",
+    "Battery (BAT)",
+    "Bottle (BTL)",
+    "Box (BX)",
+    "Bundle (BDL)",
+    "Bucket (BKT)",
+    "Can (CAN)",
+    "Capsule (CAP)",
+    "Case (CS)",
+    "Carton (CTN)",
+    "Container (CON)",
+    "Cord (CORD)",
+    "Crate (CRT)",
+    "Cup (CUP)",
+    "Dose (DOSE)",
+    "Drum (DRM)",
+    "Each (EA)",
+    "Foot (FT)",
+    "Fluid Ounce (FL OZ)",
+    "Gallon (GAL)",
+    "Gross (GR)",
+    "Inch (IN)",
+    "Jar (JAR)",
+    "Jug (JUG)",
+    "Kilogram (KG)",
+    "Kit (KIT)",
+    "Liter (L)",
+    "Meal (MEAL)",
+    "Meter (M)",
+    "Milligram (MG)",
+    "Ounce (OZ)",
+    "Other (OTHER)",
+    "Package (PKG)",
+    "Pack (PK)",
+    "Pair (PR)",
+    "Pallet (PLT)",
+    "Packet (PCT)",
+    "Pint (PT)",
+    "Piece (PC)",
+    "Pound (LB)",
+    "Quart (QT)",
+    "Ration (RAT)",
+    "Roll (ROLL)",
+    "Serving (SRV)",
+    "Set (SET)",
+    "Spool (SPOOL)",
+    "Tank (TANK)",
+)
+
+internal const val HELP_NAME = "The item's name, for example 'Drinking water' or 'First aid kit'."
+internal const val HELP_UNIT = "How the item is measured, for example gallons, liters, each, or days' supply. Type to search the list, tap the arrow for all units, or type your own."
+internal const val HELP_ON_HAND = "How much of this item you currently have, in the unit above."
+internal const val HELP_TARGET_LOCK = "Manually overrides the dependent weights used for Water and Food. Defaults are Adult 1.0, Child 0.80, Infant 0.35, Pet 0.50. Change a value and Water/Food targets recalculate immediately; other items are unaffected."
+internal const val HELP_STORED_WATER = "Gallons of drinking water you currently have stored. The Water target is total gallons for the duration minus this amount; the remainder is shown as treatment capacity."
+internal const val HELP_SCENARIO = "When the item is needed: Bugout (leaving home), Bug-in (staying put), or Both. Used by the Scenario filter and grouping on the Locker page."
+internal const val HELP_LOCATION = "Where you store the item, such as 'Bug-out bag' or 'Pantry'. Used when grouping items by Location."
+internal const val HELP_EXPIRATION = "The date this item expires, if it has one. Locker checks daily and notifies you when an item is within 7 days of expiring. Tap the row or arrow to pick a date."
+internal const val HELP_NOTES = "Anything you want to remember about this item."
+internal const val HELP_PHOTO = "Optional photo of the item. Use 'Pick photo' below to choose one."
+internal const val HELP_WEIGHT = "Weight of one unit of this item, in grams. Used for bag-weight totals when grouping by Location."
+internal const val HELP_EXCLUDE = "Excluded items do not count toward your readiness score or appear on the shopping list."
+internal const val HELP_HIDE = "Hidden items are skipped by expiry reminders."
+internal const val HELP_CATEGORY = "The category this item belongs to. Choose an existing category, or type a new name below to create one when saving."
+internal const val HELP_NEW_CATEGORY = "Type a new category name here to create it and file this item under it instead of the selected category."
+
+@Composable
+internal fun HelpIcon(fieldName: String, help: String) {
+    var showHelp by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .padding(start = 2.dp)
+            .size(20.dp)
+            .clip(CircleShape)
+            .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
+            .clickable { showHelp = true },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "?",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+    if (showHelp) {
         AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text("Reset to defaults?") },
-            text = { Text("Preloaded items are restored. Custom items are kept.") },
-            confirmButton = {
-                TextButton(onClick = { vm.resetToDefaults(); confirmReset = false }) { Text("Reset") }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            onDismissRequest = { showHelp = false },
+            title = { Text(fieldName) },
+            text = { Text(help) },
+            confirmButton = { TextButton(onClick = { showHelp = false }) { Text("OK") } },
         )
     }
 }
 
 @Composable
-private fun <T> LabeledDropdown(
+internal fun FieldLabel(text: String, help: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text)
+        HelpIcon(text, help)
+    }
+}
+
+/** Bold label/value row with a dropdown arrow; used for choice fields that need no typing. */
+@Composable
+internal fun <T> DropdownRow(
     label: String,
     value: String,
     options: List<T>,
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
+    help: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) { Text("$label: $value") }
-        DropdownMenu(open, { open = false }) {
-            options.forEach { o ->
-                DropdownMenuItem(text = { Text(optionLabel(o)) }, onClick = { onSelect(o); open = false })
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$label:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+            if (help != null) HelpIcon(label, help)
+            Text(
+                value,
+                modifier = Modifier.padding(start = 12.dp).weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Select $label")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        onSelect(option)
+                        open = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun filteredUnits(query: String, showAll: Boolean): List<String> {
+    val q = query.trim().lowercase()
+    if (showAll || q.isEmpty()) return UNIT_OPTIONS
+    return UNIT_OPTIONS.filter { it.lowercase().contains(q) }
+}
+
+/**
+ * Unit field with autocomplete: typing filters [UNIT_OPTIONS] by name or
+ * abbreviation, and the arrow at the right end opens the full list.
+ * Free text is still accepted for units not in the list.
+ */
+@Composable
+internal fun UnitTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "Unit",
+    help: String? = null,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var showAll by remember { mutableStateOf(false) }
+    val suggestions = filteredUnits(value, showAll)
+    // The suggestion list renders inline directly beneath the field (not as a
+    // floating popup), so it never covers the field or flips above it.
+    Column(modifier) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { text ->
+                onValueChange(text)
+                showAll = false
+                expanded = filteredUnits(text, showAll = false).isNotEmpty()
+            },
+            label = { if (help != null) FieldLabel(label, help) else Text(label) },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(onClick = {
+                    if (expanded && showAll) {
+                        expanded = false
+                    } else {
+                        showAll = true
+                        expanded = true
+                    }
+                }) {
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "Select unit")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (expanded) {
+            Surface(
+                shadowElevation = 8.dp,
+                shape = MaterialTheme.shapes.extraSmall,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                LazyColumn(Modifier.heightIn(max = 192.dp)) {
+                    if (suggestions.isEmpty()) {
+                        item {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                            ) {
+                                Text("No matching units", style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                    items(suggestions) { unit ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onValueChange(unit)
+                                    showAll = false
+                                    expanded = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                        ) {
+                            Text(unit, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
             }
         }
     }
@@ -403,12 +611,7 @@ internal fun ItemDetailSheet(
     var name by remember(item.id) { mutableStateOf(item.name) }
     var unit by remember(item.id) { mutableStateOf(item.unit) }
     var onHand by remember(item.id) { mutableStateOf(item.onHand.toString()) }
-    var rule by remember(item.id) { mutableStateOf(item.ruleType) }
-    var rate by remember(item.id) { mutableStateOf(item.rate.toString()) }
-    var periodDays by remember(item.id) { mutableStateOf(item.periodDays.toString()) }
-    var childFactor by remember(item.id) { mutableStateOf(item.childFactor.toString()) }
-    var infantFactor by remember(item.id) { mutableStateOf(item.infantFactor.toString()) }
-    var manualTarget by remember(item.id) { mutableStateOf(item.manualTarget?.toString() ?: "") }
+
     var excluded by remember(item.id) { mutableStateOf(item.excluded) }
     var hidden by remember(item.id) { mutableStateOf(item.hidden) }
     var scenario by remember(item.id) { mutableStateOf(item.scenario) }
@@ -442,41 +645,50 @@ internal fun ItemDetailSheet(
                 .padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            AssistChip(onClick = {}, label = { Text(item.basis.name) })
-            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(unit, { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(onHand, { onHand = it }, label = { Text("On hand") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            LabeledDropdown("Rule", rule.name, RuleType.entries, { it.name }) { rule = it }
-            OutlinedTextField(rate, { rate = it }, label = { Text("Rate") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(periodDays, { periodDays = it }, label = { Text("Period days") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(childFactor, { childFactor = it }, label = { Text("Child factor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(infantFactor, { infantFactor = it }, label = { Text("Infant factor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(
-                manualTarget, { manualTarget = it },
-                label = { Text("Manual target lock (blank = rule-based, 0 = no target)") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            OutlinedTextField(name, { name = it }, label = { FieldLabel("Name", HELP_NAME) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            UnitTextField(unit, { unit = it }, help = HELP_UNIT)
+            OutlinedTextField(onHand, { onHand = it }, label = { FieldLabel("On hand", HELP_ON_HAND) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            DropdownRow(
+                label = "Scenario",
+                value = scenarioLabel(scenario),
+                options = Scenario.entries,
+                optionLabel = { scenarioLabel(it) },
+                onSelect = { scenario = it },
+                help = HELP_SCENARIO,
             )
-            LabeledDropdown("Scenario", scenarioLabel(scenario), Scenario.entries, { scenarioLabel(it) }) { scenario = it }
-            OutlinedTextField(location, { location = it }, label = { Text("Location") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(location, { location = it }, label = { FieldLabel("Location", HELP_LOCATION) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { showDatePicker = true }) {
-                    Text("Expiration: ${expiration?.let { formatDate(it) } ?: "None"}")
+                Row(
+                    Modifier.weight(1f).clickable { showDatePicker = true }.padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Expiration:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyLarge)
+                    HelpIcon("Expiration", HELP_EXPIRATION)
+                    Text(
+                        expiration?.let { formatDate(it) } ?: "None",
+                        modifier = Modifier.padding(start = 12.dp).weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "Select expiration date")
                 }
                 if (expiration != null) {
                     TextButton(onClick = { expiration = null }) { Text("Clear") }
                 }
             }
-            OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(photoUri, { photoUri = it }, label = { Text("Photo URI") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(notes, { notes = it }, label = { FieldLabel("Notes", HELP_NOTES) }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(photoUri, { photoUri = it }, label = { FieldLabel("Photo URI", HELP_PHOTO) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             TextButton(onClick = { photoLauncher.launch(arrayOf("image/*")) }) { Text("Pick photo") }
-            OutlinedTextField(weight, { weight = it }, label = { Text("Weight (grams)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(weight, { weight = it }, label = { FieldLabel("Weight (grams)", HELP_WEIGHT) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(excluded, { excluded = it })
                 Text("Exclude from score & shopping list")
+                HelpIcon("Exclude from score & shopping list", HELP_EXCLUDE)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(hidden, { hidden = it })
                 Text("Hide item")
+                HelpIcon("Hide item", HELP_HIDE)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
@@ -485,12 +697,7 @@ internal fun ItemDetailSheet(
                             name = name.trim().ifBlank { item.name },
                             unit = unit.trim().ifBlank { item.unit },
                             onHand = onHand.toDoubleOrNull() ?: item.onHand,
-                            ruleType = rule,
-                            rate = rate.toDoubleOrNull() ?: item.rate,
-                            periodDays = periodDays.toIntOrNull() ?: item.periodDays,
-                            childFactor = childFactor.toDoubleOrNull() ?: item.childFactor,
-                            infantFactor = infantFactor.toDoubleOrNull() ?: item.infantFactor,
-                            manualTarget = manualTarget.takeIf { it.isNotBlank() }?.toDoubleOrNull(),
+
                             excluded = excluded,
                             hidden = hidden,
                             scenario = scenario,

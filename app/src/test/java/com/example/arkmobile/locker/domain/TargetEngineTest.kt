@@ -6,56 +6,129 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TargetEngineTest {
-    private fun ctx(days: Int, adults: Int = 2, children: Int = 0, infants: Int = 0, pets: Int = 0, stored: Int = 14) =
-        PlanContext(days, stored, Household(adults, children, infants, pets, devices = 3))
+    private fun ctx(
+        days: Int, adults: Int = 2, children: Int = 0, infants: Int = 0, pets: Int = 0,
+        storedGallons: Double = 14.0,
+        weights: Weights = Weights(1.0, 0.80, 0.35, 0.50),
+    ) = PlanContext(days, storedGallons, Household(adults, children, infants, pets), weights)
 
     private fun item(
-        rule: RuleType, rate: Double = 1.0, water: WaterRole = WaterRole.NONE,
-        child: Double = 1.0, period: Int = 7, onHand: Double = 0.0,
+        rule: RuleType, water: WaterRole = WaterRole.NONE,
+        period: Int = 7, onHand: Double = 0.0, unit: String = "Each (EA)",
     ) =
         ItemEntity(
-            categoryId = 1, name = "x", unit = "u", ruleType = rule, rate = rate,
-            waterRole = water, childFactor = child, periodDays = period, onHand = onHand,
+            categoryId = 1, name = "x", unit = unit, ruleType = rule,
+            waterRole = water, periodDays = period, onHand = onHand,
         )
 
     @Test fun water72h() =
-        assertEquals(6.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED), ctx(3)), 1e-9)
+        assertEquals(6.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED), ctx(3, storedGallons = 0.0)), 1e-9)
 
-    @Test fun waterStoredCappedAt14Days() =
-        assertEquals(28.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED), ctx(30)), 1e-9)
+    @Test fun waterUsesWeightedDependents() =
+        assertEquals(
+            2.65,
+            TargetEngine.target(
+                item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED),
+                ctx(1, adults = 1, children = 1, infants = 1, pets = 1, storedGallons = 0.0),
+            ),
+            1e-9,
+        )
 
-    @Test fun waterTreatmentCoversRemainingDays() =
-        assertEquals(32.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.TREATMENT), ctx(30)), 1e-9)
+    @Test fun foodUsesWeightedDependents() =
+        assertEquals(
+            5300.0,
+            TargetEngine.target(
+                item(RuleType.PER_PERSON_PER_DAY, unit = "Other (OTHER)"),
+                ctx(1, adults = 1, children = 1, infants = 1, pets = 1, storedGallons = 0.0),
+            ),
+            1e-9,
+        )
 
-    @Test fun waterTreatmentZeroOnShortPlan() =
-        assertEquals(0.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.TREATMENT), ctx(3)), 1e-9)
+    @Test fun waterContainerCountsAdultsChildrenPetsOnly() =
+        assertEquals(
+            5.0,
+            TargetEngine.target(
+                item(RuleType.PER_ADULT_CHILD_PET, unit = "Gallon (GAL)"),
+                ctx(7, adults = 2, children = 2, infants = 3, pets = 1),
+            ),
+            1e-9,
+        )
+
+    @Test fun waterStoredIsTotalMinusStoredGallons() {
+        assertEquals(
+            46.0,
+            TargetEngine.target(
+                item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED),
+                ctx(30, storedGallons = 14.0),
+            ),
+            1e-9,
+        )
+        assertEquals(
+            0.0,
+            TargetEngine.target(
+                item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED),
+                ctx(3, storedGallons = 99.0),
+            ),
+            1e-9,
+        )
+    }
+
+    @Test fun targetLockWeightsChangeWaterAndFood() {
+        val weightedCtx = ctx(1, adults = 1, children = 1, infants = 1, pets = 1, storedGallons = 0.0, weights = Weights(1.0, 1.0, 1.0, 1.0))
+        assertEquals(
+            4.0,
+            TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED), weightedCtx),
+            1e-9,
+        )
+        assertEquals(
+            8000.0,
+            TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, unit = "Other (OTHER)"), weightedCtx),
+            1e-9,
+        )
+    }
+
+    @Test fun perLocationIsOne() =
+        assertEquals(1.0, TargetEngine.target(item(RuleType.PER_LOCATION), ctx(30, adults = 5)), 1e-9)
 
     @Test fun oneYearWater() {
         val s = item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED)
-        val t = item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.TREATMENT)
-        assertEquals(28.0, TargetEngine.target(s, ctx(365)), 1e-9)
-        assertEquals(702.0, TargetEngine.target(t, ctx(365)), 1e-9)
+        assertEquals(716.0, TargetEngine.target(s, ctx(365, storedGallons = 14.0)), 1e-9)
+        // 365 days x 2 adults = 730 total; 730 - 14 stored = 716 (asserted above via s)
     }
 
-    @Test fun petWater() =
-        assertEquals(3.0, TargetEngine.target(item(RuleType.PER_PET_PER_DAY, 0.5, WaterRole.STORED), ctx(3, pets = 2)), 1e-9)
+    @Test fun infantFormulaUnweighted() =
+        assertEquals(
+            2.0,
+            TargetEngine.target(item(RuleType.PER_INFANT_PER_DAY), ctx(2, adults = 1, infants = 1)),
+            1e-9,
+        )
 
-    @Test fun childFactor() =
-        assertEquals(34.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY, child = 0.7), ctx(10, adults = 2, children = 2)), 1e-9)
+    @Test fun childrenCountAsPeople() =
+        assertEquals(
+            36.0,
+            TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY), ctx(10, adults = 2, children = 2)),
+            1e-9,
+        )
+
+    @Test fun adultOnlyRuleUsesAdultsOnly() =
+        assertEquals(14.0, TargetEngine.target(item(RuleType.PER_ADULT_PER_DAY), ctx(7, adults = 2, children = 3)), 1e-9)
+
+    @Test fun childRuleUsesChildrenOnly() =
+        assertEquals(3.0, TargetEngine.target(item(RuleType.PER_CHILD), ctx(7, adults = 2, children = 3)), 1e-9)
 
     @Test fun periodRule() =
         assertEquals(10.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_PERIOD, period = 7), ctx(30)), 1e-9)
 
     @Test fun planDaysMinScalesUp() {
-        assertEquals(7.0, TargetEngine.target(item(RuleType.PLAN_DAYS_MIN, 7.0), ctx(3)), 1e-9)
-        assertEquals(90.0, TargetEngine.target(item(RuleType.PLAN_DAYS_MIN, 7.0), ctx(90)), 1e-9)
+        assertEquals(3.0, TargetEngine.target(item(RuleType.PLAN_DAYS_MIN), ctx(3)), 1e-9)
+        assertEquals(90.0, TargetEngine.target(item(RuleType.PLAN_DAYS_MIN), ctx(90)), 1e-9)
     }
 
     @Test fun petItemsZeroWithoutPets() =
-        assertEquals(0.0, TargetEngine.target(item(RuleType.PET_PLAN_DAYS_MIN, 14.0), ctx(30, pets = 0)), 1e-9)
+        assertEquals(0.0, TargetEngine.target(item(RuleType.PET_PLAN_DAYS_MIN), ctx(30, pets = 0)), 1e-9)
 
-    @Test fun manualTargetWinsOverRule() =
-        assertEquals(5.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY).copy(manualTarget = 5.0), ctx(365)), 1e-9)
+    @Test fun targetLockWinsOverRule() =
+        assertEquals(5.0, TargetEngine.target(item(RuleType.PER_PERSON_PER_DAY).copy(targetLock = 5.0), ctx(365)), 1e-9)
 
     @Test fun statusColors() {
         val c = ctx(3)
