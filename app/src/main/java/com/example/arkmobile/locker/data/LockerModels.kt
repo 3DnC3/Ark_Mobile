@@ -43,6 +43,7 @@ data class ItemEntity(
     val onHand: Double = 0.0,
     val ruleType: RuleType = RuleType.FIXED,
     val dailyRate: Double = 0.0,           // workbook use-rate per day (consumables only)
+    val baseline: Double = 1.0,            // workbook flat stock target for equipment/supplies
     val periodDays: Int = 7,
     val waterRole: WaterRole = WaterRole.NONE,
     val targetLock: Double? = null,        // non-null = user overrides the calculated target
@@ -133,7 +134,7 @@ interface PlanDao {
 
 @Database(
     entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PlanEntity::class],
-    version = 9, exportSchema = true
+    version = 10, exportSchema = true
 )
 abstract class LockerDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao

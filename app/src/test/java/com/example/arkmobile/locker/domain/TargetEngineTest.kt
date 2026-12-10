@@ -90,6 +90,14 @@ class TargetEngineTest {
     @Test fun perLocationIsOne() =
         assertEquals(1.0, TargetEngine.target(item(RuleType.PER_LOCATION), ctx(30, adults = 5)), 1e-9)
 
+    @Test fun flatBaselineIsTheTarget() {
+        val bandages = item(RuleType.PER_LOCATION).copy(baseline = 100.0)
+        assertEquals(100.0, TargetEngine.target(bandages, ctx(3)), 1e-9)
+        assertEquals(100.0, TargetEngine.target(bandages, ctx(365, adults = 4, children = 2)), 1e-9)
+        val cash = item(RuleType.FIXED).copy(baseline = 200.0)
+        assertEquals(200.0, TargetEngine.target(cash, ctx(30)), 1e-9)
+    }
+
     @Test fun ratePerDayScalesWithDurationAndAdultsPlusChildren() {
         val tablets = item(RuleType.RATE_PER_DAY, unit = "Tablet (TAB)").copy(dailyRate = 0.1)
         // Workbook example: rate 0.1/day -> 72 days = 7.2 for one adult-equivalent household of 1.
