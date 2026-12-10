@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,7 +112,16 @@ class ToolsActivity : ComponentActivity() {
                         if (showCalculator) {
                             AllInOneCalculatorScreen()
                         } else {
-                            ToolsHomeScreen(onCalculator = { showCalculator = true })
+                            ToolsHomeScreen(
+                                onCalculator = { showCalculator = true },
+                                onFieldGauge = {
+                                    startActivity(
+                                        com.example.arkmobile.fieldgauge.FieldGaugeActivity.createIntent(
+                                            this@ToolsActivity, isRedFilterActive,
+                                        ),
+                                    )
+                                },
+                            )
                         }
                     }
                 }
@@ -129,23 +141,32 @@ class ToolsActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ToolsHomeScreen(onCalculator: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .clickable { onCalculator() }
-                .padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            MiniCalculatorIcon()
-            Text(
-                "Calculators",
-                Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+private fun ToolsHomeScreen(onCalculator: () -> Unit, onFieldGauge: () -> Unit) {
+    Row(
+        Modifier.fillMaxSize().padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        ToolsIconTile("Calculators", onCalculator) { MiniCalculatorIcon() }
+        ToolsIconTile("FieldGauge", onFieldGauge) { MiniLevelIcon() }
+    }
+}
+
+@Composable
+private fun ToolsIconTile(title: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        icon()
+        Text(
+            title,
+            Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -183,6 +204,28 @@ private fun MiniCalculatorIcon() {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniLevelIcon() {
+    val amber = colorResource(R.color.amber_accent)
+    val green = colorResource(R.color.field_green)
+    Box(
+        Modifier
+            .size(96.dp)
+            .background(colorResource(R.color.card_bg), RoundedCornerShape(16.dp))
+            .border(1.dp, colorResource(R.color.card_stroke), RoundedCornerShape(16.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(60.dp)) {
+            val r = size.minDimension / 2
+            drawCircle(amber, r, style = Stroke(5f))
+            drawCircle(amber.copy(alpha = 0.8f), r / 2.4f, style = Stroke(3f))
+            drawLine(amber, Offset(center.x - r, center.y), Offset(center.x + r, center.y), strokeWidth = 3f)
+            drawLine(amber, Offset(center.x, center.y - r), Offset(center.x, center.y + r), strokeWidth = 3f)
+            drawCircle(green, radius = r / 4.5f)
         }
     }
 }
