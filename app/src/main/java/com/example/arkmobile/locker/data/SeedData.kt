@@ -20,7 +20,7 @@ object SeedData {
     val categories = listOf(
         "Water", "Food", "First Aid & Emergency Care", "Medical & Health", "Medicines",
         "Shelter & Warmth", "Fire & Cooking", "Power & Comms", "Tools & Repair", "Hygiene & Sanitation",
-        "Navigation & Documents", "Security & Defense", "Pet Supplies", "Miscellaneous"
+        "Navigation & Documents", "Security & Defense", "Pet Supplies", "Miscellaneous", "Entertainment"
     )
 
     val items = listOf(
