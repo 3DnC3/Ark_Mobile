@@ -3,12 +3,14 @@
 package com.example.arkmobile.locker.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -74,24 +77,52 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Locker") },
+                title = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Locker", maxLines = 1)
+                        if (openCategory != null && tab == LockerTab.LOCKER && !showHousehold) {
+                            Box(
+                                Modifier.weight(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val addShape = RoundedCornerShape(8.dp)
+                                Box(
+                                    Modifier
+                                        .clip(addShape)
+                                        .border(1.dp, MaterialTheme.colorScheme.primary, addShape)
+                                        .clickable { showAdd = true }
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            "Add",
+                                            fontSize = 16.sp,
+                                            lineHeight = 18.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            "item",
+                                            fontSize = 16.sp,
+                                            lineHeight = 18.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 actions = {
                     ui?.let {
                         val status = when {
                             it.readiness < 0.5 -> Status.RED
                             it.readiness < 1.0 -> Status.YELLOW
                             else -> Status.GREEN
-                        }
-                        if (openCategory != null && tab == LockerTab.LOCKER && !showHousehold) {
-                            TextButton(
-                                onClick = { showAdd = true },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Add", fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("item", fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
                         }
                         Text(
                             text = buildAnnotatedString {
