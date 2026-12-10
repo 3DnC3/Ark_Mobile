@@ -144,6 +144,10 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
     fun adjust(id: Long, delta: Double) = viewModelScope.launch { repo.adjust(id, delta) }
     fun saveItem(item: ItemEntity) = viewModelScope.launch { repo.saveItem(item) }
     fun deleteItem(item: ItemEntity) = viewModelScope.launch { repo.deleteItem(item) }
+    fun addCategory(name: String, onCreated: (Long) -> Unit) = viewModelScope.launch {
+        val id = repo.addCategory(name)
+        withContext(Dispatchers.Main) { onCreated(id) }
+    }
 
     /** Add a supply that is not on the preloaded list; optionally creates a new category. */
     fun addCustomItem(item: ItemEntity, newCategoryName: String?) = viewModelScope.launch {

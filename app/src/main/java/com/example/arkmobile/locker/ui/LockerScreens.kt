@@ -56,6 +56,7 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
     var showAdd by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(LockerTab.LOCKER) }
     var showHousehold by remember { mutableStateOf(false) }
+    var showNewCategory by remember { mutableStateOf(false) }
     var selectedItemId by remember { mutableStateOf<Long?>(null) }
     val ui = state
 
@@ -79,11 +80,11 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                             it.readiness < 1.0 -> Status.YELLOW
                             else -> Status.GREEN
                         }
-                        IconButton(
-                            onClick = { showAdd = true },
-                            modifier = Modifier.padding(end = 4.dp),
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "Add supply")
+                        if (openCategory != null && tab == LockerTab.LOCKER && !showHousehold) {
+                            TextButton(onClick = { showAdd = true }) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Text("Add item")
+                            }
                         }
                         Text(
                             text = buildAnnotatedString {
@@ -173,7 +174,11 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                 tab == LockerTab.PLANS -> PlansScreen(ui, vm) { showHousehold = true }
                 else -> {
                     val cat = ui.categories.firstOrNull { it.category.id == openCategory }
-                    if (cat == null) HomeScreen(ui, vm, onOpen = { openCategory = it }) { selectedItemId = it.id }
+                    if (cat == null) HomeScreen(
+                        ui, vm,
+                        onOpen = { openCategory = it },
+                        onNewCategory = { showNewCategory = true },
+                    ) { selectedItemId = it.id }
                     else CategoryScreen(cat, vm, ui.settings.storedWaterGallons) { selectedItemId = it.id }
                 }
             }
@@ -187,13 +192,41 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                 onSave = { vm.saveItem(it); selectedItemId = null },
             ) { vm.deleteItem(it); selectedItemId = null }
         }
-        if (showAdd) {
-            AddItemDialog(
-                categories = ui.categories.map { it.category },
-                defaultCategoryId = openCategory ?: ui.categories.firstOrNull()?.category?.id ?: 0L,
-                onDismiss = { showAdd = false },
-                onSave = { item, newCat -> vm.addCustomItem(item, newCat); showAdd = false },
+        if (showNewCategory) {
+            var newCatName by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showNewCategory = false },
+                title = { Text("New Category") },
+                text = {
+                    OutlinedTextField(
+                        value = newCatName,
+                        onValueChange = { newCatName = it },
+                        label = { FieldLabel("Name", HELP_NAME) },
+                        singleLine = true,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = newCatName.isNotBlank(),
+                        onClick = {
+                            vm.addCategory(newCatName.trim()) { newId -> openCategory = newId }
+                            showNewCategory = false
+                        },
+                    ) { Text("Create") }
+                },
+                dismissButton = { TextButton(onClick = { showNewCategory = false }) { Text("Cancel") } },
             )
+        }
+        if (showAdd && openCategory != null) {
+            val openCat = ui.categories.firstOrNull { it.category.id == openCategory }
+            if (openCat != null) {
+                AddItemDialog(
+                    categoryId = openCat.category.id,
+                    categoryName = openCat.category.name,
+                    onDismiss = { showAdd = false },
+                    onSave = { item -> vm.addCustomItem(item, null); showAdd = false },
+                )
+            }
         }
     }
 }
@@ -263,6 +296,7 @@ private fun HomeScreen(
     ui: LockerUiState,
     vm: LockerViewModel,
     onOpen: (Long) -> Unit,
+    onNewCategory: () -> Unit,
     onOpenItem: (ItemEntity) -> Unit,
 ) {
     var mode by remember { mutableStateOf(GroupMode.CATEGORY) }
@@ -304,6 +338,15 @@ private fun HomeScreen(
                             Text("${c.category.name} (${c.items.size})", style = MaterialTheme.typography.titleSmall)
                             LinearProgressIndicator(progress = { c.progress.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                         }
+                    }
+                }
+                item {
+                    OutlinedButton(
+                        onClick = onNewCategory,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text("New Category")
                     }
                 }
             }
@@ -374,17 +417,13 @@ private fun CategoryScreen(
 
 @Composable
 private fun AddItemDialog(
-    categories: List<CategoryEntity>, defaultCategoryId: Long,
-    onDismiss: () -> Unit, onSave: (ItemEntity, String?) -> Unit
+    categoryId: Long, categoryName: String,
+    onDismiss: () -> Unit, onSave: (ItemEntity) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf("") }
     var onHand by remember { mutableStateOf("0") }
-
-    var catId by remember { mutableLongStateOf(defaultCategoryId) }
-    var newCat by remember { mutableStateOf("") }
     var scenario by remember { mutableStateOf(Scenario.BOTH) }
-    var catMenu by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -397,16 +436,11 @@ private fun AddItemDialog(
                 OutlinedTextField(name, { name = it }, label = { FieldLabel("Name", HELP_NAME) }, singleLine = true)
                 UnitTextField(unit, { unit = it }, help = HELP_UNIT)
                 OutlinedTextField(onHand, { onHand = it }, label = { FieldLabel("On hand", HELP_ON_HAND) }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { catMenu = true }) { Text("Category: ${categories.firstOrNull { it.id == catId }?.name ?: "-"}") }
-                        DropdownMenu(catMenu, { catMenu = false }) {
-                            categories.forEach { c -> DropdownMenuItem(text = { Text(c.name) }, onClick = { catId = c.id; catMenu = false }) }
-                        }
-                    }
-                    HelpIcon("Category", HELP_CATEGORY)
-                }
-                OutlinedTextField(newCat, { newCat = it }, label = { FieldLabel("Or new category (optional)", HELP_NEW_CATEGORY) }, singleLine = true)
+                Text(
+                    "Category: $categoryName",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 DropdownRow(
                     label = "Scenario",
                     value = scenarioLabel(scenario),
@@ -421,12 +455,11 @@ private fun AddItemDialog(
             TextButton(enabled = name.isNotBlank(), onClick = {
                 onSave(
                     ItemEntity(
-                        categoryId = catId, name = name.trim(), unit = unit.trim().ifBlank { "Each (EA)" },
+                        categoryId = categoryId, name = name.trim(), unit = unit.trim().ifBlank { "Each (EA)" },
                         onHand = onHand.toDoubleOrNull() ?: 0.0,
                         ruleType = RuleType.PER_LOCATION, isCustom = true,
                         scenario = scenario,
-                    ),
-                    newCat.ifBlank { null }
+                    )
                 )
             }) { Text("Save") }
         },
