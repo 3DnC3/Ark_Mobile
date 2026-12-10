@@ -90,6 +90,24 @@ class TargetEngineTest {
     @Test fun perLocationIsOne() =
         assertEquals(1.0, TargetEngine.target(item(RuleType.PER_LOCATION), ctx(30, adults = 5)), 1e-9)
 
+    @Test fun ratePerDayScalesWithDurationAndAdultsPlusChildren() {
+        val tablets = item(RuleType.RATE_PER_DAY, unit = "Tablet (TAB)").copy(dailyRate = 0.1)
+        // Workbook example: rate 0.1/day -> 72 days = 7.2 for one adult-equivalent household of 1.
+        assertEquals(7.2, TargetEngine.target(tablets, ctx(72, adults = 1)), 1e-9)
+        assertEquals(36.5, TargetEngine.target(tablets, ctx(365, adults = 1)), 1e-9)
+        // Adults + Children only (infants/pets excluded, no weights).
+        assertEquals(
+            0.3,
+            TargetEngine.target(tablets, ctx(1, adults = 1, children = 2, infants = 5, pets = 4)),
+            1e-9,
+        )
+    }
+
+    @Test fun ratePerDayDaysOfSupply() {
+        val tablets = item(RuleType.RATE_PER_DAY, unit = "Tablet (TAB)", onHand = 3.0).copy(dailyRate = 0.1)
+        assertEquals(15.0, TargetEngine.evaluate(tablets, ctx(30, adults = 2)).daysOfSupply!!, 1e-9)
+    }
+
     @Test fun oneYearWater() {
         val s = item(RuleType.PER_PERSON_PER_DAY, water = WaterRole.STORED)
         assertEquals(716.0, TargetEngine.target(s, ctx(365, storedGallons = 14.0)), 1e-9)

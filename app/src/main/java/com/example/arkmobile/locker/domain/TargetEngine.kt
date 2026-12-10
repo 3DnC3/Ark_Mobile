@@ -70,6 +70,8 @@ object TargetEngine {
             RuleType.PER_PET -> baseAmount(item) * h.pets
             RuleType.PER_ADULT_CHILD_PET -> baseAmount(item) * (h.adults + h.children + h.pets)
             RuleType.PER_LOCATION, RuleType.PER_HOUSEHOLD -> baseAmount(item)
+            // Consumables outside Water/Food: workbook rate x (adults + children) x duration.
+            RuleType.RATE_PER_DAY -> item.dailyRate * (h.adults + h.children) * days
             RuleType.PER_HOUSEHOLD_PER_DAY -> baseAmount(item) * days
             RuleType.PLAN_DAYS_MIN -> max(baseAmount(item), days.toDouble())
             RuleType.PET_PLAN_DAYS_MIN -> if (h.pets == 0) 0.0 else max(baseAmount(item), days.toDouble())
@@ -98,6 +100,7 @@ object TargetEngine {
             RuleType.PER_PET_PER_DAY -> baseAmount(item) * h.pets
             RuleType.PER_INFANT_PER_DAY -> baseAmount(item) * h.infants
             RuleType.PER_HOUSEHOLD_PER_DAY -> baseAmount(item)
+            RuleType.RATE_PER_DAY -> item.dailyRate * (h.adults + h.children)
             RuleType.PER_PERSON_PER_PERIOD -> (baseAmount(item) * weightedDependents(h, ctx.weights)) / item.periodDays.coerceAtLeast(1)
             else -> return null
         }

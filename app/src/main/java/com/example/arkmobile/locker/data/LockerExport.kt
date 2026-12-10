@@ -37,7 +37,7 @@ object LockerExportJson {
             items.forEach { i ->
                 put(JSONObject().apply {
                     put("id", i.id); put("categoryId", i.categoryId); put("name", i.name); put("unit", i.unit)
-                    put("onHand", i.onHand); put("ruleType", i.ruleType.name)
+                    put("onHand", i.onHand); put("ruleType", i.ruleType.name); put("dailyRate", i.dailyRate)
                     put("periodDays", i.periodDays)
                     put("waterRole", i.waterRole.name)
                     put("targetLock", i.targetLock ?: JSONObject.NULL)
@@ -102,6 +102,7 @@ object LockerExportJson {
                 unit = o.optString("unit", "each"),
                 onHand = o.optDouble("onHand", 0.0),
                 ruleType = runCatching { RuleType.valueOf(o.optString("ruleType", "FIXED")) }.getOrDefault(RuleType.FIXED),
+                dailyRate = o.optDouble("dailyRate", 0.0),
                 periodDays = o.optInt("periodDays", 7),
                 waterRole = runCatching { WaterRole.valueOf(o.optString("waterRole", "NONE")) }.getOrDefault(WaterRole.NONE),
                 targetLock = if (o.has("targetLock")) o.optNullableDouble("targetLock")

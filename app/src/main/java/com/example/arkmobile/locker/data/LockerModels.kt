@@ -9,6 +9,7 @@ enum class RuleType {
     PER_PERSON, PER_PET, PER_INFANT, PER_ADULT, PER_CHILD,
     PER_ADULT_CHILD_PET,
     PER_LOCATION, PER_HOUSEHOLD,
+    RATE_PER_DAY,            // workbook use-rate/day x (adults + children) x duration days
     PER_HOUSEHOLD_PER_DAY,
     PER_PERSON_PER_PERIOD,   // rate x people x ceil(days / periodDays)
     PLAN_DAYS_MIN,           // target = max(rate, planDays), unit is "days"
@@ -41,6 +42,7 @@ data class ItemEntity(
     val unit: String,
     val onHand: Double = 0.0,
     val ruleType: RuleType = RuleType.FIXED,
+    val dailyRate: Double = 0.0,           // workbook use-rate per day (consumables only)
     val periodDays: Int = 7,
     val waterRole: WaterRole = WaterRole.NONE,
     val targetLock: Double? = null,        // non-null = user overrides the calculated target
@@ -131,7 +133,7 @@ interface PlanDao {
 
 @Database(
     entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PlanEntity::class],
-    version = 8, exportSchema = true
+    version = 9, exportSchema = true
 )
 abstract class LockerDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
