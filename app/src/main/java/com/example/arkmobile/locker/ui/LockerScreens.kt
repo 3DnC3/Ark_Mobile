@@ -194,9 +194,6 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
 
 private enum class GroupMode { CATEGORY, SCENARIO, LOCATION }
 
-private fun fmtWeight(grams: Double): String =
-    if (grams >= 1000.0) "%.1f kg".format(grams / 1000.0) else "${grams.toLong()} g"
-
 @Composable
 private fun ItemRow(st: ItemState, onOpenItem: (ItemEntity) -> Unit) {
     Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
@@ -209,11 +206,10 @@ private fun ItemRow(st: ItemState, onOpenItem: (ItemEntity) -> Unit) {
 }
 
 @Composable
-private fun GroupCard(title: String, states: List<ItemState>, showWeight: Boolean, onOpenItem: (ItemEntity) -> Unit) {
+private fun GroupCard(title: String, states: List<ItemState>, onOpenItem: (ItemEntity) -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val weight = if (showWeight) " • bag ${fmtWeight(states.sumOf { it.item.weightGrams ?: 0.0 })}" else ""
-            Text("$title (${states.size})$weight", style = MaterialTheme.typography.titleSmall)
+            Text("$title (${states.size})", style = MaterialTheme.typography.titleSmall)
             LinearProgressIndicator(
                 progress = { TargetEngine.readiness(states).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
@@ -312,7 +308,7 @@ private fun HomeScreen(
                     "Bug-in" to all.filter { it.item.scenario != Scenario.BUGOUT },
                 )
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(groups) { (title, states) -> GroupCard(title, states, showWeight = false, onOpenItem) }
+                    items(groups) { (title, states) -> GroupCard(title, states, onOpenItem) }
                 }
             }
             GroupMode.LOCATION -> {
@@ -321,7 +317,7 @@ private fun HomeScreen(
                     .entries.asSequence().sortedWith(compareBy({ it.key == "Unassigned" }, { it.key.lowercase() })).toList()
                     .map { it.key to it.value }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(groups) { (title, states) -> GroupCard(title, states, showWeight = true, onOpenItem) }
+                    items(groups) { (title, states) -> GroupCard(title, states, onOpenItem) }
                 }
             }
         }
@@ -335,25 +331,26 @@ private fun CategoryScreen(
     storedWaterGallons: Double,
     onOpenItem: (ItemEntity) -> Unit,
 ) {
-    Column {
-        Text(c.category.name, style = MaterialTheme.typography.titleLarge)
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { Text(c.category.name, style = MaterialTheme.typography.titleLarge) }
         if (c.category.name == "Water") {
-            var gallonsText by remember(storedWaterGallons) {
-                mutableStateOf(if (storedWaterGallons == 0.0) "" else fmt(storedWaterGallons))
+            item {
+                var gallonsText by remember(storedWaterGallons) {
+                    mutableStateOf(if (storedWaterGallons == 0.0) "" else fmt(storedWaterGallons))
+                }
+                OutlinedTextField(
+                    value = gallonsText,
+                    onValueChange = { text ->
+                        gallonsText = text
+                        text.toDoubleOrNull()?.let { vm.setStoredWaterGallons(it) }
+                    },
+                    label = { FieldLabel("Stored water (gallons)", HELP_STORED_WATER) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
             }
-            OutlinedTextField(
-                value = gallonsText,
-                onValueChange = { text ->
-                    gallonsText = text
-                    text.toDoubleOrNull()?.let { vm.setStoredWaterGallons(it) }
-                },
-                label = { FieldLabel("Stored water (gallons)", HELP_STORED_WATER) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            )
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(c.items, key = { it.item.id }) { st ->
+            items(c.items.filter { !it.item.hidden }, key = { it.item.id }) { st ->
                 Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -366,8 +363,27 @@ private fun CategoryScreen(
                     }
                 }
             }
+            if (c.hiddenItems.isNotEmpty()) {
+                item {
+                    Text(
+                        "Hidden items",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    )
+                }
+                items(c.hiddenItems, key = { it.item.id }) { st ->
+                    Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(st.item.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${fmt(st.onHand)} / ${fmt(st.target)} ${st.item.unit}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { vm.unhideItem(st.item) }) { Text("Unhide") }
+                        }
+                    }
+                }
+            }
         }
-    }
 }
 
 @Composable

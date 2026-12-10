@@ -424,10 +424,8 @@ internal const val HELP_SCENARIO = "When the item is needed: Bugout (leaving hom
 internal const val HELP_LOCATION = "Where you store the item, such as 'Bug-out bag' or 'Pantry'. Used when grouping items by Location."
 internal const val HELP_EXPIRATION = "The date this item expires, if it has one. Locker checks daily and notifies you when an item is within 7 days of expiring. Tap the row or arrow to pick a date."
 internal const val HELP_NOTES = "Anything you want to remember about this item."
-internal const val HELP_PHOTO = "Optional photo of the item. Use 'Pick photo' below to choose one."
-internal const val HELP_WEIGHT = "Weight of one unit of this item, in grams. Used for bag-weight totals when grouping by Location."
 internal const val HELP_EXCLUDE = "Excluded items do not count toward your readiness score or appear on the shopping list."
-internal const val HELP_HIDE = "Hidden items are skipped by expiry reminders."
+internal const val HELP_HIDE = "Hidden items move to the Hidden items section at the bottom of their category, where they can be unhidden. They are also skipped by expiry reminders."
 internal const val HELP_CATEGORY = "The category this item belongs to. Choose an existing category, or type a new name below to create one when saving."
 internal const val HELP_NEW_CATEGORY = "Type a new category name here to create it and file this item under it instead of the selected category."
 
@@ -618,24 +616,8 @@ internal fun ItemDetailSheet(
     var location by remember(item.id) { mutableStateOf(item.location ?: "") }
     var expiration by remember(item.id) { mutableStateOf(item.expirationDate) }
     var notes by remember(item.id) { mutableStateOf(item.notes ?: "") }
-    var photoUri by remember(item.id) { mutableStateOf(item.photoUri ?: "") }
-    var weight by remember(item.id) { mutableStateOf(item.weightGrams?.toString() ?: "") }
     var showDatePicker by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val photoLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            photoUri = uri.toString()
-        }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -677,9 +659,6 @@ internal fun ItemDetailSheet(
                 }
             }
             OutlinedTextField(notes, { notes = it }, label = { FieldLabel("Notes", HELP_NOTES) }, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(photoUri, { photoUri = it }, label = { FieldLabel("Photo URI", HELP_PHOTO) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            TextButton(onClick = { photoLauncher.launch(arrayOf("image/*")) }) { Text("Pick photo") }
-            OutlinedTextField(weight, { weight = it }, label = { FieldLabel("Weight (grams)", HELP_WEIGHT) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(excluded, { excluded = it })
                 Text("Exclude from score & shopping list")
@@ -704,8 +683,6 @@ internal fun ItemDetailSheet(
                             location = location.trim().takeIf { it.isNotEmpty() },
                             expirationDate = expiration,
                             notes = notes.trim().takeIf { it.isNotEmpty() },
-                            photoUri = photoUri.trim().takeIf { it.isNotEmpty() },
-                            weightGrams = weight.takeIf { it.isNotBlank() }?.toDoubleOrNull(),
                         )
                     )
                 },

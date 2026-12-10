@@ -102,7 +102,7 @@ interface CategoryDao {
 
 @Dao
 interface ItemDao {
-    @Query("SELECT * FROM items WHERE hidden = 0 ORDER BY name")
+    @Query("SELECT * FROM items ORDER BY name")
     fun observeAll(): Flow<List<ItemEntity>>
     @Upsert suspend fun upsert(item: ItemEntity): Long
     @Insert suspend fun insertAll(items: List<ItemEntity>)
