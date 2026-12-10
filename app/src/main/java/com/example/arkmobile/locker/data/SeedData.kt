@@ -18,8 +18,9 @@ data class SeedItem(
 
 object SeedData {
     val categories = listOf(
-        "Water", "Food", "Medical", "Shelter & Warmth", "Fire & Cooking", "Power & Comms",
-        "Tools & Repair", "Hygiene & Sanitation", "Security & Defense", "Navigation & Documents", "Pets"
+        "Water", "Food", "First Aid & Emergency Care", "Medical & Health", "Medicines",
+        "Shelter & Warmth", "Fire & Cooking", "Power & Comms", "Tools & Repair", "Hygiene & Sanitation",
+        "Navigation & Documents", "Security & Defense", "Pet Supplies", "Miscellaneous"
     )
 
     val items = listOf(
@@ -33,10 +34,10 @@ object SeedData {
         SeedItem("Food", "Food", "Other (OTHER)", PER_PERSON_PER_DAY, OFFICIAL),
         SeedItem("Food", "Infant formula", "Other (OTHER)", PER_INFANT_PER_DAY, RULE_OF_THUMB),
         SeedItem("Food", "Manual can opener", "Each (EA)", PER_LOCATION, OFFICIAL),
-        SeedItem("Medical", "Prescription medications", "Other (OTHER)", PLAN_DAYS_MIN, OFFICIAL),
-        SeedItem("Medical", "First aid kit", "Each (EA)", PER_LOCATION, OFFICIAL),
-        SeedItem("Medical", "Extra eyeglasses (adjust for wearers)", "Pair (PR)", PER_LOCATION, OFFICIAL),
-        SeedItem("Medical", "N95 dust masks", "Each (EA)", PER_PERSON, RULE_OF_THUMB),
+        SeedItem("First Aid & Emergency Care", "First aid kit", "Each (EA)", PER_LOCATION, OFFICIAL),
+        SeedItem("Medicines", "Prescription medications", "Other (OTHER)", PLAN_DAYS_MIN, OFFICIAL),
+        SeedItem("Medical & Health", "Extra eyeglasses (adjust for wearers)", "Pair (PR)", PER_LOCATION, OFFICIAL),
+        SeedItem("Medical & Health", "N95 dust masks", "Each (EA)", PER_PERSON, RULE_OF_THUMB),
         SeedItem("Shelter & Warmth", "Sleeping bag or blanket", "Each (EA)", PER_PERSON, OFFICIAL),
         SeedItem("Shelter & Warmth", "Change of clothes and footwear", "Set (SET)", PER_PERSON, OFFICIAL),
         SeedItem("Shelter & Warmth", "Duct tape", "Roll (ROLL)", PER_LOCATION, OFFICIAL),
@@ -58,12 +59,12 @@ object SeedData {
         SeedItem("Navigation & Documents", "Document copies (waterproof container)", "Set (SET)", PER_LOCATION, OFFICIAL),
         SeedItem("Navigation & Documents", "Local paper maps", "Each (EA)", PER_LOCATION, OFFICIAL),
         SeedItem("Navigation & Documents", "Cash in small bills", "Other (OTHER)", FIXED, RULE_OF_THUMB),
-        SeedItem("Pets", "Pet food (1 day's ration)", "Ration (RAT)", PER_PET_PER_DAY, OFFICIAL),
-        SeedItem("Pets", "Pet medications", "Other (OTHER)", PET_PLAN_DAYS_MIN, OFFICIAL),
-        SeedItem("Pets", "Flea/tick/heartworm prevention", "Other (OTHER)", PER_PET, OFFICIAL),
-        SeedItem("Pets", "Carrier or crate", "Each (EA)", PER_PET, OFFICIAL),
-        SeedItem("Pets", "Leash, collar or harness", "Each (EA)", PER_PET, OFFICIAL),
-        SeedItem("Pets", "Food and water bowls", "Each (EA)", PER_PET, OFFICIAL),
-        SeedItem("Pets", "Litter and waste bags", "Other (OTHER)", PET_PLAN_DAYS_MIN, OFFICIAL)
+        SeedItem("Pet Supplies", "Pet food (1 day's ration)", "Ration (RAT)", PER_PET_PER_DAY, OFFICIAL),
+        SeedItem("Medicines", "Pet medications", "Other (OTHER)", PET_PLAN_DAYS_MIN, OFFICIAL),
+        SeedItem("Pet Supplies", "Flea/tick/heartworm prevention", "Other (OTHER)", PER_PET, OFFICIAL),
+        SeedItem("Pet Supplies", "Carrier or crate", "Each (EA)", PER_PET, OFFICIAL),
+        SeedItem("Pet Supplies", "Leash, collar or harness", "Each (EA)", PER_PET, OFFICIAL),
+        SeedItem("Pet Supplies", "Food and water bowls", "Each (EA)", PER_PET, OFFICIAL),
+        SeedItem("Pet Supplies", "Litter and waste bags", "Other (OTHER)", PET_PLAN_DAYS_MIN, OFFICIAL)
     )
 }

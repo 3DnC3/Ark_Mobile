@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
@@ -77,6 +78,12 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                             it.readiness < 0.5 -> Status.RED
                             it.readiness < 1.0 -> Status.YELLOW
                             else -> Status.GREEN
+                        }
+                        IconButton(
+                            onClick = { showAdd = true },
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add supply")
                         }
                         Text(
                             text = buildAnnotatedString {
@@ -153,7 +160,6 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                 )
             }
         },
-        floatingActionButton = { FloatingActionButton(onClick = { showAdd = true }) { Text("+") } },
     ) { pad ->
         if (ui == null) {
             Box(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
