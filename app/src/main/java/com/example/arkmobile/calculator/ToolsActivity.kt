@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +41,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
@@ -132,41 +130,20 @@ class ToolsActivity : ComponentActivity() {
 
 @Composable
 private fun ToolsHomeScreen(onCalculator: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Column(
             Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(colorResource(R.color.card_bg), shape)
-                .border(1.dp, colorResource(R.color.card_stroke), shape)
+                .clip(RoundedCornerShape(16.dp))
                 .clickable { onCalculator() }
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             MiniCalculatorIcon()
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Calculator",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    "Scientific calculator, unit converters, electrical, solar, fuel, " +
-                        "construction, cooking, tanks & scale tools.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
             Text(
-                "›",
-                fontSize = 28.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Calculators",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -177,31 +154,31 @@ private fun MiniCalculatorIcon() {
     val amber = colorResource(R.color.amber_accent)
     Box(
         Modifier
-            .size(64.dp)
-            .background(colorResource(R.color.card_bg), RoundedCornerShape(12.dp))
-            .border(1.dp, colorResource(R.color.card_stroke), RoundedCornerShape(12.dp)),
+            .size(96.dp)
+            .background(colorResource(R.color.card_bg), RoundedCornerShape(16.dp))
+            .border(1.dp, colorResource(R.color.card_stroke), RoundedCornerShape(16.dp)),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             Modifier
-                .size(width = 36.dp, height = 44.dp)
-                .border(2.dp, amber, RoundedCornerShape(5.dp))
-                .padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+                .width(52.dp)
+                .border(2.5.dp, amber, RoundedCornerShape(7.dp))
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(9.dp)
+                    .height(13.dp)
                     .background(amber.copy(alpha = 0.5f), RoundedCornerShape(2.dp)),
             )
             repeat(3) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     repeat(3) {
                         Box(
                             Modifier
-                                .size(8.dp)
-                                .background(amber.copy(alpha = 0.75f), RoundedCornerShape(1.dp)),
+                                .size(11.dp)
+                                .background(amber.copy(alpha = 0.75f), RoundedCornerShape(2.dp)),
                         )
                     }
                 }
