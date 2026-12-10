@@ -431,6 +431,8 @@ internal const val HELP_UNIT = "How the item is measured, for example gallons, l
 internal const val HELP_ON_HAND = "How much of this item you currently have, in the unit above."
 internal const val HELP_TARGET_LOCK = "Manually overrides the dependent weights used for Water and Food. Defaults are Adult 1.0, Child 0.80, Infant 0.35, Pet 0.50. Change a value and Water/Food targets recalculate immediately; other items are unaffected."
 internal const val HELP_STORED_WATER = "Gallons of drinking water you currently have stored. The Water target is total gallons for the duration minus this amount; the remainder is shown as treatment capacity."
+internal const val HELP_CONSUMABLE = "Mark this item as used up over time. The target is then calculated from its use rate per day: rate x (adults + children from Dependents) x Preparedness Duration days. Example: water purification tablets at 0.1/day need 7.2 tablets for a 72-hour plan (1 adult) and 36.5 for a year."
+internal const val HELP_RATE_PER_DAY = "How much of this item is used per day, per adult or child. For example, water purification tablets: 0.1 per day. The target multiplies this rate by (adults + children) and by the Preparedness Duration."
 internal const val HELP_SCENARIO = "When the item is needed: Bugout (leaving home), Bug-in (staying put), or Both. Used by the Scenario filter and grouping on the Locker page."
 internal const val HELP_LOCATION = "Where you store the item, such as 'Bug-out bag' or 'Pantry'. Used when grouping items by Location."
 internal const val HELP_EXPIRATION = "The date this item expires, if it has one. Locker checks daily and notifies you when an item is within 7 days of expiring. Tap the row or arrow to pick a date."
@@ -619,6 +621,8 @@ internal fun ItemDetailSheet(
     var name by remember(item.id) { mutableStateOf(item.name) }
     var unit by remember(item.id) { mutableStateOf(item.unit) }
     var onHand by remember(item.id) { mutableStateOf(item.onHand.toString()) }
+    var consumable by remember(item.id) { mutableStateOf(item.ruleType == RuleType.RATE_PER_DAY) }
+    var dailyRate by remember(item.id) { mutableStateOf(item.dailyRate.takeIf { it > 0.0 }?.toString() ?: "") }
 
     var excluded by remember(item.id) { mutableStateOf(item.excluded) }
     var scenario by remember(item.id) { mutableStateOf(item.scenario) }
@@ -639,6 +643,21 @@ internal fun ItemDetailSheet(
             OutlinedTextField(name, { name = it }, label = { FieldLabel("Name", HELP_NAME) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             UnitTextField(unit, { unit = it }, help = HELP_UNIT)
             OutlinedTextField(onHand, { onHand = it }, label = { FieldLabel("On hand", HELP_ON_HAND) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(consumable, { consumable = it })
+                Text("Consumable", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                HelpIcon("Consumable", HELP_CONSUMABLE)
+            }
+            if (consumable) {
+                OutlinedTextField(
+                    value = dailyRate,
+                    onValueChange = { dailyRate = it },
+                    label = { FieldLabel("Use rate per day", HELP_RATE_PER_DAY) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             DropdownRow(
                 label = "Scenario",
                 value = scenarioLabel(scenario),
@@ -674,12 +693,20 @@ internal fun ItemDetailSheet(
                 HelpIcon("Exclude from score & shopping list", HELP_EXCLUDE)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                Button(
+                    enabled = !consumable || (dailyRate.toDoubleOrNull() ?: 0.0) > 0.0,
+                    onClick = {
                     onSave(
                         item.copy(
                             name = name.trim().ifBlank { item.name },
                             unit = unit.trim().ifBlank { item.unit },
                             onHand = onHand.toDoubleOrNull() ?: item.onHand,
+                            ruleType = when {
+                                consumable -> RuleType.RATE_PER_DAY
+                                item.ruleType == RuleType.RATE_PER_DAY -> RuleType.PER_LOCATION
+                                else -> item.ruleType
+                            },
+                            dailyRate = if (consumable) dailyRate.toDoubleOrNull() ?: item.dailyRate else 0.0,
 
                             excluded = excluded,
                             scenario = scenario,

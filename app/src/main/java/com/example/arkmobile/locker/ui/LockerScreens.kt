@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,9 +83,14 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
                             else -> Status.GREEN
                         }
                         if (openCategory != null && tab == LockerTab.LOCKER && !showHousehold) {
-                            TextButton(onClick = { showAdd = true }) {
-                                Icon(Icons.Filled.Add, contentDescription = null)
-                                Text("Add item")
+                            TextButton(
+                                onClick = { showAdd = true },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Add", fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("item", fontSize = 16.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                         Text(
@@ -423,6 +430,8 @@ private fun AddItemDialog(
     var name by remember { mutableStateOf("") }
     var unit by remember { mutableStateOf("") }
     var onHand by remember { mutableStateOf("0") }
+    var consumable by remember { mutableStateOf(false) }
+    var dailyRate by remember { mutableStateOf("") }
     var scenario by remember { mutableStateOf(Scenario.BOTH) }
 
     AlertDialog(
@@ -441,6 +450,20 @@ private fun AddItemDialog(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(consumable, { consumable = it })
+                    Text("Consumable", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                    HelpIcon("Consumable", HELP_CONSUMABLE)
+                }
+                if (consumable) {
+                    OutlinedTextField(
+                        value = dailyRate,
+                        onValueChange = { dailyRate = it },
+                        label = { FieldLabel("Use rate per day", HELP_RATE_PER_DAY) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                }
                 DropdownRow(
                     label = "Scenario",
                     value = scenarioLabel(scenario),
@@ -452,12 +475,17 @@ private fun AddItemDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
+            TextButton(
+                enabled = name.isNotBlank() &&
+                    (!consumable || (dailyRate.toDoubleOrNull() ?: 0.0) > 0.0),
+                onClick = {
                 onSave(
                     ItemEntity(
                         categoryId = categoryId, name = name.trim(), unit = unit.trim().ifBlank { "Each (EA)" },
                         onHand = onHand.toDoubleOrNull() ?: 0.0,
-                        ruleType = RuleType.PER_LOCATION, isCustom = true,
+                        ruleType = if (consumable) RuleType.RATE_PER_DAY else RuleType.PER_LOCATION,
+                        dailyRate = if (consumable) dailyRate.toDoubleOrNull() ?: 0.0 else 0.0,
+                        isCustom = true,
                         scenario = scenario,
                     )
                 )
