@@ -15,7 +15,6 @@ data class CategoryUi(
     val category: CategoryEntity,
     val items: List<ItemState>,
     val progress: Double,
-    val hiddenItems: List<ItemState> = emptyList(),
 )
 
 data class LockerUiState(
@@ -65,11 +64,11 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
             settings = s, planDays = days,
             categories = cats.map { c ->
                 val list = byCat[c.id].orEmpty()
-                CategoryUi(c, list, TargetEngine.readiness(list), list.filter { it.item.hidden })
+                CategoryUi(c, list, TargetEngine.readiness(list))
             },
             readiness = TargetEngine.readiness(states),
-            shoppingList = states.asSequence().filter { (!it.item.excluded) && (!it.item.hidden) && (it.shortfall > 0.0) }.sortedBy { it.ratio }.toList(),
-            expiring = items.asSequence().filter { (!it.hidden) && it.expirationDate != null }.sortedBy { it.expirationDate }.toList(),
+            shoppingList = states.asSequence().filter { (!it.item.excluded) && (it.shortfall > 0.0) }.sortedBy { it.ratio }.toList(),
+            expiring = items.asSequence().filter { it.expirationDate != null }.sortedBy { it.expirationDate }.toList(),
             waterCoverage = TargetEngine.waterCoverage(states),
             scenarioFilter = filter,
         )
@@ -145,7 +144,6 @@ class LockerViewModel @Inject constructor(private val repo: LockerRepository) : 
     fun adjust(id: Long, delta: Double) = viewModelScope.launch { repo.adjust(id, delta) }
     fun saveItem(item: ItemEntity) = viewModelScope.launch { repo.saveItem(item) }
     fun deleteItem(item: ItemEntity) = viewModelScope.launch { repo.deleteItem(item) }
-    fun unhideItem(item: ItemEntity) = viewModelScope.launch { repo.saveItem(item.copy(hidden = false)) }
 
     /** Add a supply that is not on the preloaded list; optionally creates a new category. */
     fun addCustomItem(item: ItemEntity, newCategoryName: String?) = viewModelScope.launch {

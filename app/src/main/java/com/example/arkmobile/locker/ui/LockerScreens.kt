@@ -350,7 +350,7 @@ private fun CategoryScreen(
                 )
             }
         }
-            items(c.items.filter { !it.item.hidden }, key = { it.item.id }) { st ->
+            items(c.items, key = { it.item.id }) { st ->
                 Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -360,26 +360,6 @@ private fun CategoryScreen(
                         }
                         TextButton(onClick = { vm.adjust(st.item.id, -1.0) }) { Text("-") }
                         TextButton(onClick = { vm.adjust(st.item.id, 1.0) }) { Text("+") }
-                    }
-                }
-            }
-            if (c.hiddenItems.isNotEmpty()) {
-                item {
-                    Text(
-                        "Hidden items",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                    )
-                }
-                items(c.hiddenItems, key = { it.item.id }) { st ->
-                    Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(st.item.name, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${fmt(st.onHand)} / ${fmt(st.target)} ${st.item.unit}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(onClick = { vm.unhideItem(st.item) }) { Text("Unhide") }
-                        }
                     }
                 }
             }

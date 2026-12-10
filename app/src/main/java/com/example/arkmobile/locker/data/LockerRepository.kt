@@ -44,7 +44,7 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
     suspend fun exportEncrypted(password: String): ByteArray {
         val json = LockerExportJson.build(
             categories = db.categoryDao().all(),
-            items = db.itemDao().allItemsIncludingHidden(),
+            items = db.itemDao().allItems(),
             settings = db.settingsDao().get() ?: SettingsEntity(),
             plans = db.planDao().all(),
         )

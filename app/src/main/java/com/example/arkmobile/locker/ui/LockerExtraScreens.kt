@@ -425,7 +425,6 @@ internal const val HELP_LOCATION = "Where you store the item, such as 'Bug-out b
 internal const val HELP_EXPIRATION = "The date this item expires, if it has one. Locker checks daily and notifies you when an item is within 7 days of expiring. Tap the row or arrow to pick a date."
 internal const val HELP_NOTES = "Anything you want to remember about this item."
 internal const val HELP_EXCLUDE = "Excluded items do not count toward your readiness score or appear on the shopping list."
-internal const val HELP_HIDE = "Hidden items move to the Hidden items section at the bottom of their category, where they can be unhidden. They are also skipped by expiry reminders."
 internal const val HELP_CATEGORY = "The category this item belongs to. Choose an existing category, or type a new name below to create one when saving."
 internal const val HELP_NEW_CATEGORY = "Type a new category name here to create it and file this item under it instead of the selected category."
 
@@ -611,7 +610,6 @@ internal fun ItemDetailSheet(
     var onHand by remember(item.id) { mutableStateOf(item.onHand.toString()) }
 
     var excluded by remember(item.id) { mutableStateOf(item.excluded) }
-    var hidden by remember(item.id) { mutableStateOf(item.hidden) }
     var scenario by remember(item.id) { mutableStateOf(item.scenario) }
     var location by remember(item.id) { mutableStateOf(item.location ?: "") }
     var expiration by remember(item.id) { mutableStateOf(item.expirationDate) }
@@ -664,11 +662,6 @@ internal fun ItemDetailSheet(
                 Text("Exclude from score & shopping list")
                 HelpIcon("Exclude from score & shopping list", HELP_EXCLUDE)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(hidden, { hidden = it })
-                Text("Hide item")
-                HelpIcon("Hide item", HELP_HIDE)
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     onSave(
@@ -678,7 +671,6 @@ internal fun ItemDetailSheet(
                             onHand = onHand.toDoubleOrNull() ?: item.onHand,
 
                             excluded = excluded,
-                            hidden = hidden,
                             scenario = scenario,
                             location = location.trim().takeIf { it.isNotEmpty() },
                             expirationDate = expiration,

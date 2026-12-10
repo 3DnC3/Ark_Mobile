@@ -45,7 +45,6 @@ data class ItemEntity(
     val waterRole: WaterRole = WaterRole.NONE,
     val targetLock: Double? = null,        // non-null = user overrides the calculated target
     val excluded: Boolean = false,         // ignored in score and shopping list
-    val hidden: Boolean = false,
     val isCustom: Boolean = false,
     val basis: Basis = Basis.CUSTOM,
     val scenario: Scenario = Scenario.BOTH,
@@ -109,8 +108,7 @@ interface ItemDao {
     @Delete suspend fun delete(item: ItemEntity)
     @Query("UPDATE items SET onHand = MAX(0, onHand + :delta) WHERE id = :id")
     suspend fun adjust(id: Long, delta: Double)
-    @Query("SELECT * FROM items WHERE hidden = 0") suspend fun allItems(): List<ItemEntity>
-    @Query("SELECT * FROM items") suspend fun allItemsIncludingHidden(): List<ItemEntity>
+    @Query("SELECT * FROM items") suspend fun allItems(): List<ItemEntity>
     @Query("DELETE FROM items") suspend fun deleteAll()
 }
 
@@ -133,7 +131,7 @@ interface PlanDao {
 
 @Database(
     entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PlanEntity::class],
-    version = 4, exportSchema = true
+    version = 5, exportSchema = true
 )
 abstract class LockerDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao

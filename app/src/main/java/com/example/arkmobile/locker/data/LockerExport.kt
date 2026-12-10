@@ -41,7 +41,7 @@ object LockerExportJson {
                     put("periodDays", i.periodDays)
                     put("waterRole", i.waterRole.name)
                     put("targetLock", i.targetLock ?: JSONObject.NULL)
-                    put("excluded", i.excluded); put("hidden", i.hidden); put("isCustom", i.isCustom)
+                    put("excluded", i.excluded); put("isCustom", i.isCustom)
                     put("basis", i.basis.name); put("scenario", i.scenario.name)
                     put("location", i.location ?: JSONObject.NULL)
                     put("expirationDate", i.expirationDate ?: JSONObject.NULL)
@@ -107,7 +107,6 @@ object LockerExportJson {
                 targetLock = if (o.has("targetLock")) o.optNullableDouble("targetLock")
                 else o.optNullableDouble("manualTarget"),
                 excluded = o.optBoolean("excluded"),
-                hidden = o.optBoolean("hidden"),
                 isCustom = o.optBoolean("isCustom"),
                 basis = runCatching { Basis.valueOf(o.optString("basis", "CUSTOM")) }.getOrDefault(Basis.CUSTOM),
                 scenario = runCatching { Scenario.valueOf(o.optString("scenario", "BOTH")) }.getOrDefault(Scenario.BOTH),
