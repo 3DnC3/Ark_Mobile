@@ -131,7 +131,7 @@ interface PlanDao {
 
 @Database(
     entities = [CategoryEntity::class, ItemEntity::class, SettingsEntity::class, PlanEntity::class],
-    version = 7, exportSchema = true
+    version = 8, exportSchema = true
 )
 abstract class LockerDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
