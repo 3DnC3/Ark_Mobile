@@ -84,7 +84,7 @@ class MainActivity : AppCompatActivity() {
                     AiChatActivity.createIntent(this, isRedFilterActive, identifyMode = true),
                 )
                 "tools" -> startActivity(
-                    EmptyContainerActivity.createIntent(this, isRedFilterActive, R.string.menu_tools),
+                    com.example.arkmobile.calculator.ToolsActivity.createIntent(this, isRedFilterActive),
                 )
                 "locker" -> startActivity(
                     com.example.arkmobile.locker.ui.LockerActivity.createIntent(this, isRedFilterActive),

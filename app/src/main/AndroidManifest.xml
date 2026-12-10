@@ -133,6 +133,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".calculator.ToolsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".map.MapViewerActivity"
             android:exported="false" />
 
