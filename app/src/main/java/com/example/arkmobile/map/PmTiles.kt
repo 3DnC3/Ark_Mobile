@@ -578,12 +578,3 @@ internal object PmTiles {
 
 internal data class TileSquare(val x: Int, val y: Int, val size: Int)
 
-internal fun xyzFor(zoom: Int, longitude: Double, latitude: Double): Pair<Int, Int> {
-    val world = 1 shl zoom
-    val x = (((longitude + 180.0) / 360.0) * world).toInt().coerceIn(0, world - 1)
-    val radians = Math.toRadians(latitude.coerceIn(-85.0, 85.0))
-    val y = (
-        (1.0 - ln(tan(radians) + 1.0 / cos(radians)) / Math.PI) / 2.0 * world
-        ).toInt().coerceIn(0, world - 1)
-    return x to y
-}

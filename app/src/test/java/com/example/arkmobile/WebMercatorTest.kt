@@ -2,7 +2,7 @@ package com.example.arkmobile
 
 import com.example.arkmobile.map.BoundingBoxData
 import com.example.arkmobile.map.MbTilesCatalog
-import com.example.arkmobile.map.VectorTileBytes
+import com.example.arkmobile.map.PmTiles
 import com.example.arkmobile.map.WebMercator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -62,7 +62,7 @@ class WebMercatorTest {
             GZIPOutputStream(output).use { it.write(raw) }
         }.toByteArray()
         assertTrue(gzip[0] == 0x1f.toByte())
-        assertEquals("roads", String(VectorTileBytes.inflate(gzip)))
-        assertEquals("roads", String(VectorTileBytes.inflate(raw)))
+        assertEquals("roads", String(PmTiles.decompress(gzip, PmTiles.COMPRESSION_GZIP)))
+        assertEquals("roads", String(PmTiles.decompress(raw, PmTiles.COMPRESSION_NONE)))
     }
 }

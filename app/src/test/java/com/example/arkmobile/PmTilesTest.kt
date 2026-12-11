@@ -6,7 +6,7 @@ import com.example.arkmobile.map.PmTiles
 import com.example.arkmobile.map.ProtomapsTransfer
 import com.example.arkmobile.map.TileSpan
 import com.example.arkmobile.map.TileSquare
-import com.example.arkmobile.map.xyzFor
+import com.example.arkmobile.map.WebMercator
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,8 +71,8 @@ class PmTilesTest {
     @Test
     fun extractKeepsOnlyTilesInsideTheBounds() {
         val maryland = LonLatBounds(-79.5, 37.9, -75.0, 39.7)
-        val near = xyzFor(8, -76.6, 39.0)
-        val far = xyzFor(8, -122.4, 37.7)
+        val near = WebMercator.tileXY(-76.6, 39.0, 8)
+        val far = WebMercator.tileXY(-122.4, 37.7, 8)
         val blobs = linkedMapOf(
             0L to "world".toByteArray(),
             10L to "northwest".toByteArray(),

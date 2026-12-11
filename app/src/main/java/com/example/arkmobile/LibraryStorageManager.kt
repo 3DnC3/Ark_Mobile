@@ -32,28 +32,12 @@ class LibraryStorageManager(private val context: Context) {
      * Directory dedicated to repositories downloaded via the Download Center.
      * Path: .../files/library/repositories/
      */
-    val repositoriesDir: File
-        get() = File(libraryDir, "repositories").also { if (!it.exists()) it.mkdirs() }
-
     val documentsDir: File
         get() = File(libraryDir, "documents").also { if (!it.exists()) it.mkdirs() }
-
-    val extractedDir: File
-        get() = File(documentsDir, "extracted").also { if (!it.exists()) it.mkdirs() }
-
-    /** Directory for UUID-keyed extracted text, separate from legacy basename sidecars. */
-    val extractedByIdDir: File
-        get() = DocumentSidecarPaths.ensureByIdDirectory(libraryDir)
 
     /** Returns the stable sidecar path for a registered document ID. */
     fun extractedSidecarFile(documentId: String): File =
         DocumentSidecarPaths.sidecarFile(libraryDir, documentId)
-
-    val databaseDir: File
-        get() = File(libraryDir, "databases").also { if (!it.exists()) it.mkdirs() }
-
-    val mediaDir: File
-        get() = File(libraryDir, "media").also { if (!it.exists()) it.mkdirs() }
 
     val mapsDir: File
         get() = File(libraryDir, "maps").also { if (!it.exists()) it.mkdirs() }
@@ -63,20 +47,6 @@ class LibraryStorageManager(private val context: Context) {
      */
     fun getDownloadedMaps(): List<File> {
         return mapsDir.walkTopDown().filter { it.isFile }.toList()
-    }
-
-    /**
-     * Returns a list of all downloaded repository files and folders.
-     */
-    fun getDownloadedRepositories(): List<File> {
-        return repositoriesDir.listFiles()?.toList() ?: emptyList()
-    }
-
-    /**
-     * Returns the total storage space (in bytes) used by downloaded content.
-     */
-    fun getTotalStorageUsedBytes(): Long {
-        return libraryDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
     /**

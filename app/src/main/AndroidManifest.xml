@@ -125,10 +125,6 @@
             android:exported="false" />
 
         <activity
-            android:name=".EmptyContainerActivity"
-            android:exported="false" />
-
-        <activity
             android:name=".locker.ui.LockerActivity"
             android:exported="false" />
 
