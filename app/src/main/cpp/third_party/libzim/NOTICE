@@ -2,7 +2,7 @@ libzim 9.8.2-1
 Copyright (C) the libzim authors. The public headers under include/zim name those authors.
 Licensed under the GNU General Public License, version 2 or later.
 Prebuilt Android libraries: https://download.openzim.org/release/libzim/
-The packaged file is libzim.so for armeabi-v7a, arm64-v8a, x86, and x86_64.
+The packaged files are libzim.so for arm64-v8a and x86_64 (64-bit architectures only).
 It is linked by ark_zim, the Ark Mobile JNI wrapper, which is also GPL-2.0-or-later
 because it links libzim. Ark Mobile itself is licensed under the Apache License 2.0
 (see the repository LICENSE file). A distributed APK that contains libzim must
