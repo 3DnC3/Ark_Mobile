@@ -6,6 +6,10 @@
     <issue id="NewerVersionAvailable" severity="ignore" />
     <issue id="GradleDependency" severity="ignore" />
 
+    <!-- Arm64-only by design: the supported floor is 64-bit Android phones
+         (2020+); x86/x86_64 emulators are not a supported target. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+
     <!-- TrustAllX509TrustManager hits are inside the third-party bcpkix jar
          bundled with PDFBox, not in app code. -->
     <issue id="TrustAllX509TrustManager">
