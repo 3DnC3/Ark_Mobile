@@ -1,18 +1,35 @@
 package com.example.arkmobile.fieldgauge
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import android.os.Vibrator
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.concurrent.Executor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -262,26 +279,97 @@ fun FlatnessScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
 @Composable
 fun HeightScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
     val t by s.tilt.collectAsState()
+    val ctx = LocalContext.current
     var mode by rememberSaveable { mutableIntStateOf(0) }
+    var sight by rememberSaveable { mutableIntStateOf(0) } // 0 = edge sight, 1 = camera
     var known by rememberSaveable { mutableStateOf("") }
     var top by rememberSaveable { mutableStateOf<Float?>(null) }
     var base by rememberSaveable { mutableStateOf<Float?>(null) }
+    var camGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        camGranted = granted
+    }
     val tp = top; val bs = base; val kn = known.toFloatOrNull()
     val k = if (tp != null && bs != null) tan(tp * RAD) - tan(bs * RAD) else null
     val result = (if (k != null && kn != null && abs(k) > 1e-4f) (if (mode == 0) kn * k else kn / k) else null)
         ?.takeIf { it >= 0f }
     val what = if (mode == 0) "Height" else "Distance"
+    val cameraMode = sight == 1
+    val captureAxes: (Tilt) -> List<Float> = if (cameraMode) ({ listOf(cameraElevation(it)) }) else PITCH_AXIS
     ToolScaffold("Height & distance",
-        "Find height: stand a measured horizontal distance from the object. Find distance: you must know the object's height. Hold the phone flat at eye level, screen up, and tilt it until you're sighting straight along the TOP edge at the target. Capture the top, then the base. Units match what you enter (m or ft).",
+        "Find height: stand a measured horizontal distance from the object. Find distance: you must know the object's height. " +
+            "Edge sight: hold the phone flat at eye level, screen up, and tilt it until you're sighting straight along the TOP edge at the target. " +
+            "Camera: hold the phone upright facing the target and center the sight line on it. Capture the top, then the base. Units match what you enter (m or ft).",
         log, onBack, { "$what ${result?.let { "%.2f".format(it) } ?: "-"} (top ${tp?.let { f(it) }}, base ${bs?.let { f(it) }}, known $known)" }) {
         Chips(listOf("Find height", "Find distance"), mode) { mode = it }
+        Chips(listOf("Edge sight", "Camera"), sight) {
+            sight = it
+            top = null
+            base = null
+            if (it == 1 && !camGranted) camLauncher.launch(Manifest.permission.CAMERA)
+        }
         NumField(known, { known = it }, if (mode == 0) "Horizontal distance to object" else "Known height of object")
+        if (cameraMode) {
+            if (camGranted) {
+                CameraSightPreview(Modifier.fillMaxWidth().height(320.dp))
+            } else {
+                Text("Camera permission is needed to aim through the viewfinder.")
+                Button(onClick = { camLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
+            }
+        }
         Text("Live elevation angle")
-        Big(f(t.pitch))
-        CaptureButton("Aim at TOP", s, PITCH_AXIS, 1000) { top = it.pitch }
-        CaptureButton("Aim at BASE", s, PITCH_AXIS, 1000) { base = it.pitch }
+        Big(f(if (cameraMode) cameraElevation(t) else t.pitch))
+        CaptureButton("Aim at TOP", s, captureAxes, 1000) {
+            top = if (cameraMode) cameraElevation(it) else it.pitch
+        }
+        CaptureButton("Aim at BASE", s, captureAxes, 1000) {
+            base = if (cameraMode) cameraElevation(it) else it.pitch
+        }
         Text("Top: ${tp?.let { f(it, 2) } ?: "-"}    Base: ${bs?.let { f(it, 2) } ?: "-"}")
         result?.let { Big("$what: %.2f".format(it)) }
+    }
+}
+
+@Composable
+private fun CameraSightPreview(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val previewView = remember {
+        PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+    }
+    DisposableEffect(Unit) {
+        var disposed = false
+        var provider: ProcessCameraProvider? = null
+        val future = ProcessCameraProvider.getInstance(ctx)
+        val mainExecutor = Executor { command -> Handler(Looper.getMainLooper()).post(command) }
+        future.addListener({
+            if (!disposed) {
+                runCatching {
+                    val p = future.get()
+                    provider = p
+                    val preview = Preview.Builder().build()
+                    p.unbindAll()
+                    p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                    preview.setSurfaceProvider(previewView.surfaceProvider)
+                }
+            }
+        }, mainExecutor)
+        onDispose {
+            disposed = true
+            provider?.unbindAll()
+        }
+    }
+    Box(modifier) {
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            val cy = size.height / 2
+            val cx = size.width / 2
+            drawLine(AMBER, Offset(24f, cy), Offset(size.width - 24f, cy), strokeWidth = 6f)
+            drawLine(AMBER, Offset(cx, cy - 44f), Offset(cx, cy + 44f), strokeWidth = 6f)
+            drawCircle(AMBER, radius = 30f, center = Offset(cx, cy), style = Stroke(6f))
+        }
     }
 }
 

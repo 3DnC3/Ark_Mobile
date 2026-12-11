@@ -49,6 +49,15 @@ class FieldGaugeTest {
         )
     }
 
+    @Test fun cameraElevationMath() {
+        // Upright facing the target: optical axis horizontal -> 0°.
+        assertEquals(0f, cameraElevation(Tilt(gy = 9.81f, gz = 0f)), 1e-3f)
+        // Looking up 30°: gravity Z = -sin(30°) * 9.81.
+        assertEquals(30f, cameraElevation(Tilt(gy = 8.496f, gz = -4.905f)), 0.01f)
+        // Looking down 20°: gravity Z = +sin(20°) * 9.81.
+        assertEquals(-20f, cameraElevation(Tilt(gy = 9.218f, gz = 3.355f)), 0.01f)
+    }
+
     @Test fun formatting() {
         assertEquals("12.3°", f(12.34f))
         assertEquals("12.34°", f(12.344f, 2))

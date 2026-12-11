@@ -100,6 +100,16 @@ val PITCH_AXIS: (Tilt) -> List<Float> = { listOf(it.pitch) }
 
 fun f(v: Float, d: Int = 1) = "%.${d}f°".format(v)
 
+/**
+ * Elevation angle (degrees, + = looking up) of the rear-camera axis, for aiming
+ * through the viewfinder: the optical axis is device -Z, so elevation follows
+ * from the gravity Z component. 0° when held upright facing the target.
+ */
+fun cameraElevation(t: Tilt): Float {
+    val n = sqrt(t.gx * t.gx + t.gy * t.gy + t.gz * t.gz).coerceAtLeast(0.01f)
+    return asin((-t.gz / n).coerceIn(-1f, 1f)) / RAD
+}
+
 fun slopeText(deg: Float): String {
     val t = tan(deg * RAD)
     val ratio = if (abs(t) < 1e-4f) "level" else "1:%.1f".format(1 / abs(t))
