@@ -30,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
+import com.example.arkmobile.ui.arkDarkColorScheme
 import com.example.arkmobile.SettingsManager
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,33 +63,7 @@ class ToolsActivity : ComponentActivity() {
             getColor(R.color.bg_dark),
         )
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = colorResource(R.color.amber_accent),
-                    onPrimary = colorResource(R.color.bg_dark),
-                    primaryContainer = colorResource(R.color.card_stroke),
-                    onPrimaryContainer = colorResource(R.color.text_primary),
-                    secondary = colorResource(R.color.amber_accent),
-                    onSecondary = colorResource(R.color.bg_dark),
-                    secondaryContainer = colorResource(R.color.card_stroke),
-                    onSecondaryContainer = colorResource(R.color.text_primary),
-                    tertiary = colorResource(R.color.amber_accent),
-                    onTertiary = colorResource(R.color.bg_dark),
-                    tertiaryContainer = colorResource(R.color.card_stroke),
-                    onTertiaryContainer = colorResource(R.color.text_primary),
-                    background = colorResource(R.color.bg_dark),
-                    onBackground = colorResource(R.color.text_primary),
-                    surface = colorResource(R.color.card_bg),
-                    onSurface = colorResource(R.color.text_primary),
-                    surfaceVariant = colorResource(R.color.card_bg),
-                    onSurfaceVariant = colorResource(R.color.text_secondary),
-                    surfaceContainer = colorResource(R.color.card_bg),
-                    surfaceContainerLow = colorResource(R.color.card_bg),
-                    surfaceContainerHigh = colorResource(R.color.card_stroke),
-                    outline = colorResource(R.color.card_stroke),
-                    error = colorResource(R.color.red_accent),
-                ),
-            ) {
+            MaterialTheme(colorScheme = arkDarkColorScheme()) {
                 var showCalculator by remember { mutableStateOf(false) }
                 BackHandler(enabled = showCalculator) { showCalculator = false }
                 Scaffold(
