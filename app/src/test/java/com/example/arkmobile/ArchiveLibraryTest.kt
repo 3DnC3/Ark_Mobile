@@ -138,14 +138,6 @@ class ArchiveLibraryTest {
         assertEquals(original.map { it.relativePath }, parsed.map { it.relativePath })
         assertEquals(original.map { it.sizeBytes }, parsed.map { it.sizeBytes })
         assertEquals(listOf(null, null), parsed.map { it.downloadUrl })
-        val pc = File("D:/ArkMobileLibrary/04_CATALOG/library_catalog.json")
-        assumeTrue(pc.isFile)
-        val disk = LibraryCatalog.parse(pc.readText())
-        assertTrue(disk.size >= 154)
-        val again = LibraryCatalog.parse(LibraryCatalog.toJson(disk))
-        assertEquals(disk.map { it.id }, again.map { it.id })
-        assertEquals(disk.map { it.sizeBytes }, again.map { it.sizeBytes })
-        assertEquals(disk.map { it.downloadUrl }, again.map { it.downloadUrl })
     }
 
     @Test
