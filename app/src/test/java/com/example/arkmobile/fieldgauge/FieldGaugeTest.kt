@@ -37,6 +37,9 @@ class FieldGaugeTest {
         // Off-plumb on the side edge reports the deviation from on-edge.
         assertEquals(-10f, sideDeviation(leftDown.copy(plumb = -100f)), 1e-3f)
         assertEquals(5f, sideDeviation(rightDown.copy(plumb = 95f)), 1e-3f)
+        // Side-mode text rotates with the held side (+90 left edge down, -90 right edge down).
+        assertEquals(90f, sideTextRotation(leftDown), 1e-3f)
+        assertEquals(-90f, sideTextRotation(rightDown), 1e-3f)
     }
 
     @Test fun formatting() {

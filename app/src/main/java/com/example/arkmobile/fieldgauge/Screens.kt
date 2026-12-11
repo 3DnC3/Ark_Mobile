@@ -10,10 +10,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -31,6 +37,19 @@ fun levelMode(t: Tilt): LevelMode = when {
 
 /** Deviation from perfectly on-edge in Side mode (0° when the long edge is truly vertical). */
 fun sideDeviation(t: Tilt): Float = if (t.gx >= 0f) t.plumb + 90f else t.plumb - 90f
+
+/** Text rotation for Side mode so it reads upright with the phone held on its side. */
+fun sideTextRotation(t: Tilt): Float = if (t.gx >= 0f) 90f else -90f
+
+@Composable
+private fun SideModeText(
+    text: String, rotation: Float, boxHeight: Dp,
+    style: TextStyle, fontWeight: FontWeight? = null,
+) {
+    Box(Modifier.width(48.dp).height(boxHeight), contentAlignment = Alignment.Center) {
+        Text(text, Modifier.rotate(rotation), style = style, fontWeight = fontWeight, maxLines = 1)
+    }
+}
 
 @Composable
 fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
@@ -53,11 +72,23 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                 Big(f(t.plumb))
             }
             LevelMode.SIDE -> {
-                Text("Horizontal")
-                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f)
-                Big(f(sideDev))
-                Text(if (t.gx >= 0f) "Left edge down" else "Right edge down")
-                Text("Lean: ${f(t.lean, 2)}")
+                val rotation = sideTextRotation(t)
+                val vialHeight = with(LocalDensity.current) {
+                    LocalWindowInfo.current.containerSize.height.toDp() * 0.7f
+                }
+                SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
+                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
+                SideModeText(
+                    f(sideDev), rotation, 150.dp,
+                    MaterialTheme.typography.displaySmall, FontWeight.Bold,
+                )
+                SideModeText(
+                    if (t.gx >= 0f) "Left edge down" else "Right edge down",
+                    rotation, 130.dp, MaterialTheme.typography.bodyLarge,
+                )
+                SideModeText(
+                    "Lean: ${f(t.lean, 2)}", rotation, 115.dp, MaterialTheme.typography.bodyLarge,
+                )
             }
             LevelMode.FLAT -> {
                 Text("Flat")

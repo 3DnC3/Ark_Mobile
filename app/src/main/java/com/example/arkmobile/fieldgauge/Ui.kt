@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -149,9 +150,9 @@ fun Bullseye(x: Float, y: Float, range: Float, ok: Boolean) {
 
 /** Vertical tube vial: the horizontal [Vial] turned 90°, bubble travels up/down. */
 @Composable
-fun VerticalVial(v: Float, range: Float, ok: Boolean) {
+fun VerticalVial(v: Float, range: Float, ok: Boolean, height: Dp = 240.dp) {
     val line = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.width(56.dp).height(240.dp)) {
+    Canvas(Modifier.width(56.dp).height(height)) {
         val h = size.height; val w = size.width
         drawRoundRect(line, style = Stroke(4f), cornerRadius = CornerRadius(w / 2))
         drawLine(line, Offset(0f, h / 2 - w / 2), Offset(w, h / 2 - w / 2))
