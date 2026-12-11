@@ -92,7 +92,7 @@ internal fun ExpiringScreen(ui: LockerUiState, onOpenItem: (ItemEntity) -> Unit)
 }
 
 @Composable
-internal fun ShoppingScreen(ui: LockerUiState, vm: LockerViewModel, onOpenItem: (ItemEntity) -> Unit) {
+internal fun ShoppingScreen(ui: LockerUiState, onOpenItem: (ItemEntity) -> Unit) {
     if (ui.shoppingList.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Nothing to buy — all targets met.", style = MaterialTheme.typography.bodyLarge)
@@ -103,11 +103,7 @@ internal fun ShoppingScreen(ui: LockerUiState, vm: LockerViewModel, onOpenItem: 
         items(ui.shoppingList, key = { it.item.id }) { st ->
             Card(Modifier.fillMaxWidth().clickable { onOpenItem(st.item) }) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // Checking an item adds its shortfall to on-hand.
-                    Checkbox(
-                        checked = false,
-                        onCheckedChange = { checked -> if (checked) vm.adjust(st.item.id, st.shortfall) },
-                    )
+                    // An item leaves this list only when its on-hand quantity meets its target.
                     Column(Modifier.weight(1f)) {
                         Text(st.item.name, style = MaterialTheme.typography.bodyLarge)
                         Text(

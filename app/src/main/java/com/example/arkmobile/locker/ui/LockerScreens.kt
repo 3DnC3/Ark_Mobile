@@ -208,7 +208,7 @@ fun LockerRoute(vm: LockerViewModel = hiltViewModel()) {
             when {
                 showHousehold -> HouseholdScreen(ui, vm) { showHousehold = false }
                 tab == LockerTab.EXPIRING -> ExpiringScreen(ui) { selectedItemId = it.id }
-                tab == LockerTab.SHOPPING -> ShoppingScreen(ui, vm) { selectedItemId = it.id }
+                tab == LockerTab.SHOPPING -> ShoppingScreen(ui) { selectedItemId = it.id }
                 tab == LockerTab.PLANS -> PlansScreen(ui, vm) { showHousehold = true }
                 else -> {
                     val cat = ui.categories.firstOrNull { it.category.id == openCategory }
