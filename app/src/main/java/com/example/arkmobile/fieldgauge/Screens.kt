@@ -90,21 +90,9 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                             f(sideDev), rotation, 160.dp,
                             MaterialTheme.typography.displaySmall, FontWeight.Bold,
                         )
-                        SideModeText(
-                            "Right edge down", rotation, 140.dp, MaterialTheme.typography.bodyLarge,
-                        )
-                        SideModeText(
-                            "Lean: ${f(t.lean, 2)}", rotation, 125.dp, MaterialTheme.typography.bodyLarge,
-                        )
                     }
                     VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
                     if (leftDown) {
-                        SideModeText(
-                            "Lean: ${f(t.lean, 2)}", rotation, 125.dp, MaterialTheme.typography.bodyLarge,
-                        )
-                        SideModeText(
-                            "Left edge down", rotation, 140.dp, MaterialTheme.typography.bodyLarge,
-                        )
                         SideModeText(
                             f(sideDev), rotation, 160.dp,
                             MaterialTheme.typography.displaySmall, FontWeight.Bold,
