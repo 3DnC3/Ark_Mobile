@@ -72,23 +72,46 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                 Big(f(t.plumb))
             }
             LevelMode.SIDE -> {
+                // Layout is transposed for a sideways phone: in the held (flipped) view the
+                // text block ends up above the vial. Left edge down reads bottom-to-top in
+                // portrait coordinates, so the row order flips with the down edge.
                 val rotation = sideTextRotation(t)
+                val leftDown = t.gx >= 0f
                 val vialHeight = with(LocalDensity.current) {
                     LocalWindowInfo.current.containerSize.height.toDp() * 0.7f
                 }
-                SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
-                SideModeText(
-                    f(sideDev), rotation, 150.dp,
-                    MaterialTheme.typography.displaySmall, FontWeight.Bold,
-                )
-                SideModeText(
-                    if (t.gx >= 0f) "Left edge down" else "Right edge down",
-                    rotation, 130.dp, MaterialTheme.typography.bodyLarge,
-                )
-                SideModeText(
-                    "Lean: ${f(t.lean, 2)}", rotation, 115.dp, MaterialTheme.typography.bodyLarge,
-                )
-                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!leftDown) {
+                        SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
+                        SideModeText(
+                            f(sideDev), rotation, 160.dp,
+                            MaterialTheme.typography.displaySmall, FontWeight.Bold,
+                        )
+                        SideModeText(
+                            "Right edge down", rotation, 140.dp, MaterialTheme.typography.bodyLarge,
+                        )
+                        SideModeText(
+                            "Lean: ${f(t.lean, 2)}", rotation, 125.dp, MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
+                    if (leftDown) {
+                        SideModeText(
+                            "Lean: ${f(t.lean, 2)}", rotation, 125.dp, MaterialTheme.typography.bodyLarge,
+                        )
+                        SideModeText(
+                            "Left edge down", rotation, 140.dp, MaterialTheme.typography.bodyLarge,
+                        )
+                        SideModeText(
+                            f(sideDev), rotation, 160.dp,
+                            MaterialTheme.typography.displaySmall, FontWeight.Bold,
+                        )
+                        SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
+                    }
+                }
             }
             LevelMode.FLAT -> {
                 Text("Flat")
