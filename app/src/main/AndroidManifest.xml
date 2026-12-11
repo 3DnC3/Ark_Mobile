@@ -137,12 +137,12 @@
             android:name=".calculator.ToolsActivity"
             android:exported="false" />
 
-        <!-- Portrait-locked by design: level/inclination axes assume an upright phone. -->
+        <!-- No fixed orientation: the digital level switches portrait/landscape per mode.
+             configChanges keeps the sensor and selected tool alive across the switch. -->
         <activity
             android:name=".fieldgauge.FieldGaugeActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
-            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+            android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
             android:name=".map.MapViewerActivity"

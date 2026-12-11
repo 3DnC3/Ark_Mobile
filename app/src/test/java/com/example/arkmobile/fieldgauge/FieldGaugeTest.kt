@@ -37,9 +37,16 @@ class FieldGaugeTest {
         // Off-plumb on the side edge reports the deviation from on-edge.
         assertEquals(-10f, sideDeviation(leftDown.copy(plumb = -100f)), 1e-3f)
         assertEquals(5f, sideDeviation(rightDown.copy(plumb = 95f)), 1e-3f)
-        // Side-mode text rotates with the held side (+90 left edge down, -90 right edge down).
-        assertEquals(90f, sideTextRotation(leftDown), 1e-3f)
-        assertEquals(-90f, sideTextRotation(rightDown), 1e-3f)
+        // Side-mode presents landscape matched to the down edge:
+        // left edge down (top edge right) = reverse landscape; right edge down = landscape.
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            sideOrientation(leftDown),
+        )
+        assertEquals(
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            sideOrientation(rightDown),
+        )
     }
 
     @Test fun formatting() {

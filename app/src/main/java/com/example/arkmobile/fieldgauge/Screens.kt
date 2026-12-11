@@ -10,18 +10,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.LocalActivity
+import android.annotation.SuppressLint
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.*
@@ -39,24 +36,30 @@ fun levelMode(t: Tilt): LevelMode = when {
 /** Deviation from perfectly on-edge in Side mode (0° when the long edge is truly vertical). */
 fun sideDeviation(t: Tilt): Float = if (t.gx >= 0f) t.plumb + 90f else t.plumb - 90f
 
-/** Text rotation for Side mode so it reads upright with the phone held on its side. */
-fun sideTextRotation(t: Tilt): Float = if (t.gx >= 0f) 90f else -90f
+/** Landscape orientation matching the down edge (left edge down = top edge to the right). */
+fun sideOrientation(t: Tilt): Int =
+    if (t.gx >= 0f) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+    else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
-@Composable
-private fun SideModeText(
-    text: String, rotation: Float, boxHeight: Dp,
-    style: TextStyle, fontWeight: FontWeight? = null,
-) {
-    Box(Modifier.width(48.dp).height(boxHeight), contentAlignment = Alignment.Center) {
-        Text(text, Modifier.rotate(rotation), style = style, fontWeight = fontWeight, maxLines = 1)
-    }
-}
-
+@SuppressLint("SourceLockedOrientationActivity") // orientation is switched per level mode by design
 @Composable
 fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
     val t by s.tilt.collectAsState()
     val mode = levelMode(t)
     val sideDev = sideDeviation(t)
+    // Present a true landscape screen in Side mode; portrait for Flat/Vertical.
+    // The activity declares configChanges for orientation, so this neither
+    // recreates the activity nor loses the selected tool/sensor state.
+    val activity = LocalActivity.current
+    LaunchedEffect(mode, sideOrientation(t)) {
+        activity?.requestedOrientation = when (mode) {
+            LevelMode.SIDE -> sideOrientation(t)
+            else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+    }
     ToolScaffold("Digital level",
         "Lay the phone flat for the round bubble. Stand it upright on its bottom edge for vertical, or rest it on either long side edge for horizontal. Green = within 0.1°. Calibrate first for best accuracy.",
         log, onBack, {
@@ -73,41 +76,15 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                 Big(f(t.plumb))
             }
             LevelMode.SIDE -> {
-                // Layout is transposed for a sideways phone: in the held (flipped) view the
-                // text block ends up above the vial. Left edge down reads bottom-to-top in
-                // portrait coordinates, so the row order flips with the down edge.
-                val rotation = sideTextRotation(t)
-                val leftDown = t.gx >= 0f
-                val vialHeight = with(LocalDensity.current) {
-                    LocalWindowInfo.current.containerSize.height.toDp() * 0.7f
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (!leftDown) {
-                        SideModeText(
-                            "Horizontal", rotation, 130.dp,
-                            MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp),
-                        )
-                        VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
-                        SideModeText(
-                            f(sideDev), rotation, 160.dp,
-                            MaterialTheme.typography.displaySmall, FontWeight.Bold,
-                        )
-                    }
-                    if (leftDown) {
-                        SideModeText(
-                            f(sideDev), rotation, 160.dp,
-                            MaterialTheme.typography.displaySmall, FontWeight.Bold,
-                        )
-                        VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
-                        SideModeText(
-                            "Horizontal", rotation, 130.dp,
-                            MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp),
-                        )
-                    }
-                }
+                // Exactly the Vertical layout converted for a sideways phone, scaled up
+                // for the landscape screen: heading, full-width vial, tilt number below.
+                Text("Horizontal", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Vial(sideDev, 5f, abs(sideDev) < 0.1f, height = 72.dp)
+                Text(
+                    f(sideDev),
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             LevelMode.FLAT -> {
                 Text("Flat")

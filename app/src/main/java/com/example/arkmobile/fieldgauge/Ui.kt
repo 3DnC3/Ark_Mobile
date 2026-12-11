@@ -148,25 +148,11 @@ fun Bullseye(x: Float, y: Float, range: Float, ok: Boolean) {
     }
 }
 
-/** Vertical tube vial: the horizontal [Vial] turned 90°, bubble travels up/down. */
-@Composable
-fun VerticalVial(v: Float, range: Float, ok: Boolean, height: Dp = 240.dp) {
-    val line = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.width(56.dp).height(height)) {
-        val h = size.height; val w = size.width
-        drawRoundRect(line, style = Stroke(4f), cornerRadius = CornerRadius(w / 2))
-        drawLine(line, Offset(0f, h / 2 - w / 2), Offset(w, h / 2 - w / 2))
-        drawLine(line, Offset(0f, h / 2 + w / 2), Offset(w, h / 2 + w / 2))
-        val by = h / 2 + (v / range).coerceIn(-1f, 1f) * (h / 2 - w / 2)
-        drawCircle(if (ok) GREEN else AMBER, w * 0.38f, Offset(w / 2, by))
-    }
-}
-
 /** Tube vial for one axis. */
 @Composable
-fun Vial(v: Float, range: Float, ok: Boolean) {
+fun Vial(v: Float, range: Float, ok: Boolean, height: Dp = 56.dp) {
     val line = MaterialTheme.colorScheme.outline
-    Canvas(Modifier.fillMaxWidth().height(56.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(height)) {
         val h = size.height; val w = size.width
         drawRoundRect(line, style = Stroke(4f), cornerRadius = CornerRadius(h / 2))
         drawLine(line, Offset(w / 2 - h / 2, 0f), Offset(w / 2 - h / 2, h))
