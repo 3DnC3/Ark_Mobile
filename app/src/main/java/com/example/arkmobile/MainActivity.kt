@@ -112,6 +112,11 @@ class MainActivity : AppCompatActivity() {
         recyclerView.addItemDecoration(tileSpacing)
         recyclerView.itemAnimator = null
 
+        // The ARK header mark opens the Bible.
+        findViewById<ImageView>(R.id.iv_header_banner).setOnClickListener {
+            startActivity(com.example.arkmobile.bible.BibleActivity.createIntent(this, isRedFilterActive))
+        }
+
         val root = findViewById<View>(R.id.root_scroll_view)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())

@@ -129,6 +129,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".bible.BibleActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".calculator.ToolsActivity"
             android:exported="false" />
 
