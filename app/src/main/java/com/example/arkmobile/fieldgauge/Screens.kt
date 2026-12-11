@@ -54,7 +54,7 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
             }
             LevelMode.SIDE -> {
                 Text("Horizontal")
-                Vial(sideDev, 5f, abs(sideDev) < 0.1f)
+                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f)
                 Big(f(sideDev))
                 Text(if (t.gx >= 0f) "Left edge down" else "Right edge down")
                 Text("Lean: ${f(t.lean, 2)}")
