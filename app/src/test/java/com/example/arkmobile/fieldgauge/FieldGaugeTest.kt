@@ -38,13 +38,13 @@ class FieldGaugeTest {
         assertEquals(-10f, sideDeviation(leftDown.copy(plumb = -100f)), 1e-3f)
         assertEquals(5f, sideDeviation(rightDown.copy(plumb = 95f)), 1e-3f)
         // Side-mode presents landscape matched to the down edge:
-        // left edge down (top edge right) = reverse landscape; right edge down = landscape.
+        // left edge down (top edge right) = landscape; right edge down = reverse landscape.
         assertEquals(
-            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
             sideOrientation(leftDown),
         )
         assertEquals(
-            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
             sideOrientation(rightDown),
         )
     }

@@ -38,8 +38,8 @@ fun sideDeviation(t: Tilt): Float = if (t.gx >= 0f) t.plumb + 90f else t.plumb -
 
 /** Landscape orientation matching the down edge (left edge down = top edge to the right). */
 fun sideOrientation(t: Tilt): Int =
-    if (t.gx >= 0f) ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-    else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    if (t.gx >= 0f) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    else ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
 
 @SuppressLint("SourceLockedOrientationActivity") // orientation is switched per level mode by design
 @Composable
