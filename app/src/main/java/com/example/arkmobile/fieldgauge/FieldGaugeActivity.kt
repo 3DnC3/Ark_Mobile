@@ -37,8 +37,8 @@ import com.example.arkmobile.SettingsManager
 enum class Tool(val title: String) {
     LEVEL("Digital level"), INCLINE("Inclinometer & slope"), ANGLE("Angle finder"),
     RELATIVE("Relative angle"), ALIGN("Alignment check"), VEHICLE("Pitch & roll / vehicle"),
-    PLUMB("Plumb line"), FLAT("Surface flatness"), HEIGHT("Height & distance"),
-    TRIPOD("Tripod / mast leveling"), LOG("Measurement log"), CALIBRATE("Calibrate")
+    PLUMB("Plumb line"), HEIGHT("Height & distance"),
+    LOG("Measurement log"), CALIBRATE("Calibrate")
 }
 
 class FieldGaugeActivity : ComponentActivity() {
@@ -135,9 +135,7 @@ fun FieldGaugeApp(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
         Tool.ANGLE, Tool.RELATIVE, Tool.ALIGN -> CompareScreen(t, s, log, back)
         Tool.VEHICLE -> VehicleScreen(s, log, back)
         Tool.PLUMB -> PlumbScreen(s, log, back)
-        Tool.FLAT -> FlatnessScreen(s, log, back)
         Tool.HEIGHT -> HeightScreen(s, log, back)
-        Tool.TRIPOD -> TripodScreen(s, log, back)
         Tool.LOG -> LogScreen(log, back)
         Tool.CALIBRATE -> CalibrateScreen(s, back)
     }

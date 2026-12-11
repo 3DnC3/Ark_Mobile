@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -16,7 +15,6 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import android.os.Vibrator
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -225,56 +223,6 @@ fun PlumbScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
     }
 }
 
-// ---------- Surface flatness ----------
-@Composable
-fun FlatnessScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
-    // Points kept in an encoded saveable string so they survive rotation.
-    var ptsEncoded by rememberSaveable { mutableStateOf("") }
-    val pts = remember(ptsEncoded) {
-        mutableStateListOf<Tilt>().apply {
-            if (ptsEncoded.isNotEmpty()) ptsEncoded.split(";").forEach { entry ->
-                val parts = entry.split(",")
-                val p = parts.getOrNull(0)?.toFloatOrNull()
-                val r = parts.getOrNull(1)?.toFloatOrNull()
-                if (p != null && r != null) add(Tilt(pitch = p, roll = r))
-            }
-        }
-    }
-    fun addPoint(t: Tilt) {
-        pts.add(t)
-        ptsEncoded = pts.joinToString(";") { "${it.pitch},${it.roll}" }
-    }
-    fun clearPoints() {
-        pts.clear()
-        ptsEncoded = ""
-    }
-    val tols = listOf(0.1f, 0.25f, 0.5f, 1f)
-    var ti by rememberSaveable { mutableIntStateOf(1) }
-    val tol = tols[ti]
-    val enough = pts.size >= 2
-    val sp = if (enough) pts.maxOf { it.pitch } - pts.minOf { it.pitch } else 0f
-    val sr = if (enough) pts.maxOf { it.roll } - pts.minOf { it.roll } else 0f
-    val mp = if (enough) pts.map { it.pitch }.average().toFloat() else 0f
-    val mr = if (enough) pts.map { it.roll }.average().toFloat() else 0f
-    val flat = sp <= tol && sr <= tol
-    ToolScaffold("Surface flatness",
-        "Keep the phone pointing the same way. Place it at a point, tap Add point, move to the next spot and repeat (corners + middle works well). Points in red differ most from the average.",
-        log, onBack, { "${pts.size} points, spread pitch ${f(sp, 2)}, roll ${f(sr, 2)}, ${if (flat) "flat" else "uneven"} at ${tol}°" }) {
-        Text("Tolerance")
-        Chips(tols.map { "$it°" }, ti) { ti = it }
-        CaptureButton("Add point ${pts.size + 1}", s, FLAT_AXES) { addPoint(it) }
-        pts.forEachIndexed { i, p ->
-            val bad = enough && (abs(p.pitch - mp) > tol / 2 || abs(p.roll - mr) > tol / 2)
-            Text("Point ${i + 1}: pitch ${f(p.pitch, 2)}, roll ${f(p.roll, 2)}", color = if (bad) RED else Color.Unspecified)
-        }
-        if (enough) {
-            Big(if (flat) "FLAT" else "UNEVEN", if (flat) GREEN else RED)
-            Text("Spread: pitch ${f(sp, 2)}, roll ${f(sr, 2)}")
-        }
-        if (pts.isNotEmpty()) OutlinedButton(onClick = { clearPoints() }) { Text("Clear points") }
-    }
-}
-
 // ---------- Height & distance ----------
 @Composable
 fun HeightScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
@@ -370,32 +318,6 @@ private fun CameraSightPreview(modifier: Modifier = Modifier) {
             drawLine(AMBER, Offset(cx, cy - 44f), Offset(cx, cy + 44f), strokeWidth = 6f)
             drawCircle(AMBER, radius = 30f, center = Offset(cx, cy), style = Stroke(6f))
         }
-    }
-}
-
-// ---------- Tripod / antenna mast ----------
-@Composable
-fun TripodScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
-    val ctx = LocalContext.current
-    val t by s.tilt.collectAsState()
-    val tols = listOf(0.1f, 0.25f, 0.5f, 1f)
-    var ti by rememberSaveable { mutableIntStateOf(2) }
-    val tol = tols[ti]
-    val mast = t.total > 45f
-    val x = if (mast) t.plumb else t.roll
-    val y = if (mast) t.lean else t.pitch
-    val ok = abs(x) < tol && abs(y) < tol
-    LaunchedEffect(ok) {
-        if (ok) ctx.getSystemService(Vibrator::class.java)
-            ?.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE))
-    }
-    ToolScaffold("Tripod / mast leveling",
-        "Tripod: lay the phone on the head or mounting plate. Antenna mast: strap or hold the back of the phone flat against the mast (switches to mast mode automatically). Adjust legs or guy lines until the dot is centred — the phone buzzes when within tolerance.",
-        log, onBack, { "${if (mast) "Mast" else "Tripod"}: ${f(x, 2)} / ${f(y, 2)}" }) {
-        Text(if (mast) "Mast (vertical) mode" else "Tripod (flat) mode")
-        Chips(tols.map { "±$it°" }, ti) { ti = it }
-        Bullseye(x, y, 5f, ok)
-        Big(if (ok) "LEVEL ✓" else "${f(x)}  ${f(y)}", if (ok) GREEN else Color.Unspecified)
     }
 }
 
