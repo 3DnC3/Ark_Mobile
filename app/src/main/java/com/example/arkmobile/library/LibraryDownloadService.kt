@@ -156,7 +156,12 @@ class LibraryDownloadService : Service() {
             }
             is TransferResult.Failure -> {
                 if (!result.resumable) placed.partial.delete()
-                finishFailure(result.message, deletePartial = null)
+                val message = if (result.resumable && placed.partial.length() > 0L) {
+                    "${result.message} Tap Download again to resume."
+                } else {
+                    result.message
+                }
+                finishFailure(message, deletePartial = null)
             }
         }
     }

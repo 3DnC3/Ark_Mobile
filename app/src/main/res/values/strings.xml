@@ -365,7 +365,8 @@
     <string name="download_size_unknown">Size unknown</string>
     <string name="download_zim_note">ZIM files are stored in the library and open in the app.</string>
     <string name="download_already_saved">This file is already in the library and will not be overwritten.</string>
-    <string name="download_resume_note">An unfinished download is on the device. Starting it again resumes the file.</string>
+    <string name="download_resume">Resume download</string>
+    <string name="download_resume_format">Unfinished download on this device: %1$s of %2$s. Starting it again resumes the file.</string>
     <string name="download_no_direct_url">This item did not include a direct file address.</string>
     <string name="download_notification_title">Library download</string>
     <string name="download_notification_channel">Library downloads</string>
@@ -455,6 +456,7 @@
     <string name="map_download_button">Download</string>
     <string name="map_download_title">Download a state map</string>
     <string name="map_download_confirm">Download the offline map for %1$s from Protomaps?\n\nRoads, rail, buildings, and water are saved on this phone. The file is an extract of the daily OpenStreetMap build at build.protomaps.com. Place names load when the phone is online.</string>
+    <string name="map_download_resume_confirm">Resume the unfinished download of %1$s? %2$s is already downloaded and will be reused.</string>
     <string name="map_download_saved">%1$s is already saved. Opening it.</string>
     <string name="map_download_running">A map download is already running.</string>
     <string name="map_download_progress">%1$s · %2$s</string>

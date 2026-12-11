@@ -132,6 +132,37 @@ class PmTilesTest {
     }
 
     @Test
+    fun resumeManifestRoundTrips() {
+        val bounds = LonLatBounds(-75.0, 39.0, -74.0, 40.0)
+        val ranges = listOf(ProtomapsTransfer.ByteRange(0L, 100L), ProtomapsTransfer.ByteRange(1000L, 50L))
+        val json = ProtomapsTransfer.buildManifestJson(
+            "https://build.protomaps.com/20261205.pmtiles", bounds, ranges, listOf(100L, 10L),
+        )
+        val parsed = ProtomapsTransfer.parseManifest(json)
+        assertEquals("https://build.protomaps.com/20261205.pmtiles", parsed?.url)
+        assertEquals(bounds, parsed?.bounds)
+        assertEquals(ranges, parsed?.ranges)
+        assertEquals(listOf(100L, 10L), parsed?.haves)
+    }
+
+    @Test
+    fun resumedHavesRefineFromCacheLength() {
+        val bounds = LonLatBounds(-75.0, 39.0, -74.0, 40.0)
+        val url = "https://build.protomaps.com/20261205.pmtiles"
+        val ranges = listOf(ProtomapsTransfer.ByteRange(0L, 100L), ProtomapsTransfer.ByteRange(1000L, 100L))
+        val manifest = ProtomapsTransfer.ResumeManifest(url, bounds, ranges, listOf(100L, 10L))
+        // Cache holds 10 bytes more than the manifest recorded for the partial range.
+        assertEquals(listOf(100L, 20L), ProtomapsTransfer.resumedHaves(manifest, url, bounds, ranges, 120L))
+        assertEquals(listOf(100L, 100L), ProtomapsTransfer.resumedHaves(manifest, url, bounds, ranges, 250L))
+        // A new daily build or different bounds invalidate the cache.
+        assertEquals(null, ProtomapsTransfer.resumedHaves(manifest, "https://build.protomaps.com/20261206.pmtiles", bounds, ranges, 250L))
+        assertEquals(null, ProtomapsTransfer.resumedHaves(manifest, url, bounds.copy(west = -76.0), ranges, 250L))
+        // Later data after a partial range cannot come from a sequential download.
+        val corrupt = manifest.copy(haves = listOf(50L, 10L))
+        assertEquals(null, ProtomapsTransfer.resumedHaves(corrupt, url, bounds, ranges, 250L))
+    }
+
+    @Test
     fun archiveNameUsesTheNewestDailyBuild() {
         val listing = """[{"key":"20230918.pmtiles"},{"key":"20261202.pmtiles"},{"key":"20261205.pmtiles"}]"""
         assertEquals("20261205.pmtiles", ProtomapsTransfer.latestArchiveName(listing))

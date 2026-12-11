@@ -1,5 +1,7 @@
 package com.example.arkmobile.map
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -79,20 +81,88 @@ internal object ProtomapsTransfer {
         val downloadBytes = ranges.sumOf { it.length }
         if (downloadBytes > MAX_DOWNLOAD_BYTES) error("This state map is larger than Ark will download.")
         val cache = File(destination.parentFile, destination.name + ".tiles")
+        val manifestFile = File(destination.parentFile, destination.name + ".tiles.manifest.json")
         val partial = File(destination.parentFile, destination.name + ".partial")
-        cache.delete()
         partial.delete()
+        // Resume state: ranges are downloaded sequentially into the cache, so each
+        // range's cache offset is the cumulative length of the ranges before it.
+        // A sidecar manifest records per-range completed bytes; the cache length
+        // itself refines the in-progress range after a crash between persists.
+        val tempStarts = LongArray(ranges.size)
+        run {
+            var acc = 0L
+            ranges.forEachIndexed { index, range ->
+                tempStarts[index] = acc
+                acc += range.length
+            }
+        }
+        val resumedManifest = if (manifestFile.isFile && cache.isFile) {
+            parseManifest(runCatching { manifestFile.readText() }.getOrNull().orEmpty())
+        } else {
+            null
+        }
+        val resumedHaves = resumedManifest?.let {
+            resumedHaves(it, url, bounds, ranges, cache.length())
+        }
+        if (resumedHaves == null) {
+            cache.delete()
+            manifestFile.delete()
+        }
+        val haves = LongArray(ranges.size) { resumedHaves?.getOrNull(it) ?: 0L }
+        fun persistManifest() {
+            val tmp = File(destination.parentFile, destination.name + ".tiles.manifest.json.tmp")
+            tmp.writeText(buildManifestJson(url, bounds, ranges, haves.toList()))
+            if (!tmp.renameTo(manifestFile)) {
+                manifestFile.delete()
+                tmp.renameTo(manifestFile)
+            }
+        }
+        if (resumedHaves == null) persistManifest()
+        var written = haves.sum()
+        var lastPersistWritten = written
+        if (written > 0L) onProgress("Downloading", written, downloadBytes)
         val segments = ArrayList<Segment>(ranges.size)
         RandomAccessFile(cache, "rw").use { temp ->
-            var written = 0L
-            for (range in ranges) {
+            temp.setLength(written)
+            for ((index, range) in ranges.withIndex()) {
                 if (cancelled()) error("The map download was stopped.")
-                val tempStart = temp.filePointer
-                streamRange(url, range.start, range.length, temp, cancelled) { chunk ->
-                    written += chunk
-                    onProgress("Downloading", written, downloadBytes)
+                val tempStart = tempStarts[index]
+                var have = haves[index]
+                if (have >= range.length) {
+                    segments += Segment(range.start, tempStart, range.length)
+                    continue
+                }
+                temp.seek(tempStart + have)
+                var restarted = false
+                while (true) {
+                    try {
+                        streamRange(url, range.start + have, range.length - have, temp, cancelled, have) { chunk ->
+                            have += chunk
+                            haves[index] = have
+                            written += chunk
+                            onProgress("Downloading", written, downloadBytes)
+                            if (written - lastPersistWritten >= 4L * 1024L * 1024L) {
+                                lastPersistWritten = written
+                                persistManifest()
+                            }
+                        }
+                        break
+                    } catch (ignored: RangeIgnoredException) {
+                        // Server ignored the Range header: restart this one range.
+                        if (restarted) throw ignored
+                        restarted = true
+                        written -= have
+                        have = 0L
+                        haves[index] = 0L
+                        temp.seek(tempStart)
+                        persistManifest()
+                        lastPersistWritten = written
+                        onProgress("Downloading", written, downloadBytes)
+                    }
                 }
                 segments += Segment(range.start, tempStart, range.length)
+                persistManifest()
+                lastPersistWritten = written
             }
             segments.sortBy { it.sourceStart }
             onProgress("Saving the map", 0L, stored)
@@ -114,6 +184,7 @@ internal object ProtomapsTransfer {
             partial.delete()
         }
         cache.delete()
+        manifestFile.delete()
         if (!destination.isFile || destination.length() <= PmTiles.HEADER_BYTES) {
             destination.delete()
             error("The map file was not saved.")
@@ -146,6 +217,107 @@ internal object ProtomapsTransfer {
         return out
     }
 
+    internal data class ResumeManifest(
+        val url: String,
+        val bounds: LonLatBounds,
+        val ranges: List<ByteRange>,
+        val haves: List<Long>,
+    )
+
+    internal fun buildManifestJson(
+        url: String,
+        bounds: LonLatBounds,
+        ranges: List<ByteRange>,
+        haves: List<Long>,
+    ): String {
+        val rangeArray = JSONArray()
+        ranges.forEachIndexed { index, range ->
+            rangeArray.put(
+                JSONObject()
+                    .put("s", range.start)
+                    .put("l", range.length)
+                    .put("h", haves.getOrElse(index) { 0L }),
+            )
+        }
+        return JSONObject()
+            .put("url", url)
+            .put("west", bounds.west)
+            .put("south", bounds.south)
+            .put("east", bounds.east)
+            .put("north", bounds.north)
+            .put("ranges", rangeArray)
+            .toString()
+    }
+
+    internal fun parseManifest(text: String): ResumeManifest? = runCatching {
+        val root = JSONObject(text)
+        val array = root.getJSONArray("ranges")
+        val ranges = mutableListOf<ByteRange>()
+        val haves = mutableListOf<Long>()
+        for (i in 0 until array.length()) {
+            val entry = array.getJSONObject(i)
+            ranges += ByteRange(entry.getLong("s"), entry.getLong("l"))
+            haves += entry.getLong("h")
+        }
+        ResumeManifest(
+            url = root.getString("url"),
+            bounds = LonLatBounds(
+                west = root.getDouble("west"),
+                south = root.getDouble("south"),
+                east = root.getDouble("east"),
+                north = root.getDouble("north"),
+            ),
+            ranges = ranges,
+            haves = haves,
+        )
+    }.getOrNull()
+
+    /**
+     * Per-range completed bytes reusable from an interrupted download, or null
+     * when the manifest cannot describe the current request/cache. The cache
+     * length refines the in-progress range beyond the last persisted value,
+     * because ranges are written sequentially.
+     */
+    internal fun resumedHaves(
+        manifest: ResumeManifest,
+        url: String,
+        bounds: LonLatBounds,
+        ranges: List<ByteRange>,
+        cacheLength: Long,
+    ): List<Long>? {
+        if (manifest.url != url || manifest.bounds != bounds || manifest.ranges != ranges) return null
+        if (manifest.haves.size != ranges.size || cacheLength < 0L) return null
+        // Manifest writes are sequential: a partial range may not follow later data.
+        var seenPartial = false
+        for (index in ranges.indices) {
+            if (seenPartial && manifest.haves[index] > 0L) return null
+            if (manifest.haves[index] < ranges[index].length) seenPartial = true
+        }
+        val haves = LongArray(ranges.size)
+        var offset = 0L
+        for (index in ranges.indices) {
+            val range = ranges[index]
+            val recorded = manifest.haves[index].coerceIn(0L, range.length)
+            val available = (cacheLength - offset).coerceIn(0L, range.length)
+            // Cache shorter than bytes the manifest insists are complete: unusable.
+            if (recorded == range.length && available < range.length) return null
+            haves[index] = available
+            offset += range.length
+        }
+        return haves.toList()
+    }
+
+    /** Bytes of an interrupted extract still reusable for [destination], or 0. */
+    fun resumableWritten(destination: File): Long {
+        val parent = destination.parentFile ?: return 0L
+        val manifestFile = File(parent, destination.name + ".tiles.manifest.json")
+        val cache = File(parent, destination.name + ".tiles")
+        if (!manifestFile.isFile || !cache.isFile) return 0L
+        val manifest = parseManifest(runCatching { manifestFile.readText() }.getOrNull().orEmpty()) ?: return 0L
+        return resumedHaves(manifest, manifest.url, manifest.bounds, manifest.ranges, cache.length())
+            ?.sum() ?: 0L
+    }
+
     private fun readCached(temp: RandomAccessFile, segments: List<Segment>, source: Long, length: Int): ByteArray {
         var low = 0
         var high = segments.lastIndex
@@ -168,19 +340,30 @@ internal object ProtomapsTransfer {
         return bytes
     }
 
+    private class RangeIgnoredException : Exception("The map server ignored the byte range.")
+
     private fun streamRange(
         url: String,
         start: Long,
         length: Long,
         temp: RandomAccessFile,
         cancelled: () -> Boolean,
+        resumeOffset: Long = 0L,
         onBytes: (Long) -> Unit,
     ) {
         val conn = open(url, "bytes=$start-${start + length - 1}")
         try {
             val code = conn.responseCode
             if (code != 206 && code != 200) error("The map server returned HTTP $code.")
+            if (code == 206 && resumeOffset > 0L) {
+                val returnedStart = conn.getHeaderField("Content-Range")
+                    ?.substringAfter("bytes ", "")?.substringBefore('-')?.toLongOrNull()
+                if (returnedStart != null && returnedStart != start) {
+                    error("The map server returned an unexpected byte range.")
+                }
+            }
             if (code == 200 && conn.contentLengthLong > length + 1024L) {
+                if (resumeOffset > 0L) throw RangeIgnoredException()
                 error("The map server did not return a byte range.")
             }
             conn.inputStream.use { input ->

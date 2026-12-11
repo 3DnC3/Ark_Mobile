@@ -551,7 +551,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), fileName, "zim")
             val extra = when {
                 placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
-                placed?.partial?.exists() == true -> getString(R.string.download_resume_note)
+                placed?.partial?.exists() == true -> resumeText(placed.partial.length(), entry.sizeBytes)
                 else -> getString(R.string.download_zim_note)
             }
 
@@ -591,10 +591,10 @@ class DownloadCenterActivity : AppCompatActivity() {
         val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), file.name, extension)
         val extra = when {
             !LibraryPaths.canStore(extension) -> LibraryPaths.SUPPORTED_SUMMARY
+            placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
+            placed?.partial?.exists() == true -> resumeText(placed.partial.length(), file.sizeBytes)
             extension.equals("zim", true) -> getString(R.string.download_zim_note)
             extension.equals("doc", true) -> getString(R.string.download_doc_note)
-            placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
-            placed?.partial?.exists() == true -> getString(R.string.download_resume_note)
             else -> ""
         }
         val extensionLabel = LibraryPaths.normalizeExtension(extension).trimStart('.').uppercase()
@@ -639,7 +639,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun updateDownloadButton(running: Boolean) {
-        val btn = findViewById<View>(R.id.btn_download)
+        val btn = findViewById<MaterialButton>(R.id.btn_download)
         if (currentMode == ProviderMode.KIWIX_CATALOG) {
             btn.isEnabled = selectedKiwixEntry != null && !running
         } else {
@@ -648,6 +648,42 @@ class DownloadCenterActivity : AppCompatActivity() {
             val ready = archiveItem != null && file != null && LibraryPaths.canStore(extension) && !running
             btn.isEnabled = ready
         }
+        btn.text = if (!running && selectedPartialBytes() > 0L) {
+            getString(R.string.download_resume)
+        } else {
+            getString(R.string.download_start)
+        }
+    }
+
+    private fun selectedPartialBytes(): Long {
+        val placed = when (currentMode) {
+            ProviderMode.KIWIX_CATALOG -> selectedKiwixEntry?.let { entry ->
+                LibraryPaths.place(
+                    storage.libraryDir, selectedCategory(),
+                    entry.downloadUrl.substringAfterLast('/'), "zim",
+                )
+            }
+            ProviderMode.INTERNET_ARCHIVE -> selectedFile?.let { file ->
+                LibraryPaths.place(
+                    storage.libraryDir, selectedCategory(), file.name,
+                    file.name.substringAfterLast('.', ""),
+                )
+            }
+        }
+        return placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
+    }
+
+    private fun resumeText(partialBytes: Long, totalBytes: Long): String {
+        val total = if (totalBytes > 0L) {
+            LibraryDownloadService.formatBytes(totalBytes)
+        } else {
+            getString(R.string.download_size_unknown)
+        }
+        return getString(
+            R.string.download_resume_format,
+            LibraryDownloadService.formatBytes(partialBytes),
+            total,
+        )
     }
 
     private fun beginDownload() {

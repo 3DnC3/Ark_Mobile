@@ -37,8 +37,14 @@ object ArchiveTransfer {
         }
         try {
             val code = connection.responseCode
-            if (code == 416 && expectedBytes != null && expectedBytes == already && already > 0L) {
-                return finish(partial, expectedBytes, extension)
+            if (code == 416 && already > 0L) {
+                // 416 Range Not Satisfiable: if the partial already holds the whole
+                // file (per the expected size or the Content-Range total), it is done.
+                val completeSize = expectedBytes?.takeIf { it == already }
+                    ?: rangeTotal(connection.getHeaderField("Content-Range"))?.takeIf { it == already }
+                if (completeSize != null) {
+                    return finish(partial, completeSize, extension)
+                }
             }
             if (code !in 200..299) {
                 return TransferResult.Failure("The server returned HTTP $code.", resumable = already > 0L)

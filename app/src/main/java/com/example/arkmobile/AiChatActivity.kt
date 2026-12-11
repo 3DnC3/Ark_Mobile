@@ -462,7 +462,11 @@ class AiChatActivity : AppCompatActivity() {
             }
             else -> {
                 btnDownload.isEnabled = !busy
-                btnDownload.text = getString(R.string.btn_download_model)
+                val hasPartial = File(storageManager.modelsDir, "${selected.modelFileName}.partial")
+                    .let { it.isFile && it.length() > 0L }
+                btnDownload.text = getString(
+                    if (hasPartial) R.string.download_resume else R.string.btn_download_model,
+                )
             }
         }
 
@@ -513,7 +517,12 @@ class AiChatActivity : AppCompatActivity() {
             var connection: HttpURLConnection? = null
             try {
                 if (!modelsDir.exists()) modelsDir.mkdirs()
-                if (partialFile.exists()) partialFile.delete()
+                var already = if (partialFile.isFile) partialFile.length() else 0L
+                if (already > 0L && tier.expectedSizeBytes > 0L && already > tier.expectedSizeBytes) {
+                    // Oversize partial cannot belong to this model; start clean.
+                    partialFile.delete()
+                    already = 0L
+                }
 
                 var currentUrl = tier.downloadUrl
                 var responseCode: Int
@@ -524,9 +533,10 @@ class AiChatActivity : AppCompatActivity() {
                     val url = URL(currentUrl)
                     val conn = (url.openConnection() as HttpURLConnection).apply {
                         connectTimeout = 20_000
-                        readTimeout = 30_000
+                        readTimeout = 60_000
                         requestMethod = "GET"
                         setRequestProperty("User-Agent", "ArkMobile/1.0")
+                        if (already > 0L) setRequestProperty("Range", "bytes=$already-")
                         instanceFollowRedirects = false
                     }
                     responseCode = conn.responseCode
@@ -543,17 +553,40 @@ class AiChatActivity : AppCompatActivity() {
                     break
                 }
 
-                if (responseCode !in 200..299) {
+                val rangeTotal = connection.getHeaderField("Content-Range")
+                    ?.substringAfter('/', "")?.trim()?.toLongOrNull()
+                val alreadyComplete = responseCode == 416 && already > 0L &&
+                    (already == tier.expectedSizeBytes || rangeTotal == already)
+                if (responseCode == 416 && !alreadyComplete) {
+                    // The partial is longer than the server's file: stale, remove it.
+                    partialFile.delete()
+                    error("Server returned HTTP 416 for the partial download; the partial file was removed.")
+                }
+                if (!alreadyComplete && responseCode !in 200..299) {
                     error("Server returned HTTP $responseCode")
+                }
+                val append = responseCode == 206
+                if (append) {
+                    val start = connection.getHeaderField("Content-Range")
+                        ?.substringAfter("bytes ", "")?.substringBefore("-")?.toLongOrNull()
+                    if (start != null && start != already) {
+                        partialFile.delete()
+                        error("The unfinished model file does not match the server; the partial file was removed.")
+                    }
                 }
 
                 val activeConnection = connection
                 val contentLength = activeConnection.contentLengthLong
-                val totalBytes = contentLength.takeIf { it > 0L } ?: tier.expectedSizeBytes
-                var bytesWritten = 0L
+                val totalBytes = when {
+                    append && contentLength > 0L -> already + contentLength
+                    contentLength > 0L -> contentLength
+                    else -> tier.expectedSizeBytes
+                }
+                var bytesWritten = if (alreadyComplete || append) already else 0L
 
+                if (!alreadyComplete) {
                 activeConnection.inputStream.use { input ->
-                    FileOutputStream(partialFile).use { output ->
+                    FileOutputStream(partialFile, append).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var lastUpdate = SystemClock.elapsedRealtime()
 
@@ -584,15 +617,13 @@ class AiChatActivity : AppCompatActivity() {
                         output.flush()
                     }
                 }
+                }
 
                 if (bytesWritten <= 0L) {
                     error("Downloaded file was empty")
                 }
-                if (contentLength > 0L && bytesWritten != contentLength) {
-                    error("Incomplete download ($bytesWritten / $contentLength bytes)")
-                }
-                if (contentLength <= 0L && tier.expectedSizeBytes > 0L && bytesWritten != tier.expectedSizeBytes) {
-                    error("Unexpected file size ($bytesWritten / ${tier.expectedSizeBytes} bytes)")
+                if (totalBytes > 0L && bytesWritten != totalBytes) {
+                    error("Incomplete download ($bytesWritten / $totalBytes bytes)")
                 }
 
                 if (targetFile.exists() && !targetFile.delete()) {
@@ -610,14 +641,20 @@ class AiChatActivity : AppCompatActivity() {
                     updateModelControls()
                 }
             } catch (_: CancellationException) {
-                if (partialFile.exists()) partialFile.delete()
+                // Keep the partial file: the download can be resumed from here.
                 withContext(Dispatchers.Main) {
                     progressBar.visibility = View.GONE
                     tvProgress.text = getString(R.string.ai_download_cancelled)
                     updateModelControls()
                 }
             } catch (e: Exception) {
-                if (partialFile.exists()) partialFile.delete()
+                // Keep a partial shorter than the full model so it can resume;
+                // an oversize partial is stale/corrupt and would never match.
+                if (partialFile.isFile && tier.expectedSizeBytes > 0L &&
+                    partialFile.length() > tier.expectedSizeBytes
+                ) {
+                    partialFile.delete()
+                }
                 withContext(Dispatchers.Main) {
                     progressBar.visibility = View.GONE
                     tvProgress.text = getString(R.string.ai_download_failed, e.message.orEmpty())

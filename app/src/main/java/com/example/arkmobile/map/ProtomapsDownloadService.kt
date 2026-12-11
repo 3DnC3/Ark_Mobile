@@ -160,10 +160,22 @@ class ProtomapsDownloadService : Service() {
         } catch (error: Exception) {
             Timber.tag(TAG).w(error, "Map download failed")
             File(maps, "$fileName.partial").delete()
-            File(maps, "$fileName.tiles").delete()
+            if (cancelRequested) {
+                // Explicit cancel abandons the download, including its resume cache.
+                File(maps, "$fileName.tiles").delete()
+                File(maps, "$fileName.tiles.manifest.json").delete()
+            }
+            // Otherwise the .tiles cache + manifest stay in place so a later
+            // tap on Download resumes instead of starting over.
             if (destination.length() <= PmTiles.HEADER_BYTES) destination.delete()
-            ProtomapsDownloads.failed(error.message ?: "The map download failed.")
-            notifyDone(error.message ?: "The map download failed")
+            val baseMessage = error.message ?: "The map download failed."
+            val message = if (!cancelRequested && ProtomapsTransfer.resumableWritten(destination) > 0L) {
+                "$baseMessage Tap download again to resume."
+            } else {
+                baseMessage
+            }
+            ProtomapsDownloads.failed(message)
+            notifyDone(message)
             return
         }
         ProtomapsDownloads.ready(saved)
@@ -218,7 +230,12 @@ class ProtomapsDownloadService : Service() {
         private const val EXTRA_NORTH = "north"
 
         fun start(context: Context, region: MapRegion) {
-            val (west, south, east, north) = region.bounds
+            // BoundingBoxData components are (minLatitude, maxLatitude, minLongitude,
+            // maxLongitude); map them to LonLatBounds order explicitly.
+            val west = region.bounds.minLongitude
+            val south = region.bounds.minLatitude
+            val east = region.bounds.maxLongitude
+            val north = region.bounds.maxLatitude
             val intent = Intent(context, ProtomapsDownloadService::class.java)
                 .putExtra(EXTRA_REGION, region.id)
                 .putExtra(EXTRA_TITLE, region.name)

@@ -294,6 +294,31 @@ class ArchiveLibraryTest {
     }
 
     @Test
+    fun resumeWhenPartialAlreadyCompleteSucceedsOn416() {
+        val root = tempDir()
+        val partial = File(root, "note.pdf.partial")
+        val full = ByteArray(32) { index -> if (index < 8) "%PDF-1.4"[index].code.toByte() else 'C'.code.toByte() }
+        partial.writeBytes(full)
+        ScriptServer { headers ->
+            assertEquals("bytes=32-", headers["range"])
+            val head = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */32\r\nConnection: close\r\n\r\n"
+            head.toByteArray(StandardCharsets.US_ASCII)
+        }.use { server ->
+            // No expected size from metadata: the 416 total alone proves completion.
+            val result = ArchiveTransfer.download(
+                url = server.url,
+                partial = partial,
+                expectedBytes = null,
+                extension = "pdf",
+                onProgress = { _, _ -> },
+                cancelled = { false },
+            )
+            assertTrue(result.toString(), result is TransferResult.Success)
+            assertEquals(32, partial.length().toInt())
+        }
+    }
+
+    @Test
     fun liveArchivePdfDownloadsAndUpdatesACopyOfTheCatalog() {
         assumeTrue(System.getenv("ARK_LIVE_ARCHIVE") == "1")
         val item = InternetArchive.fetchItem("a-tour-of-the-world")

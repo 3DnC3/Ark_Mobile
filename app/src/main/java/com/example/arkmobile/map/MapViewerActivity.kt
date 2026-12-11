@@ -427,9 +427,19 @@ class MapViewerActivity : AppCompatActivity() {
             showDetails(getString(R.string.map_download_running))
             return
         }
+        val resumableBytes = file?.let { ProtomapsTransfer.resumableWritten(it) } ?: 0L
         val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
             .setTitle(region.name)
-            .setMessage(getString(R.string.map_download_confirm, region.name))
+            .setMessage(
+                if (resumableBytes > 0L) {
+                    getString(
+                        R.string.map_download_resume_confirm, region.name,
+                        LibraryDownloadService.formatBytes(resumableBytes),
+                    )
+                } else {
+                    getString(R.string.map_download_confirm, region.name)
+                },
+            )
             .setPositiveButton(R.string.map_region_download) { _, _ ->
                 ProtomapsDownloadService.start(this, region)
                 showDetails(getString(R.string.map_region_download_started, region.name))
