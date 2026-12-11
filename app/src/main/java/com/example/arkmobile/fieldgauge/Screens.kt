@@ -21,6 +21,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.*
@@ -85,19 +86,26 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (!leftDown) {
-                        SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
+                        SideModeText(
+                            "Horizontal", rotation, 130.dp,
+                            MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp),
+                        )
+                        VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
                         SideModeText(
                             f(sideDev), rotation, 160.dp,
                             MaterialTheme.typography.displaySmall, FontWeight.Bold,
                         )
                     }
-                    VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
                     if (leftDown) {
                         SideModeText(
                             f(sideDev), rotation, 160.dp,
                             MaterialTheme.typography.displaySmall, FontWeight.Bold,
                         )
-                        SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
+                        VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
+                        SideModeText(
+                            "Horizontal", rotation, 130.dp,
+                            MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp),
+                        )
                     }
                 }
             }
