@@ -77,7 +77,6 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                     LocalWindowInfo.current.containerSize.height.toDp() * 0.7f
                 }
                 SideModeText("Horizontal", rotation, 110.dp, MaterialTheme.typography.bodyLarge)
-                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
                 SideModeText(
                     f(sideDev), rotation, 150.dp,
                     MaterialTheme.typography.displaySmall, FontWeight.Bold,
@@ -89,6 +88,7 @@ fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
                 SideModeText(
                     "Lean: ${f(t.lean, 2)}", rotation, 115.dp, MaterialTheme.typography.bodyLarge,
                 )
+                VerticalVial(sideDev, 5f, abs(sideDev) < 0.1f, vialHeight)
             }
             LevelMode.FLAT -> {
                 Text("Flat")
