@@ -22,6 +22,23 @@ class FieldGaugeTest {
         assertEquals(90f, angleBetween(a, b), 1e-3f)
     }
 
+    @Test fun levelModes() {
+        // Flat: gravity along screen axis.
+        assertEquals(LevelMode.FLAT, levelMode(Tilt(total = 3f, gz = 9.81f)))
+        // Vertical: standing on bottom edge, gravity along device Y.
+        assertEquals(LevelMode.VERTICAL, levelMode(Tilt(total = 90f, gy = 9.81f, plumb = 0f)))
+        // Side: resting on a long edge, gravity along device X (either edge down).
+        val leftDown = Tilt(total = 90f, gx = 9.81f, plumb = -90f)
+        val rightDown = Tilt(total = 90f, gx = -9.81f, plumb = 90f)
+        assertEquals(LevelMode.SIDE, levelMode(leftDown))
+        assertEquals(LevelMode.SIDE, levelMode(rightDown))
+        assertEquals(0f, sideDeviation(leftDown), 1e-3f)
+        assertEquals(0f, sideDeviation(rightDown), 1e-3f)
+        // Off-plumb on the side edge reports the deviation from on-edge.
+        assertEquals(-10f, sideDeviation(leftDown.copy(plumb = -100f)), 1e-3f)
+        assertEquals(5f, sideDeviation(rightDown.copy(plumb = 95f)), 1e-3f)
+    }
+
     @Test fun formatting() {
         assertEquals("12.3°", f(12.34f))
         assertEquals("12.34°", f(12.344f, 2))

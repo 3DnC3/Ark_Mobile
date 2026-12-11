@@ -20,22 +20,51 @@ import java.util.Date
 import kotlin.math.*
 
 // ---------- Digital level ----------
+enum class LevelMode { FLAT, VERTICAL, SIDE }
+
+/** Flat = screen up/down; Vertical = standing on the bottom edge; Side = resting on a long side edge. */
+fun levelMode(t: Tilt): LevelMode = when {
+    t.total <= 45f -> LevelMode.FLAT
+    abs(t.gx) > abs(t.gy) -> LevelMode.SIDE
+    else -> LevelMode.VERTICAL
+}
+
+/** Deviation from perfectly on-edge in Side mode (0° when the long edge is truly vertical). */
+fun sideDeviation(t: Tilt): Float = if (t.gx >= 0f) t.plumb + 90f else t.plumb - 90f
+
 @Composable
 fun LevelScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
     val t by s.tilt.collectAsState()
-    val vertical = t.total > 45f
+    val mode = levelMode(t)
+    val sideDev = sideDeviation(t)
     ToolScaffold("Digital level",
-        "Lay the phone flat for horizontal level (round bubble). Stand it upright on its bottom edge for vertical. Green = within 0.1°. Calibrate first for best accuracy.",
-        log, onBack, { if (vertical) "Vertical ${f(t.plumb)}" else "Pitch ${f(t.pitch)}, Roll ${f(t.roll)}" }) {
-        if (vertical) {
-            Text("Vertical")
-            Vial(t.plumb, 5f, abs(t.plumb) < 0.1f)
-            Big(f(t.plumb))
-        } else {
-            Text("Horizontal")
-            Bullseye(t.roll, t.pitch, 10f, abs(t.pitch) < 0.1f && abs(t.roll) < 0.1f)
-            Big("${f(t.pitch)}  ${f(t.roll)}")
-            Text("Pitch (front/back)   Roll (side/side)")
+        "Lay the phone flat for the round bubble. Stand it upright on its bottom edge for vertical, or rest it on either long side edge for horizontal. Green = within 0.1°. Calibrate first for best accuracy.",
+        log, onBack, {
+            when (mode) {
+                LevelMode.VERTICAL -> "Vertical ${f(t.plumb)}"
+                LevelMode.SIDE -> "Horizontal ${f(sideDev)}"
+                LevelMode.FLAT -> "Pitch ${f(t.pitch)}, Roll ${f(t.roll)}"
+            }
+        }) {
+        when (mode) {
+            LevelMode.VERTICAL -> {
+                Text("Vertical")
+                Vial(t.plumb, 5f, abs(t.plumb) < 0.1f)
+                Big(f(t.plumb))
+            }
+            LevelMode.SIDE -> {
+                Text("Horizontal")
+                Vial(sideDev, 5f, abs(sideDev) < 0.1f)
+                Big(f(sideDev))
+                Text(if (t.gx >= 0f) "Left edge down" else "Right edge down")
+                Text("Lean: ${f(t.lean, 2)}")
+            }
+            LevelMode.FLAT -> {
+                Text("Flat")
+                Bullseye(t.roll, t.pitch, 10f, abs(t.pitch) < 0.1f && abs(t.roll) < 0.1f)
+                Big("${f(t.pitch)}  ${f(t.roll)}")
+                Text("Pitch (front/back)   Roll (side/side)")
+            }
         }
     }
 }
