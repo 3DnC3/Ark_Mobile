@@ -1,6 +1,7 @@
 package com.example.arkmobile.fieldgauge
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,7 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -16,10 +19,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -27,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.arkmobile.map.MapViewerActivity
 import java.util.concurrent.Executor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -233,50 +241,131 @@ fun HeightScreen(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
     var known by rememberSaveable { mutableStateOf("") }
     var top by rememberSaveable { mutableStateOf<Float?>(null) }
     var base by rememberSaveable { mutableStateOf<Float?>(null) }
+    var unit by rememberSaveable { mutableIntStateOf(0) } // 0 = metres, 1 = feet/inches
+    var edgeRollWarn by remember { mutableStateOf<Float?>(null) }
     var camGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         camGranted = granted
     }
-    val tp = top; val bs = base; val kn = known.toFloatOrNull()
+    val mapLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val metres = result.data?.getDoubleExtra(MapViewerActivity.EXTRA_MEASURE_METRES, -1.0) ?: -1.0
+        if (result.resultCode == Activity.RESULT_OK && metres > 0) {
+            known = if (unit == 1) "%.2f".format(metres / 0.3048) else "%.2f".format(metres)
+        }
+    }
+    val tp = top; val bs = base; val kn = parseLengthToMetres(known, unit == 1)
     val k = if (tp != null && bs != null) tan(tp * RAD) - tan(bs * RAD) else null
     val result = (if (k != null && kn != null && abs(k) > 1e-4f) (if (mode == 0) kn * k else kn / k) else null)
         ?.takeIf { it >= 0f }
     val what = if (mode == 0) "Height" else "Distance"
     val cameraMode = sight == 1
-    val captureAxes: (Tilt) -> List<Float> = if (cameraMode) ({ listOf(cameraElevation(it)) }) else PITCH_AXIS
+    val captureAxes: (Tilt) -> List<Float> =
+        if (cameraMode) ({ listOf(cameraElevation(it, s.camZero)) }) else FLAT_AXES
     ToolScaffold("Height & distance",
         "Find height: stand a measured horizontal distance from the object. Find distance: you must know the object's height. " +
             "Edge sight: hold the phone flat at eye level, screen up, and tilt it until you're sighting straight along the TOP edge at the target. " +
-            "Camera: hold the phone upright facing the target and center the sight line on it. Capture the top, then the base. Units match what you enter (m or ft).",
-        log, onBack, { "$what ${result?.let { "%.2f".format(it) } ?: "-"} (top ${tp?.let { f(it) }}, base ${bs?.let { f(it) }}, known $known)" }) {
+            "Camera: hold the phone upright facing the target and center the sight line on it. Capture the top, then the base, from the same spot. " +
+            "Units are the selected Metres/Feet; in Feet you can enter 6', 6'2\", or inches.",
+        log, onBack, { "$what ${result?.let { formatLength(it, unit == 1) } ?: "-"} (top ${tp?.let { f(it) }}, base ${bs?.let { f(it) }}, known $known)" }) {
         Chips(listOf("Find height", "Find distance"), mode) { mode = it }
         Chips(listOf("Edge sight", "Camera"), sight) {
             sight = it
             top = null
             base = null
+            edgeRollWarn = null
             if (it == 1 && !camGranted) camLauncher.launch(Manifest.permission.CAMERA)
         }
-        NumField(known, { known = it }, if (mode == 0) "Horizontal distance to object" else "Known height of object")
+        Chips(listOf("Metres", "Feet"), unit) {
+            unit = it
+            known = ""
+        }
+        NumField(
+            known, { known = it },
+            when {
+                mode == 0 && unit == 1 -> "Horizontal distance to object (ft/in)"
+                mode == 0 -> "Horizontal distance to object (m)"
+                unit == 1 -> "Known height of object (ft/in)"
+                else -> "Known height of object (m)"
+            },
+        )
+        if (mode == 0) {
+            OutlinedButton(onClick = {
+                mapLauncher.launch(
+                    Intent(ctx, MapViewerActivity::class.java)
+                        .putExtra(MapViewerActivity.EXTRA_RETURN_MEASURE, true),
+                )
+            }) { Text("Measure distance on map") }
+        }
         if (cameraMode) {
             if (camGranted) {
                 CameraSightPreview(Modifier.fillMaxWidth().height(320.dp))
+                Text("Camera zero: ${f(s.camZero, 2)}")
+                CaptureButton(
+                    "Zero camera on flat surface", s, { listOf(cameraElevation(it)) },
+                    1000, calibrated = false,
+                ) { sampled ->
+                    s.updateCamZero(cameraElevation(sampled) + 90f)
+                }
+                Text(
+                    "Lay the phone flat, screen up, on a level surface, then zero. Corrects camera-axis bias.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(onClick = { s.updateCamZero(0f) }) { Text("Reset camera zero") }
             } else {
                 Text("Camera permission is needed to aim through the viewfinder.")
                 Button(onClick = { camLauncher.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
             }
         }
-        Text("Live elevation angle")
-        Big(f(if (cameraMode) cameraElevation(t) else t.pitch))
-        CaptureButton("Aim at TOP", s, captureAxes, 1000) {
-            top = if (cameraMode) cameraElevation(it) else it.pitch
+        if (s.off == Offsets(0f, 0f, 0f)) {
+            Text(
+                "Tip: run Calibrate in FieldGauge for best accuracy.",
+                color = AMBER,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        CaptureButton("Aim at BASE", s, captureAxes, 1000) {
-            base = if (cameraMode) cameraElevation(it) else it.pitch
+        Text("Live elevation angle")
+        Big(f(if (cameraMode) cameraElevation(t, s.camZero) else t.pitch, 2))
+        if (!cameraMode) {
+            Vial(t.roll, 5f, abs(t.roll) < 0.5f)
+            Text("Roll: ${f(t.roll, 2)} (keep near 0°)")
+        }
+        CaptureButton("Aim at TOP", s, captureAxes, 1000) { captured ->
+            if (cameraMode) {
+                top = cameraElevation(captured, s.camZero)
+            } else {
+                top = captured.pitch
+                edgeRollWarn = captured.roll.takeIf { abs(it) > 2f }
+            }
+        }
+        CaptureButton("Aim at BASE", s, captureAxes, 1000) { captured ->
+            if (cameraMode) {
+                base = cameraElevation(captured, s.camZero)
+            } else {
+                base = captured.pitch
+                edgeRollWarn = captured.roll.takeIf { abs(it) > 2f }
+            }
         }
         Text("Top: ${tp?.let { f(it, 2) } ?: "-"}    Base: ${bs?.let { f(it, 2) } ?: "-"}")
-        result?.let { Big("$what: %.2f".format(it)) }
+        edgeRollWarn?.let { rolled ->
+            Text("Phone was rolled ${f(rolled, 1)} during capture — sighting may be off.", color = AMBER)
+        }
+        val spreadDeg = if (tp != null && bs != null) tp - bs else null
+        when {
+            spreadDeg != null && spreadDeg <= 0f ->
+                Text("Top angle must be above base — captures may be swapped.", color = RED)
+            k != null && tp != null && bs != null && kn != null && kn > 0f && abs(k) < 0.008727f ->
+                Text("Angles are too close together — result unstable. Move closer so top and base separate more.", color = AMBER)
+            tp != null && bs != null && (kn == null || kn <= 0f) ->
+                Text(
+                    if (mode == 0) "Enter the horizontal distance to calculate."
+                    else "Enter the known height to calculate.",
+                    color = AMBER,
+                )
+        }
+        result?.let { Big("$what: ${formatLength(it, unit == 1)}") }
     }
 }
 
@@ -287,6 +376,9 @@ private fun CameraSightPreview(modifier: Modifier = Modifier) {
     val previewView = remember {
         PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
     }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    val currentCamera by rememberUpdatedState(camera)
     DisposableEffect(Unit) {
         var disposed = false
         var provider: ProcessCameraProvider? = null
@@ -299,7 +391,9 @@ private fun CameraSightPreview(modifier: Modifier = Modifier) {
                     provider = p
                     val preview = Preview.Builder().build()
                     p.unbindAll()
-                    p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                    val cam = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                    camera = cam
+                    zoomRatio = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1f
                     preview.setSurfaceProvider(previewView.surfaceProvider)
                 }
             }
@@ -307,9 +401,30 @@ private fun CameraSightPreview(modifier: Modifier = Modifier) {
         onDispose {
             disposed = true
             provider?.unbindAll()
+            camera = null
         }
     }
-    Box(modifier) {
+    Box(
+        modifier
+            .pointerInput(currentCamera) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    val cam = currentCamera ?: return@detectTransformGestures
+                    val maxZoom = cam.cameraInfo.zoomState.value?.maxZoomRatio ?: zoomRatio
+                    zoomRatio = (zoomRatio * zoom).coerceIn(1f, maxZoom)
+                    cam.cameraControl.setZoomRatio(zoomRatio)
+                }
+            }
+            .pointerInput(currentCamera) {
+                detectTapGestures { offset ->
+                    val cam = currentCamera ?: return@detectTapGestures
+                    val action = FocusMeteringAction.Builder(
+                        previewView.meteringPointFactory.createPoint(offset.x, offset.y),
+                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                    ).build()
+                    cam.cameraControl.startFocusAndMetering(action)
+                }
+            },
+    ) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize()) {
             val cy = size.height / 2
@@ -317,6 +432,14 @@ private fun CameraSightPreview(modifier: Modifier = Modifier) {
             drawLine(AMBER, Offset(24f, cy), Offset(size.width - 24f, cy), strokeWidth = 6f)
             drawLine(AMBER, Offset(cx, cy - 44f), Offset(cx, cy + 44f), strokeWidth = 6f)
             drawCircle(AMBER, radius = 30f, center = Offset(cx, cy), style = Stroke(6f))
+        }
+        if (zoomRatio > 1.01f) {
+            Text(
+                "%.1fx".format(zoomRatio),
+                Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                color = AMBER,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }

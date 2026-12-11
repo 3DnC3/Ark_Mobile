@@ -58,6 +58,26 @@ class FieldGaugeTest {
         assertEquals(-20f, cameraElevation(Tilt(gy = 9.218f, gz = 3.355f)), 0.01f)
     }
 
+    @Test fun cameraZeroOffset() {
+        // Raw elevation +30 with a +1.5° zero bias corrects to 28.5°.
+        val t = Tilt(gy = 8.496f, gz = -4.905f)
+        assertEquals(28.5f, cameraElevation(t, zero = 1.5f), 0.01f)
+        assertEquals(30f, cameraElevation(t), 0.01f)
+    }
+
+    @Test fun lengthParsingAndFormatting() {
+        assertEquals(20f, parseLengthToMetres("20", feet = false)!!, 1e-4f)
+        assertEquals(6.096f, parseLengthToMetres("20", feet = true)!!, 1e-4f)
+        assertEquals(1.8288f, parseLengthToMetres("6'", feet = true)!!, 1e-4f)
+        assertEquals(1.8796f, parseLengthToMetres("6'2\"", feet = true)!!, 1e-4f)
+        assertEquals(1.8288f, parseLengthToMetres("72in", feet = true)!!, 1e-4f)
+        assertEquals(1.8288f, parseLengthToMetres("6ft", feet = true)!!, 1e-4f)
+        assertEquals(null, parseLengthToMetres("abc", feet = true))
+        assertEquals("1.83 m", formatLength(1.8288f, feet = false))
+        assertEquals("6'", formatLength(1.8288f, feet = true))
+        assertEquals("6' 2.0\"", formatLength(1.8796f, feet = true))
+    }
+
     @Test fun formatting() {
         assertEquals("12.3°", f(12.34f))
         assertEquals("12.34°", f(12.344f, 2))

@@ -111,6 +111,7 @@ class MapViewerActivity : AppCompatActivity() {
     private var userMovedMap = false
     private var popupPin: MapMemoryPin? = null
     private var measuring = false
+    private var returnMeasureMode = false
     private var measureMetric = true
     private var measureStart: LatLng? = null
     private var measureEnd: LatLng? = null
@@ -160,8 +161,10 @@ class MapViewerActivity : AppCompatActivity() {
         mapManager = OfflineMapManager(this)
         memoryRepository = MapMemoryRepository(applicationContext)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
+        returnMeasureMode = intent.getBooleanExtra(EXTRA_RETURN_MEASURE, false)
 
         setupUI(savedInstanceState)
+        if (returnMeasureMode) openMeasure()
         applyThemeColors()
         reloadPins()
         loadRegions()
@@ -606,6 +609,18 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun closeMeasure() {
+        if (returnMeasureMode) {
+            val start = measureStart
+            val end = measureEnd
+            if (start != null && end != null) {
+                setResult(
+                    RESULT_OK,
+                    Intent().putExtra(EXTRA_MEASURE_METRES, distanceMeters(start, end)),
+                )
+            }
+            finish()
+            return
+        }
         measuring = false
         measureStart = null
         measureEnd = null
@@ -1360,6 +1375,8 @@ class MapViewerActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
         private const val EXTRA_MAP_PATH = "extra_map_path"
+        const val EXTRA_RETURN_MEASURE = "extra_return_measure"
+        const val EXTRA_MEASURE_METRES = "extra_measure_metres"
         private const val PIN_IMAGE = "ark-pin"
 
         fun createIntent(context: Context, isRedFilterActive: Boolean, mapPath: String? = null): Intent {

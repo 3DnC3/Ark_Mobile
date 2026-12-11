@@ -120,14 +120,21 @@ fun CaptureButton(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
     Button(enabled = !busy, onClick = {
-        busy = true; err = false
+        busy = true; err = false; progress = 0f
         scope.launch {
-            val r = s.capture(calibrated, ms, axes)
+            val r = s.capture(calibrated, ms, axes) { progress = it }
             busy = false
             if (r == null) err = true else onResult(r)
         }
     }) { Text(if (busy) "Hold still…" else label) }
+    if (busy) {
+        LinearProgressIndicator(
+            progress = { progress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     if (err) Text("Phone moved — try again", color = RED)
 }
 

@@ -5,6 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +50,15 @@ class TiltSensor(ctx: Context) : SensorEventListener {
         prefs.edit { putFloat("p", o.p); putFloat("r", o.r); putFloat("v", o.v) }
     }
 
+    /** Camera-axis bias (degrees) measured against a known-flat surface; 0 = uncorrected. */
+    var camZero by mutableFloatStateOf(prefs.getFloat("cam0", 0f))
+        private set
+
+    fun updateCamZero(v: Float) {
+        camZero = v
+        prefs.edit { putFloat("cam0", v) }
+    }
+
     fun start() { sensor?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) } }
     fun stop() { sm.unregisterListener(this); started = false }
 
@@ -78,10 +90,19 @@ class TiltSensor(ctx: Context) : SensorEventListener {
     }
 
     /** Averages readings over [ms]. Returns null if the phone moved (std dev of checked axes > 0.4°). */
-    suspend fun capture(calibrated: Boolean, ms: Long, axes: (Tilt) -> List<Float>): Tilt? {
+    suspend fun capture(
+        calibrated: Boolean, ms: Long, axes: (Tilt) -> List<Float>,
+        onProgress: ((Float) -> Unit)? = null,
+    ): Tilt? {
         val src = if (calibrated) tilt else raw
         val s = mutableListOf<Tilt>()
-        withTimeoutOrNull(ms) { src.collect { s += it } }
+        val startNs = System.nanoTime()
+        withTimeoutOrNull(ms) {
+            src.collect {
+                s += it
+                onProgress?.invoke(((System.nanoTime() - startNs) / 1_000_000.0 / ms).toFloat().coerceIn(0f, 1f))
+            }
+        }
         if (s.size < 5) return null
         for (i in axes(s[0]).indices) {
             val v = s.map { axes(it)[i] }
@@ -105,9 +126,38 @@ fun f(v: Float, d: Int = 1) = "%.${d}f°".format(v)
  * through the viewfinder: the optical axis is device -Z, so elevation follows
  * from the gravity Z component. 0° when held upright facing the target.
  */
-fun cameraElevation(t: Tilt): Float {
+fun cameraElevation(t: Tilt, zero: Float = 0f): Float {
     val n = sqrt(t.gx * t.gx + t.gy * t.gy + t.gz * t.gz).coerceAtLeast(0.01f)
-    return asin((-t.gz / n).coerceIn(-1f, 1f)) / RAD
+    return asin((-t.gz / n).coerceIn(-1f, 1f)) / RAD - zero
+}
+
+/** Parses a length entry to metres. Feet mode also accepts 6', 6'2", 72in, 6ft. */
+fun parseLengthToMetres(raw: String, feet: Boolean): Float? {
+    val s = raw.trim().lowercase().replace(',', '.')
+    if (s.isEmpty()) return null
+    if (!feet) return s.removeSuffix("m").trim().toFloatOrNull()
+    val totalInches: Float = when {
+        s.contains("'") -> {
+            val parts = s.split("'")
+            val ft = parts[0].trim().removeSuffix("ft").trim().toFloatOrNull() ?: return null
+            val inchText = parts.getOrNull(1)?.trim()?.removeSuffix("in")?.trim()?.removeSuffix("\"")?.trim()
+            val inch = if (inchText.isNullOrEmpty()) 0f else inchText.toFloatOrNull() ?: return null
+            ft * 12f + inch
+        }
+        s.endsWith("in") || s.endsWith("\"") ->
+            s.removeSuffix("in").removeSuffix("\"").trim().toFloatOrNull() ?: return null
+        else -> (s.removeSuffix("ft").trim().toFloatOrNull() ?: return null) * 12f
+    }
+    return totalInches * 0.0254f
+}
+
+/** Formats a canonical metre value in the selected display unit. */
+fun formatLength(metres: Float, feet: Boolean): String {
+    if (!feet) return "%.2f m".format(metres)
+    val totalInches = metres / 0.0254f
+    val wholeFeet = floor(totalInches / 12f).toInt()
+    val inches = totalInches - wholeFeet * 12f
+    return if (inches < 0.05f) "$wholeFeet'" else "$wholeFeet' %.1f\"".format(inches)
 }
 
 fun slopeText(deg: Float): String {
