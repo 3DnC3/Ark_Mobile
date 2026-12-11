@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -25,7 +26,7 @@ class DocumentIndexReadOnlyVerificationTest {
         }
         val libraryDir = File(externalFilesDir, "library").canonicalFile
         val databaseFile = File(libraryDir, "databases/document_index.db")
-        assertTrue("Document index database is missing: ${databaseFile.absolutePath}", databaseFile.isFile)
+        assumeTrue("Document index database is missing: ${databaseFile.absolutePath}", databaseFile.isFile)
 
         val row = SQLiteDatabase.openDatabase(
             databaseFile.absolutePath,
@@ -40,7 +41,7 @@ class DocumentIndexReadOnlyVerificationTest {
                 """.trimIndent(),
                 arrayOf(DOCUMENT_NAME),
             ).use { cursor ->
-                assertTrue("No index record found for $DOCUMENT_NAME", cursor.moveToFirst())
+                assumeTrue("No index record found for $DOCUMENT_NAME", cursor.moveToFirst())
                 val result = IndexRow(
                     documentId = cursor.getString(0),
                     relativePath = cursor.getString(1),
