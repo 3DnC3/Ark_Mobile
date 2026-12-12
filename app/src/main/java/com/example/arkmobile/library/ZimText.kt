@@ -10,13 +10,23 @@ import java.nio.charset.Charset
 object ZimText {
     private const val HOST = "https://zim.local/"
 
-    fun zimUrl(path: String): String {
+    fun zimUrl(path: String, fragment: String = ""): String {
         val directory = path.endsWith("/")
         val encoded = path.trim('/').split('/').filter { it.isNotEmpty() }.joinToString("/") { segment ->
             URLEncoder.encode(segment, Charsets.UTF_8.name()).replace("+", "%20")
         }
         val url = HOST + encoded
-        return if (directory && encoded.isNotEmpty()) "$url/" else url
+        val base = if (directory && encoded.isNotEmpty()) "$url/" else url
+        if (fragment.isBlank()) return base
+        val encodedFragment = URLEncoder.encode(fragment, Charsets.UTF_8.name()).replace("+", "%20")
+        return "$base#$encodedFragment"
+    }
+
+    /** Decoded `#fragment` of [url], or "" when it has none. */
+    fun fragmentFromUrl(url: String): String {
+        val raw = url.substringAfter('#', "")
+        if (raw.isBlank()) return ""
+        return runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
     }
 
     /** Returns the archive path, or null when the URL is outside the reader. */

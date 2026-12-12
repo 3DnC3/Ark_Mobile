@@ -38,6 +38,7 @@ object LibraryFileVisibility {
             relative[1] == "extracted"
         ) return false
         if (relative.last() == "library_catalog.json") return false
+        if (relative.last() == "wikipedia_downloads.json") return false
         val name = relative.last()
         if (name.startsWith("document_index.db") || name.startsWith("map_memory.db")) return false
         if (name.matches(Regex(".*\\.db-(journal|wal|shm)$"))) return false

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
+import com.example.arkmobile.storage.StorageCapacity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,24 +93,120 @@ class LibraryDownloadService : Service() {
             finishFailure("The download address is not a secure link.", deletePartial = null)
             return
         }
+        val isTierDownload = spec.queueTier.isNotBlank() || spec.replacePrefix.isNotBlank() ||
+            spec.checkedDownload
+        if (isTierDownload) {
+            WikipediaDownloadQueue.init(queueFile(storage))
+            WikipediaDownloadQueue.mark(placed.fileName, WikipediaDownloadQueue.State.DOWNLOADING)
+        }
+        val replacedFiles = when {
+            spec.replacePrefix.isNotBlank() -> replacedPatternFiles(placed, spec.replacePrefix)
+            isTierDownload -> replacedTierFiles(storage, placed)
+            else -> emptyList()
+        }
+        var replaceExistingDestination = false
         if (placed.destination.exists()) {
-            val catalog = catalogFile()
-            val error = LibraryCatalog.install(
-                catalogFile = catalog,
-                partial = placed.partial,
-                destination = placed.destination,
-                entry = catalogEntry(spec, placed, placed.destination.length()),
-            )
-            if (error != null) finishFailure(error, deletePartial = placed.partial) else {
-                publishSaved(placed.fileName, placed.destination.length())
+            var proceedToUpdate = false
+            if (isTierDownload) {
+                // Update check: HEAD the server copy. A size different from
+                // the installed file means it was updated upstream, so fall
+                // through and replace it (atomically) instead of refusing.
+                val headSize = runCatching { KiwixCatalog.headCheck(spec.url) }
+                    .getOrNull()?.sizeBytes ?: 0L
+                val destSize = placed.destination.length()
+                proceedToUpdate = when {
+                    headSize > 0L -> headSize != destSize
+                    spec.expectedBytes > 0L -> spec.expectedBytes != destSize
+                    else -> false
+                }
             }
-            return
+            if (!proceedToUpdate) {
+                if (isTierDownload) {
+                    val existingBytes = placed.destination.length()
+                    val validationError = if (spec.extension.equals("zim", true)) {
+                        validateZimFile(placed.destination)
+                    } else {
+                        null
+                    }
+                    if (validationError != null) {
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, validationError)
+                        finishFailure(validationError, deletePartial = placed.partial)
+                        return
+                    }
+                    val replacedError = LibraryCatalog.installReplacing(
+                        catalogFile = catalogFile(),
+                        partial = placed.partial,
+                        destination = placed.destination,
+                        entry = catalogEntry(spec, placed, existingBytes),
+                        replacedRelativePaths = replacedFiles.map { relativePathOf(storage.libraryDir, it) }.toSet(),
+                        replacedFiles = replacedFiles,
+                    )
+                    if (replacedError != null) {
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, replacedError)
+                        finishFailure(replacedError, deletePartial = null)
+                    } else {
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.INSTALLED)
+                        WikipediaDownloadQueue.clearInstalledExcept(placed.fileName)
+                        publishSaved(placed.fileName, existingBytes)
+                    }
+                    return
+                }
+                val catalog = catalogFile()
+                val error = LibraryCatalog.install(
+                    catalogFile = catalog,
+                    partial = placed.partial,
+                    destination = placed.destination,
+                    entry = catalogEntry(spec, placed, placed.destination.length()),
+                )
+                if (error != null) finishFailure(error, deletePartial = placed.partial) else {
+                    publishSaved(placed.fileName, placed.destination.length())
+                }
+                return
+            }
+            replaceExistingDestination = true
+        }
+        var effectiveExpected = spec.expectedBytes
+        if (isTierDownload) {
+            val head = try {
+                KiwixCatalog.headCheck(spec.url)
+            } catch (e: Exception) {
+                val message = e.message ?: "The download source could not be reached."
+                queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
+                finishFailure(message, deletePartial = null)
+                return
+            }
+            // The HEAD size is the latest available size and wins over the
+            // catalog length (the live OPDS length for this archive is
+            // 464 bytes larger than what the mirrors actually serve).
+            // Integrity is still gated afterwards by SHA-256 + libzim.
+            if (head.sizeBytes > 0L) effectiveExpected = head.sizeBytes
+            val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+            val partialBytes = placed.partial.takeIf { it.isFile }?.length() ?: 0L
+            val requiredNow = StorageCapacity.requiredNow(effectiveExpected, partialBytes)
+            if (capacity == null || !capacity.canFit(requiredNow)) {
+                val message = if (capacity?.belowReserve == true) {
+                    "Download blocked: less than the mandatory 5% free-storage reserve is available on this volume."
+                } else {
+                    "Download blocked: it would use storage covered by the mandatory 5% free-space reserve."
+                }
+                queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
+                finishFailure(message, deletePartial = null)
+                return
+            }
+            WikipediaDownloadQueue.mark(placed.fileName, WikipediaDownloadQueue.State.DOWNLOADING)
+        } else if (spec.url.contains("download.kiwix.org")) {
+            // Generic Kiwix downloads: OPDS lengths can be slightly off the
+            // bytes the mirrors serve, so let a successful HEAD size win.
+            runCatching { KiwixCatalog.headCheck(spec.url) }
+                .getOrNull()
+                ?.takeIf { it.sizeBytes > 0L }
+                ?.let { effectiveExpected = it.sizeBytes }
         }
         val result = try {
             ArchiveTransfer.download(
                 url = spec.url,
                 partial = placed.partial,
-                expectedBytes = spec.expectedBytes.takeIf { it > 0L },
+                expectedBytes = effectiveExpected.takeIf { it > 0L },
                 extension = spec.extension,
                 onProgress = { written, total ->
                     val message = progressMessage(spec.fileName, written, total)
@@ -126,33 +223,80 @@ class LibraryDownloadService : Service() {
                 },
             ) { LibraryDownloads.cancelRequested }
         } catch (_: CancellationException) {
-            if (LibraryDownloads.cancelRequested) placed.partial.delete()
-            finishFailure(
-                if (LibraryDownloads.cancelRequested) "Download cancelled." else "Download stopped.",
-                deletePartial = null,
-            )
+            val tierCancelled = isTierDownload
+            // A cancelled Wikipedia download keeps its partial for resume;
+            // generic downloads keep their previous cancel-deletes behaviour.
+            if (LibraryDownloads.cancelRequested && !tierCancelled) placed.partial.delete()
+            val message = if (LibraryDownloads.cancelRequested) {
+                if (tierCancelled) "Download cancelled. The partial file was kept — tap Download to resume."
+                else "Download cancelled."
+            } else {
+                "Download stopped."
+            }
+            if (isTierDownload) queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
+            finishFailure(message, deletePartial = null)
             return
         }
         when (result) {
             is TransferResult.Success -> {
+                if (isTierDownload) {
+                    WikipediaDownloadQueue.mark(placed.fileName, WikipediaDownloadQueue.State.VERIFYING)
+                }
                 if (spec.sha256Url.isNotBlank()) {
                     val expectedHash = KiwixCatalog.fetchSha256Checksum(spec.sha256Url)
+                    if (isTierDownload && expectedHash == null) {
+                        val message = "The SHA-256 checksum could not be fetched, so the archive was not installed."
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
+                        finishFailure(message, deletePartial = placed.partial)
+                        return
+                    }
                     if (expectedHash != null) {
                         val actualHash = calculateSha256(placed.partial)
                         if (!actualHash.equals(expectedHash, ignoreCase = true)) {
+                            if (isTierDownload) {
+                                queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, "SHA-256 checksum verification failed.")
+                            }
                             finishFailure("SHA-256 checksum verification failed.", deletePartial = placed.partial)
                             return
                         }
                     }
                 }
+                if ((isTierDownload || spec.validateZim) && spec.extension.equals("zim", true)) {
+                    val validationError = validateZimFile(placed.partial)
+                    if (validationError != null) {
+                        if (isTierDownload) queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, validationError)
+                        finishFailure(validationError, deletePartial = placed.partial)
+                        return
+                    }
+                }
 
-                val error = LibraryCatalog.install(
-                    catalogFile = catalogFile(),
-                    partial = placed.partial,
-                    destination = placed.destination,
-                    entry = catalogEntry(spec, placed, result.bytes),
-                )
-                if (error != null) finishFailure(error, deletePartial = null) else publishSaved(placed.fileName, result.bytes)
+                if (isTierDownload) {
+                    val error = LibraryCatalog.installReplacing(
+                        catalogFile = catalogFile(),
+                        partial = placed.partial,
+                        destination = placed.destination,
+                        entry = catalogEntry(spec, placed, result.bytes),
+                        replacedRelativePaths = replacedFiles.map { relativePathOf(storage.libraryDir, it) }.toSet(),
+                        replacedFiles = replacedFiles,
+                        replaceDestination = replaceExistingDestination,
+                    )
+                    if (error != null) {
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, error)
+                        finishFailure(error, deletePartial = null)
+                    } else {
+                        queueMark(placed.fileName, WikipediaDownloadQueue.State.INSTALLED)
+                        WikipediaDownloadQueue.clearInstalledExcept(placed.fileName)
+                        publishSaved(placed.fileName, result.bytes)
+                    }
+                } else {
+                    val error = LibraryCatalog.install(
+                        catalogFile = catalogFile(),
+                        partial = placed.partial,
+                        destination = placed.destination,
+                        entry = catalogEntry(spec, placed, result.bytes),
+                    )
+                    if (error != null) finishFailure(error, deletePartial = null) else publishSaved(placed.fileName, result.bytes)
+                }
             }
             is TransferResult.Failure -> {
                 if (!result.resumable) placed.partial.delete()
@@ -161,6 +305,7 @@ class LibraryDownloadService : Service() {
                 } else {
                     result.message
                 }
+                if (isTierDownload) queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
                 finishFailure(message, deletePartial = null)
             }
         }
@@ -180,6 +325,51 @@ class LibraryDownloadService : Service() {
     }
 
     private fun catalogFile(): File = File(LibraryStorageManager(this).libraryDir, "04_CATALOG/library_catalog.json")
+
+    private fun queueFile(storage: LibraryStorageManager): File =
+        File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json")
+
+    private fun queueMark(fileName: String, state: WikipediaDownloadQueue.State, error: String = "") {
+        WikipediaDownloadQueue.mark(fileName, state, error)
+    }
+
+    /** Opens the archive with libzim; null when readable, else the diagnostic. */
+    private fun validateZimFile(file: File): String? = try {
+        ZimArchive.validate(applicationContext, file)
+        null
+    } catch (e: Exception) {
+        "The archive could not be opened as a valid ZIM: ${e.message ?: file.name}"
+    } catch (e: LinkageError) {
+        "The archive could not be opened as a valid ZIM: ${e.message ?: file.name}"
+    }
+
+    /** Other installed editions of a curated pattern in the destination folder. */
+    private fun replacedPatternFiles(placed: LibraryPaths.Placed, prefix: String): List<File> {
+        val dir = placed.destination.parentFile ?: return emptyList()
+        val destinationCanonical = placed.destination.canonicalFile
+        return dir.listFiles().orEmpty()
+            .filter {
+                it.isFile && it.name.startsWith(prefix, ignoreCase = true) &&
+                    it.canonicalFile != destinationCanonical
+            }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    /** Other installed Wikipedia tier archives in the destination folder. */
+    private fun replacedTierFiles(storage: LibraryStorageManager, placed: LibraryPaths.Placed): List<File> {
+        val dir = placed.destination.parentFile ?: return emptyList()
+        val destinationCanonical = placed.destination.canonicalFile
+        return dir.listFiles().orEmpty()
+            .filter { it.isFile && WikipediaTiers.isTierFile(it.name) && it.canonicalFile != destinationCanonical }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    private fun relativePathOf(rootDir: File, file: File): String {
+        val root = rootDir.canonicalFile
+        val target = file.canonicalFile
+        return runCatching { root.toPath().relativize(target.toPath()).toString().replace('/', '\\') }
+            .getOrElse { file.name }
+    }
 
     private fun catalogEntry(spec: DownloadSpec, placed: LibraryPaths.Placed, bytes: Long) = CatalogEntry(
         id = spec.identifier,
@@ -263,6 +453,9 @@ class LibraryDownloadService : Service() {
         val category = intent.getStringExtra(EXTRA_CATEGORY).orEmpty()
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val sha256Url = intent.getStringExtra(EXTRA_SHA256_URL).orEmpty()
+        val queueTier = intent.getStringExtra(EXTRA_QUEUE_TIER).orEmpty()
+        val replacePrefix = intent.getStringExtra(EXTRA_REPLACE_PREFIX).orEmpty()
+        val checkedDownload = intent.getBooleanExtra(EXTRA_CHECKED_DOWNLOAD, false)
         if (!isValidIdentifier(identifier) || url.isBlank() || fileName.isBlank()) return null
         return DownloadSpec(
             identifier = identifier,
@@ -272,6 +465,10 @@ class LibraryDownloadService : Service() {
             url = url,
             expectedBytes = intent.getLongExtra(EXTRA_SIZE, -1L),
             sha256Url = sha256Url,
+            queueTier = queueTier,
+            replacePrefix = replacePrefix,
+            checkedDownload = checkedDownload,
+            validateZim = intent.getBooleanExtra(EXTRA_VALIDATE_ZIM, false),
         )
     }
 
@@ -287,6 +484,13 @@ class LibraryDownloadService : Service() {
         val url: String,
         val expectedBytes: Long,
         val sha256Url: String = "",
+        /** Wikipedia tier key or "curated:<prefix>"; blank for generic downloads. */
+        val queueTier: String = "",
+        /** When set, older installed files with this filename prefix are replaced. */
+        val replacePrefix: String = "",
+        /** Checked downloads get HEAD/reserve/update handling without a queue tier. */
+        val checkedDownload: Boolean = false,
+        val validateZim: Boolean = false,
     )
 
     companion object {
@@ -300,6 +504,10 @@ class LibraryDownloadService : Service() {
         private const val EXTRA_URL = "url"
         private const val EXTRA_SIZE = "size"
         private const val EXTRA_SHA256_URL = "sha256_url"
+        private const val EXTRA_QUEUE_TIER = "queue_tier"
+        private const val EXTRA_REPLACE_PREFIX = "replace_prefix"
+        private const val EXTRA_CHECKED_DOWNLOAD = "checked_download"
+        private const val EXTRA_VALIDATE_ZIM = "validate_zim"
 
         fun start(
             context: Context,
@@ -310,6 +518,10 @@ class LibraryDownloadService : Service() {
             url: String,
             expectedBytes: Long,
             sha256Url: String = "",
+            queueTier: String = "",
+            replacePrefix: String = "",
+            checkedDownload: Boolean = false,
+            validateZim: Boolean = false,
         ) {
             val intent = Intent(context, LibraryDownloadService::class.java)
                 .putExtra(EXTRA_IDENTIFIER, identifier)
@@ -319,6 +531,10 @@ class LibraryDownloadService : Service() {
                 .putExtra(EXTRA_URL, url)
                 .putExtra(EXTRA_SIZE, expectedBytes)
                 .putExtra(EXTRA_SHA256_URL, sha256Url)
+                .putExtra(EXTRA_QUEUE_TIER, queueTier)
+                .putExtra(EXTRA_REPLACE_PREFIX, replacePrefix)
+                .putExtra(EXTRA_CHECKED_DOWNLOAD, checkedDownload)
+                .putExtra(EXTRA_VALIDATE_ZIM, validateZim)
             ContextCompat.startForegroundService(context, intent)
         }
 

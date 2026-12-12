@@ -117,6 +117,61 @@ object KiwixCatalog {
         }
     }
 
+    data class HeadResult(val sizeBytes: Long, val contentType: String)
+
+    /**
+     * Verifies a download URL before transferring: reachable over HTTPS and
+     * reporting its real size/type. Falls back to a one-byte Range request
+     * when the server refuses HEAD. Throws on any network/HTTP failure so
+     * the caller can record a diagnostic instead of downloading blind.
+     */
+    fun headCheck(urlStr: String): HeadResult {
+        require(urlStr.startsWith("https://")) { "The download address is not a secure link." }
+        val connection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            requestMethod = "HEAD"
+            setRequestProperty("User-Agent", "ArkMobile/1.0")
+        }
+        try {
+            val code = connection.responseCode
+            if (code in 200..299) {
+                return HeadResult(
+                    sizeBytes = connection.contentLengthLong.takeIf { it > 0L } ?: 0L,
+                    contentType = connection.contentType.orEmpty().substringBefore(';').trim(),
+                )
+            }
+            if (code !in listOf(405, 501)) {
+                throw IllegalStateException("The download server returned HTTP $code.")
+            }
+        } finally {
+            connection.disconnect()
+        }
+        // HEAD refused: ask for the first byte and read the total from Content-Range.
+        val range = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20_000
+            readTimeout = 30_000
+            setRequestProperty("Range", "bytes=0-0")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("User-Agent", "ArkMobile/1.0")
+        }
+        try {
+            val code = range.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("The download server returned HTTP $code.")
+            }
+            val type = range.contentType.orEmpty().substringBefore(';').trim()
+            val totalText = range.getHeaderField("Content-Range")?.substringAfter('/', "")?.trim().orEmpty()
+            val total = totalText.toLongOrNull() ?: range.contentLengthLong.takeIf { it > 0L } ?: 0L
+            runCatching { range.inputStream.read() }
+            return HeadResult(sizeBytes = total, contentType = type)
+        } finally {
+            range.disconnect()
+        }
+    }
+
     fun buildEntriesUrl(
         query: String,
         category: String,
@@ -200,7 +255,9 @@ object KiwixCatalog {
             val catElem = catNodes.item(i) as? Element ?: continue
             val label = catElem.getAttribute("label")
             val term = catElem.getAttribute("term")
-            category = label.ifBlank { term }.ifBlank { category }
+            // OPDS v2 also emits plain-text <category>wikipedia</category>.
+            val text = catElem.textContent?.trim().orEmpty()
+            category = label.ifBlank { term }.ifBlank { text }.ifBlank { category }
         }
 
         var downloadUrl = ""
@@ -219,6 +276,20 @@ object KiwixCatalog {
 
             if (href.endsWith(".sha256", true)) {
                 sha256Url = href
+            } else if (href.endsWith(".zim.meta4", true)) {
+                // Live OPDS v2 points acquisition links at a MirrorBrain
+                // metalink; the archive itself is the same URL minus .meta4.
+                downloadUrl = href.dropLast(".meta4".length)
+                if (type.isNotBlank()) mimeType = type
+                if (length > 0L) sizeBytes = length
+            } else if (href.endsWith(".meta4", true)) {
+                // Unrecognised metalink target: let the .zim branch below judge it.
+                val isZimLink = type.contains("zim", ignoreCase = true)
+                if ((rel.contains("acquisition") || isZimLink) && href.isNotBlank()) {
+                    downloadUrl = href
+                    if (type.isNotBlank()) mimeType = type
+                    if (length > 0L) sizeBytes = length
+                }
             } else if (rel == "license" && href.isNotBlank()) {
                 val titleAttr = linkElem.getAttribute("title")
                 license = titleAttr.ifBlank { href }
@@ -231,6 +302,12 @@ object KiwixCatalog {
                     if (length > 0L) sizeBytes = length
                 }
             }
+        }
+
+        if (sha256Url == null && downloadUrl.contains("download.kiwix.org")) {
+            // Kiwix download mirrors publish a .sha256 sidecar next to every
+            // ZIM even when the catalog entry does not link it explicitly.
+            sha256Url = "$downloadUrl.sha256"
         }
 
         if (downloadUrl.isBlank()) return null

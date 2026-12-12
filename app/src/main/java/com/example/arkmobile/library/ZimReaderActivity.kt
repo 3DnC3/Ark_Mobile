@@ -211,7 +211,7 @@ class ZimReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPath(path: String, recordHistory: Boolean = true) {
+    private fun showPath(path: String, recordHistory: Boolean = true, fragment: String = "") {
         val open = archive ?: return
         if (recordHistory) rememberPage(currentPath, path)
         currentPath = path
@@ -234,7 +234,7 @@ class ZimReaderActivity : AppCompatActivity() {
                 return@launch
             }
             currentPath = item.path.ifBlank { path }
-            webView.loadUrl(ZimText.zimUrl(currentPath))
+            webView.loadUrl(ZimText.zimUrl(currentPath, fragment))
         }
     }
 
@@ -375,6 +375,11 @@ class ZimReaderActivity : AppCompatActivity() {
             null
         } ?: return notFound()
         if (item.tooLarge) {
+            // Oversize images degrade to a transparent placeholder so the
+            // page layout survives; other oversize items keep the notice.
+            if (item.mime.substringBefore(';').trim().lowercase().startsWith("image/")) {
+                return WebResourceResponse("image/png", "utf-8", ByteArrayInputStream(TRANSPARENT_PNG))
+            }
             return textResponse(getString(R.string.library_zim_too_large))
         }
         val mime = item.mime.substringBefore(';').trim().ifBlank { "application/octet-stream" }
@@ -398,6 +403,16 @@ class ZimReaderActivity : AppCompatActivity() {
 
     private fun textResponse(message: String): WebResourceResponse {
         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(message.toByteArray()))
+    }
+
+    /** External (non-archive) links are identified, never silently followed. */
+    private fun showExternalLinkNotice(url: String) {
+        if (isDestroyed || isFinishing) return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.library_zim_external_title))
+            .setMessage(getString(R.string.library_zim_external_message, url))
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun finishWithError(message: String) {
@@ -438,14 +453,21 @@ class ZimReaderActivity : AppCompatActivity() {
 
         private fun openInside(view: WebView, url: String): Boolean {
             val open = archive
+            val fragment = ZimText.fragmentFromUrl(url)
             val direct = ZimText.pathFromUrl(url)
             if (direct != null) {
                 if (direct.isEmpty() || open == null) return true
                 val canonical = open.find(direct) ?: return false
+                if (canonical == currentPath) {
+                    // Same page: move to the anchor without reloading or
+                    // pushing another back-history entry.
+                    if (fragment.isNotBlank()) view.loadUrl(ZimText.zimUrl(canonical, fragment))
+                    return true
+                }
                 rememberPage(currentPath, canonical)
                 currentPath = canonical
-                if (canonical == direct) return false
-                view.loadUrl(ZimText.zimUrl(canonical))
+                if (canonical == direct && fragment.isBlank()) return false
+                view.loadUrl(ZimText.zimUrl(canonical, fragment))
                 return true
             }
             val web = ZimText.webPath(url)
@@ -455,15 +477,16 @@ class ZimReaderActivity : AppCompatActivity() {
                 open.find("C/$web") ?: open.find(web)
             }
             if (archived != null) {
+                if (archived == currentPath) {
+                    if (fragment.isNotBlank()) view.loadUrl(ZimText.zimUrl(archived, fragment))
+                    return true
+                }
                 rememberPage(currentPath, archived)
                 currentPath = archived
-                view.loadUrl(ZimText.zimUrl(archived))
+                view.loadUrl(ZimText.zimUrl(archived, fragment))
                 return true
             }
-            if (currentPath.isNotBlank()) {
-                view.loadUrl(ZimText.zimUrl(currentPath))
-                toast(getString(R.string.library_zim_link_outside))
-            }
+            showExternalLinkNotice(url)
             return true
         }
 
@@ -478,6 +501,12 @@ class ZimReaderActivity : AppCompatActivity() {
     }
 
     companion object {
+        // 1x1 transparent PNG, served for images too large to load whole.
+        private val TRANSPARENT_PNG: ByteArray =
+            java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+            )
+
         private const val EXTRA_RELATIVE = "extra_relative_path"
         private const val EXTRA_ABSOLUTE = "extra_absolute_path"
         private const val EXTRA_RED_FILTER = "extra_red_filter_active"

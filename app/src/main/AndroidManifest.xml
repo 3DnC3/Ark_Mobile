@@ -164,6 +164,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".library.EpubReaderActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".importing.ImportActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />

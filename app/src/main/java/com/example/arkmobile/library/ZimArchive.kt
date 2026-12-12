@@ -124,6 +124,26 @@ class ZimArchive private constructor(private var handle: Long) : AutoCloseable {
             return ZimArchive(handle)
         }
 
+        /**
+         * Opens [file] and reads its core metadata, for rejecting a corrupt
+         * or truncated archive before it is marked installed. Throws with a
+         * diagnostic message when the archive cannot be opened/read.
+         */
+        fun validate(context: Context, file: File) {
+            open(context, file).use { archive ->
+                val main = archive.mainPath()
+                val title = archive.archiveTitle()
+                val metadata = archive.metadataText()
+                if (main.isBlank() && title.isBlank() && metadata.isBlank()) {
+                    throw IOException("The archive has no readable main page or metadata: ${file.name}")
+                }
+                val item = archive.get(main.ifBlank { archive.textPaths(1).firstOrNull().orEmpty() })
+                if (main.isNotBlank() && item == null) {
+                    throw IOException("The archive's main page could not be read: ${file.name}")
+                }
+            }
+        }
+
         fun ensureLoaded(context: Context) {
             if (loaded) return
             synchronized(this) {

@@ -4,7 +4,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class ArchiveHit(val identifier: String, val title: String)
+data class ArchiveHit(
+    val identifier: String,
+    val title: String,
+    val creator: String = "",
+    val date: String = "",
+    val addeddate: String = "",
+)
 
 data class SearchPage(val hits: List<ArchiveHit>, val numFound: Int)
 
@@ -67,7 +73,8 @@ object InternetArchive {
         val encoded = URLEncoder.encode(luceneQuery, Charsets.UTF_8.name())
         val safePage = page.coerceAtLeast(1)
         return "https://archive.org/advancedsearch.php?q=$encoded" +
-            "&fl[]=identifier&fl[]=title&rows=$SEARCH_PAGE_SIZE&page=$safePage&output=json"
+            "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=date&fl[]=addeddate" +
+            "&rows=$SEARCH_PAGE_SIZE&page=$safePage&output=json"
     }
 
     private fun searchTerms(raw: String): List<String> {
@@ -109,11 +116,14 @@ object InternetArchive {
             ArchiveHit(
                 identifier = identifier,
                 title = textOrFirst(doc, "title").ifBlank { identifier },
+                creator = textOrFirst(doc, "creator"),
+                date = textOrFirst(doc, "date"),
+                addeddate = textOrFirst(doc, "addeddate"),
             )
         }
         val reported = longValue(response["numFound"])
         val numFound = if (reported >= 0) reported.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else hits.size
-        return SearchPage(hits, numFound)
+        return SearchPage(dedupeHits(hits), numFound)
     }
 
     fun parseMetadata(json: String): ArchiveItem {
@@ -232,6 +242,69 @@ object InternetArchive {
             name.endsWith(".html") ||
             name.endsWith(".htm")
     }
+
+    /**
+     * Drops duplicate editions: identical core titles (author-name tokens
+     * removed) whose authors are compatible collapse to the most recently
+     * dated hit. Authors are
+     * compared as name-token sets ignoring initials, so "Werner, David",
+     * "David Werner" and "d Werner" are the same author, as is a missing
+     * creator against any authored copy of the same title. Same title by
+     * genuinely different authors, and different titles, are kept in
+     * first-seen order.
+     */
+    fun dedupeHits(hits: List<ArchiveHit>): List<ArchiveHit> {
+        // Author tokens across the whole page: copies with a blank creator
+        // still carry the author in their title suffix ("... Handbook d
+        // Werner"), so suffix tokens are stripped using the batch-wide set.
+        val allAuthorTokens = hits.flatMap { creatorTokens(it.creator) }.toSet()
+        val kept = mutableListOf<ArchiveHit>()
+        val keys = mutableListOf<Pair<String, Set<String>>>()
+        for (hit in hits) {
+            val authorTokens = creatorTokens(hit.creator)
+            val titleKey = coreTitleKey(hit, authorTokens + allAuthorTokens)
+            val index = keys.indexOfFirst { (existingTitle, existingAuthor) ->
+                existingTitle == titleKey && creatorsCompatible(existingAuthor, authorTokens)
+            }
+            if (index >= 0) {
+                if (isMoreUpdated(hit, kept[index])) {
+                    kept[index] = hit
+                    keys[index] = titleKey to authorTokens
+                }
+            } else {
+                kept += hit
+                keys += titleKey to authorTokens
+            }
+        }
+        return kept
+    }
+
+    private fun creatorTokens(creator: String): Set<String> =
+        normalizeWords(creator).split(' ').filter { it.length > 1 }.toSet()
+
+    /**
+     * Title key with author-name tokens removed: editions of the same book
+     * often carry the author appended to the title ("... Handbook d Werner"
+     * vs "... Handbook David Werner"), which must not split the group.
+     */
+    private fun coreTitleKey(hit: ArchiveHit, authorTokens: Set<String>): String =
+        normalizeWords(hit.title).split(' ')
+            .filter { it.length > 1 && it !in authorTokens }
+            .joinToString(" ")
+
+    private fun creatorsCompatible(a: Set<String>, b: Set<String>): Boolean =
+        a.isEmpty() || b.isEmpty() || a == b || a.all { it in b } || b.all { it in a } ||
+            a.intersect(b).any { it.length >= 5 }
+
+    private fun isMoreUpdated(candidate: ArchiveHit, current: ArchiveHit): Boolean {
+        val candidateDate = candidate.date.trim()
+        val currentDate = current.date.trim()
+        if (candidateDate != currentDate) return candidateDate > currentDate
+        return candidate.addeddate.trim() > current.addeddate.trim()
+    }
+
+    private fun normalizeWords(text: String): String =
+        text.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex(" +"), " ")
 
     private fun textOrFirst(item: Map<*, *>?, key: String): String {
         val value = item?.get(key)

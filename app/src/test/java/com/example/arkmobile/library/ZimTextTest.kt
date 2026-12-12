@@ -24,6 +24,17 @@ class ZimTextTest {
     }
 
     @Test
+    fun fragmentsArePreservedForAnchorNavigation() {
+        val url = ZimText.zimUrl("A/Foo Bar", "See also")
+        assertEquals("https://zim.local/A/Foo%20Bar#See%20also", url)
+        assertEquals("See also", ZimText.fragmentFromUrl(url))
+        assertEquals("A/Foo Bar", ZimText.pathFromUrl(url))
+        assertEquals("", ZimText.fragmentFromUrl(ZimText.zimUrl("A/Foo")))
+        assertEquals("", ZimText.fragmentFromUrl("https://example.com/x"))
+        assertEquals("https://zim.local/A/Foo", ZimText.zimUrl("A/Foo", ""))
+    }
+
+    @Test
     fun htmlBecomesPlainTextWithoutScriptOrTags() {
         val html = "<html><style>body{}</style><script>alert(1)</script><p>Boil &amp; simmer</p></html>"
         val plain = ZimText.plain("text/html; charset=utf-8", html.toByteArray())

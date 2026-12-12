@@ -6,13 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.StatFs
 import android.view.LayoutInflater
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -21,11 +21,13 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
+import com.example.arkmobile.storage.StorageCapacity
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import com.google.android.material.button.MaterialButton
@@ -39,6 +41,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     enum class ProviderMode {
         INTERNET_ARCHIVE,
         KIWIX_CATALOG,
+        FIELD_MANUAL_VAULT,
     }
 
     private var currentMode = ProviderMode.INTERNET_ARCHIVE
@@ -49,13 +52,69 @@ class DownloadCenterActivity : AppCompatActivity() {
     private var selectedFile: ArchiveFile? = null
     private var fileRows: List<Pair<ArchiveFile, View>> = emptyList()
 
-    // Kiwix state
-    private var kiwixEntries: List<KiwixEntry> = emptyList()
-    private var selectedKiwixEntry: KiwixEntry? = null
-    private var kiwixStart = 0
-    private var kiwixTotalResults = 0
+    // IA inline dropdown expansion (hits under the tapped title, files under the tapped hit)
+    private var iaExpandedEntry: CuratedInternetArchiveEntry? = null
+    private var iaTargetRow: View? = null
+    private var iaHitRow: View? = null
+    private var iaHitsContainer: LinearLayout? = null
+    private var iaHitsHeader: TextView? = null
+    private var iaFilesContainer: LinearLayout? = null
+
+    /** Prefetched IA item metadata, keyed by identifier (top hits first). */
+    private val iaItemCache = java.util.concurrent.ConcurrentHashMap<String, LookupResult.Item>()
+
+    // Sequential bulk download of every storable file of one IA item.
+    private val iaBulkPending = ArrayDeque<Pair<ArchiveItem, ArchiveFile>>()
+    private var iaBulkActive = false
+    private var iaBulkDoneCount = 0
+
+    // Field Manual Vault state (categories -> manuals -> PDF download)
+    private var vaultCountsLoaded = false
+    private var vaultCounts: Map<String, Int> = emptyMap()
+    private val vaultPage1Cache = mutableMapOf<String, VaultSearchPage>()
+    private val vaultCategoryDetails = mutableMapOf<String, TextView>()
+    private var vaultSublistContainer: LinearLayout? = null
+    private var vaultSublistHeader: TextView? = null
+    private var vaultSublistCategory: String? = null
+    private var vaultSublistPage = 0
+    private var vaultSublistShown = 0
+    private var vaultSublistTotal = 0
+    private var vaultManualContainer: LinearLayout? = null
+    private var vaultManualRow: View? = null
+    private var vaultMoreRow: View? = null
+    private var vaultCurrentDetail: VaultPublicationDetail? = null
+    private var vaultLoadingCount = 0
+
+    // Curated ZIM library state (replaces generic catalog search in Kiwix mode)
+    private var curatedResolved: List<ResolvedCurated> = emptyList()
+    private var curatedCards: List<CuratedCard> = emptyList()
+    private var selectedCurated: CuratedZim? = null
+    private var curatedLoaded = false
+    private var curatedJob: Job? = null
+
+    // Offline Wikipedia (English) tier state
+    private var wikiTierEntries: Map<WikipediaTier, KiwixEntry> = emptyMap()
+    private var wikiTierCards: List<WikipediaTierCard> = emptyList()
+    private var selectedTier: WikipediaTier? = null
+    private var wikiLookupJob: Job? = null
 
     private var lookupJob: Job? = null
+
+    // Unified library-loading indicator state for both providers.
+    private var iaSearchLoading = false
+    private var iaItemLoading = false
+    private var kiwixCuratedLoading = false
+    private var kiwixTierLoading = false
+
+    private fun updateLoadingIndicator() {
+        val bar = findViewById<View>(R.id.progress_loading) ?: return
+        val loading = when (currentMode) {
+            ProviderMode.KIWIX_CATALOG -> kiwixCuratedLoading || kiwixTierLoading
+            ProviderMode.INTERNET_ARCHIVE -> iaSearchLoading || iaItemLoading
+            ProviderMode.FIELD_MANUAL_VAULT -> vaultLoadingCount > 0
+        }
+        bar.visibility = if (loading) View.VISIBLE else View.GONE
+    }
     private var searchQuery = ""
     private var searchPage = 1
     private var searchTotal = 0
@@ -70,18 +129,19 @@ class DownloadCenterActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_download_center)
         storage = LibraryStorageManager(this)
+        WikipediaDownloadQueue.init(java.io.File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json"))
         redFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
 
         findViewById<View>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<View>(R.id.btn_lookup).setOnClickListener { lookup() }
-        findViewById<View>(R.id.btn_load_more).setOnClickListener { loadMore() }
         findViewById<View>(R.id.btn_download).setOnClickListener { beginDownload() }
         findViewById<View>(R.id.btn_cancel_download).setOnClickListener {
             LibraryDownloadService.cancel(this)
         }
         findViewById<View>(R.id.btn_refresh_catalog).setOnClickListener {
             if (currentMode == ProviderMode.KIWIX_CATALOG) {
-                lookupKiwix(forceRefresh = true)
+                loadCuratedCatalog(forceRefresh = true)
+                loadWikipediaTiers(forceRefresh = true)
             }
         }
         findViewById<EditText>(R.id.et_archive_query).setOnEditorActionListener { _, actionId, _ ->
@@ -94,7 +154,16 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
 
         setupProviderSpinner()
-        setupKiwixFilterSpinners()
+        findViewById<View>(R.id.download_rows).visibility = View.GONE
+        findViewById<View>(R.id.tv_results_label).visibility = View.GONE
+        renderIaCuratedList()
+        listOf<View?>(
+            findViewById(R.id.layout_vault_banner),
+            findViewById(R.id.iv_vault_skull),
+            findViewById(R.id.tv_vault_visit),
+        ).forEach { bannerView ->
+            bannerView?.setOnClickListener { openVaultLink() }
+        }
         updateStorageInfoDisplay()
 
         updateDownloadButton(running = false)
@@ -108,6 +177,12 @@ class DownloadCenterActivity : AppCompatActivity() {
         lifecycleScope.launch {
             LibraryDownloads.ui.collect { renderProgress(it) }
         }
+        lifecycleScope.launch {
+            WikipediaDownloadQueue.records.collect {
+                renderWikipediaTiers()
+                renderCuratedCatalog()
+            }
+        }
     }
 
     override fun onResume() {
@@ -115,12 +190,16 @@ class DownloadCenterActivity : AppCompatActivity() {
         applyWindow()
         showCategoryFiles()
         updateStorageInfoDisplay()
+        renderWikipediaTiers()
+        renderCuratedCatalog()
+        updateLoadingIndicator()
     }
 
     private fun setupProviderSpinner() {
         val providers = listOf(
             getString(R.string.download_provider_archive),
             getString(R.string.download_provider_kiwix),
+            getString(R.string.download_provider_vault),
         )
         val adapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, providers)
         adapter.setDropDownViewResource(R.layout.item_category_dropdown)
@@ -128,7 +207,11 @@ class DownloadCenterActivity : AppCompatActivity() {
         spinner.adapter = adapter
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val newMode = if (position == 1) ProviderMode.KIWIX_CATALOG else ProviderMode.INTERNET_ARCHIVE
+                val newMode = when (position) {
+                    1 -> ProviderMode.KIWIX_CATALOG
+                    2 -> ProviderMode.FIELD_MANUAL_VAULT
+                    else -> ProviderMode.INTERNET_ARCHIVE
+                }
                 if (newMode != currentMode) {
                     currentMode = newMode
                     onProviderChanged()
@@ -139,83 +222,101 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * The Review-files listing and the global Download button belong to the
+     * Internet Archive and Kiwix providers only. Field Manual Vault (and any
+     * future provider) does not show them; per-item/per-manual buttons are
+     * used there instead.
+     */
+    private fun setReviewAndDownloadVisible(visible: Boolean) {
+        val value = if (visible) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.tv_category_files_label)?.visibility = value
+        findViewById<View>(R.id.category_file_rows)?.visibility = value
+        findViewById<View>(R.id.btn_download)?.visibility = value
+    }
+
+    private fun openVaultLink() {
+        val intent = Intent(Intent.ACTION_VIEW, "https://www.trex-arms.com/field-manual-vault".toUri())
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            setStatus(getString(R.string.vault_no_browser), failed = true, succeeded = false)
+        }
+    }
+
     private fun onProviderChanged() {
         val queryLabel = findViewById<TextView>(R.id.tv_query_label)
         val queryInput = findViewById<EditText>(R.id.et_archive_query)
-        val kiwixFilters = findViewById<View>(R.id.layout_kiwix_filters)
+        val lookupBtn = findViewById<View>(R.id.btn_lookup)
         val refreshBtn = findViewById<View>(R.id.btn_refresh_catalog)
 
         archiveItem = null
         selectedFile = null
-        selectedKiwixEntry = null
+        selectedCurated = null
         fileRows = emptyList()
-        kiwixEntries = emptyList()
+        iaBulkPending.clear()
+        iaBulkActive = false
+        collapseIaExpansion()
+        collapseVaultSublist()
         findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
         findViewById<TextView>(R.id.tv_results_label).text = ""
-        findViewById<View>(R.id.btn_load_more).visibility = View.GONE
 
+        findViewById<View>(R.id.layout_wikipedia_tiers).visibility =
+            if (currentMode == ProviderMode.KIWIX_CATALOG) View.VISIBLE else View.GONE
         if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            queryLabel.text = getString(R.string.download_provider_kiwix)
-            queryInput.hint = getString(R.string.download_kiwix_query_hint)
-            kiwixFilters.visibility = View.VISIBLE
+            // No catalog search in Kiwix mode: the curated library replaces it.
+            queryLabel.visibility = View.GONE
+            queryInput.visibility = View.GONE
+            lookupBtn.visibility = View.GONE
+            findViewById<View>(R.id.layout_curated_ia).visibility = View.GONE
+            findViewById<View>(R.id.layout_field_manual_vault).visibility = View.GONE
+            findViewById<View>(R.id.download_rows).visibility = View.GONE
+            findViewById<View>(R.id.tv_results_label).visibility = View.GONE
             refreshBtn.visibility = View.VISIBLE
-            setStatus("Browse or search Kiwix ZIM catalog.", failed = false, succeeded = false)
-            lookupKiwix(forceRefresh = false)
-        } else {
-            queryLabel.text = getString(R.string.download_query_label)
-            queryInput.hint = getString(R.string.download_query_hint)
-            kiwixFilters.visibility = View.GONE
+            setReviewAndDownloadVisible(true)
+            setStatus("Offline Wikipedia and the curated ZIM library.", failed = false, succeeded = false)
+            loadCuratedCatalog(forceRefresh = false)
+            loadWikipediaTiers(forceRefresh = false)
+            renderWikipediaTiers()
+            renderCuratedCatalog()
+        } else if (currentMode == ProviderMode.FIELD_MANUAL_VAULT) {
+            selectedTier = null
+            queryLabel.visibility = View.GONE
+            queryInput.visibility = View.GONE
+            lookupBtn.visibility = View.GONE
+            findViewById<View>(R.id.layout_curated_ia).visibility = View.GONE
+            findViewById<View>(R.id.layout_field_manual_vault).visibility = View.VISIBLE
+            findViewById<View>(R.id.download_rows).visibility = View.GONE
+            findViewById<View>(R.id.tv_results_label).visibility = View.GONE
             refreshBtn.visibility = View.GONE
-            setStatus("Look up an Internet Archive item or search.", failed = false, succeeded = false)
+            setReviewAndDownloadVisible(false)
+            setStatus(getString(R.string.download_provider_vault), failed = false, succeeded = false)
+            renderVaultCategories()
+            loadVaultCounts()
+        } else {
+            selectedTier = null
+            // No free-form search in IA mode either: the curated list
+            // (tapping an entry runs its search) replaces it.
+            queryLabel.visibility = View.GONE
+            queryInput.visibility = View.GONE
+            lookupBtn.visibility = View.GONE
+            findViewById<View>(R.id.layout_curated_ia).visibility = View.VISIBLE
+            findViewById<View>(R.id.layout_field_manual_vault).visibility = View.GONE
+            // IA results/files now expand inline under the tapped row.
+            findViewById<View>(R.id.download_rows).visibility = View.GONE
+            findViewById<View>(R.id.tv_results_label).visibility = View.GONE
+            refreshBtn.visibility = View.GONE
+            setReviewAndDownloadVisible(true)
+            renderIaCuratedList()
+                setStatus("Choose a title from the Internet Archive library.", failed = false, succeeded = false)
         }
+        updateLoadingIndicator()
         renderSelection()
     }
 
-    private fun setupKiwixFilterSpinners() {
-        val languages = listOf(
-            CategoryChoice("", getString(R.string.download_lang_all)),
-            CategoryChoice("eng", getString(R.string.download_lang_en)),
-            CategoryChoice("spa", getString(R.string.download_lang_es)),
-            CategoryChoice("fra", getString(R.string.download_lang_fr)),
-            CategoryChoice("deu", getString(R.string.download_lang_de)),
-        )
-        val langAdapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, languages)
-        langAdapter.setDropDownViewResource(R.layout.item_category_dropdown)
-        val langSpinner = findViewById<Spinner>(R.id.spinner_language)
-        langSpinner.adapter = langAdapter
-        langSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (currentMode == ProviderMode.KIWIX_CATALOG) lookupKiwix()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-
-        val sortOptions = listOf(
-            CategoryChoice("title", getString(R.string.download_sort_title)),
-            CategoryChoice("size", getString(R.string.download_sort_size)),
-        )
-        val sortAdapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, sortOptions)
-        sortAdapter.setDropDownViewResource(R.layout.item_category_dropdown)
-        val sortSpinner = findViewById<Spinner>(R.id.spinner_sort)
-        sortSpinner.adapter = sortAdapter
-        sortSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (currentMode == ProviderMode.KIWIX_CATALOG && kiwixEntries.isNotEmpty()) {
-                    sortAndRenderKiwixEntries()
-                }
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-    }
-
     private fun lookup() {
-        if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            lookupKiwix(forceRefresh = false)
-        } else {
-            lookupInternetArchive()
-        }
+        // Kiwix mode has no search tool; lookup serves Internet Archive only.
+        lookupInternetArchive()
     }
 
     private fun lookupInternetArchive() {
@@ -229,7 +330,8 @@ class DownloadCenterActivity : AppCompatActivity() {
         setStatus(getString(R.string.download_lookup_busy), failed = false, succeeded = false)
         lookupButton.isEnabled = false
         lookupButton.text = getString(R.string.download_lookup_busy)
-        findViewById<View>(R.id.btn_load_more).visibility = View.GONE
+        iaSearchLoading = true
+        updateLoadingIndicator()
         lookupJob = lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { InternetArchive.lookup(searchQuery) }
@@ -240,171 +342,809 @@ class DownloadCenterActivity : AppCompatActivity() {
                     is LookupResult.Item -> showItem(result.item)
                 }
             } finally {
+                iaSearchLoading = false
                 if (!isDestroyed) {
                     lookupButton.isEnabled = true
                     lookupButton.text = getString(R.string.download_lookup)
+                    updateLoadingIndicator()
                 }
             }
         }
     }
 
-    private fun lookupKiwix(forceRefresh: Boolean = false, append: Boolean = false) {
-        if (lookupJob?.isActive == true) return
-        val queryField = findViewById<EditText>(R.id.et_archive_query)
-        val query = queryField.text.toString().trim()
-        val langSpinner = findViewById<Spinner>(R.id.spinner_language)
-        val selectedLang = (langSpinner.selectedItem as? CategoryChoice)?.id.orEmpty()
-        val lookupButton = findViewById<MaterialButton>(R.id.btn_lookup)
-
-        getSystemService(InputMethodManager::class.java)
-            ?.hideSoftInputFromWindow(queryField.windowToken, 0)
-
-        if (!append) kiwixStart = 0
-        setStatus(getString(R.string.download_lookup_busy), failed = false, succeeded = false)
-        lookupButton.isEnabled = false
-        lookupButton.text = getString(R.string.download_lookup_busy)
-
-        lookupJob = lifecycleScope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    KiwixCatalog.fetchEntries(
-                        context = this@DownloadCenterActivity,
-                        query = query,
-                        language = selectedLang,
-                        start = kiwixStart,
-                        count = KiwixCatalog.DEFAULT_PAGE_SIZE,
-                        forceRefresh = forceRefresh,
-                    )
-                }
-                if (isDestroyed) return@launch
-                when (result) {
-                    is KiwixResult.Failed -> showLookupFailure(result.message)
-                    is KiwixResult.Success -> showKiwixFeed(result.feed, append = append)
-                }
-            } finally {
-                if (!isDestroyed) {
-                    lookupButton.isEnabled = true
-                    lookupButton.text = getString(R.string.download_lookup)
-                }
+    private fun loadWikipediaTiers(forceRefresh: Boolean) {
+        if (wikiLookupJob?.isActive == true) return
+        kiwixTierLoading = true
+        updateLoadingIndicator()
+        wikiLookupJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                KiwixCatalog.fetchEntries(
+                    context = this@DownloadCenterActivity,
+                    query = "",
+                    category = WikipediaTiers.CATALOG_CATEGORY,
+                    language = WikipediaTiers.LANGUAGE_ENG,
+                    start = 0,
+                    count = KiwixCatalog.DEFAULT_PAGE_SIZE * 2,
+                    forceRefresh = forceRefresh,
+                )
             }
+            if (isDestroyed) return@launch
+            if (result is KiwixResult.Success) {
+                wikiTierEntries = WikipediaTiers.resolve(result.feed.entries)
+            }
+            renderWikipediaTiers()
+            kiwixTierLoading = false
+            updateLoadingIndicator()
         }
     }
 
-    private fun showKiwixFeed(feed: KiwixFeed, append: Boolean) {
-        archiveItem = null
-        selectedFile = null
+    private fun installedZimFileNames(): List<String> {
+        val zimRoot = java.io.File(storage.libraryDir, LibraryPaths.topFolder("zim"))
+        if (!zimRoot.isDirectory) return emptyList()
+        return zimRoot.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".zim", ignoreCase = true) }
+            .map { it.name }
+            .toList()
+    }
 
-        if (append) {
-            kiwixEntries = kiwixEntries + feed.entries
-        } else {
-            kiwixEntries = feed.entries
-            selectedKiwixEntry = null
-        }
-        kiwixTotalResults = feed.totalResults
-
-        if (kiwixEntries.isEmpty()) {
-            setStatus("No Kiwix ZIM archives matched.", failed = true, succeeded = false)
-            findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
-            findViewById<TextView>(R.id.tv_results_label).text = ""
-            findViewById<View>(R.id.btn_load_more).visibility = View.GONE
-            renderSelection()
+    /**
+     * Resolves every curated entry to the newest edition on its collection
+     * folder index, then HEAD-verifies size and `.sha256` availability —
+     * the same pre-download checking tier downloads get, applied again in
+     * the service immediately before transfer.
+     */
+    private fun loadCuratedCatalog(forceRefresh: Boolean) {
+        if (curatedJob?.isActive == true) return
+        if (curatedLoaded && !forceRefresh) {
+            renderCuratedCatalog()
             return
         }
-
-        setStatus("Choose a Kiwix ZIM archive.", failed = false, succeeded = false)
-        sortAndRenderKiwixEntries()
+        setStatus(getString(R.string.curated_loading), failed = false, succeeded = false)
+        kiwixCuratedLoading = true
+        updateLoadingIndicator()
+        curatedJob = lifecycleScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                val indexes = CuratedZimCatalog.folders().associateWith { folder ->
+                    runCatching { KiwixCatalog.httpGet(CuratedZimCatalog.indexUrl(folder)) }.getOrNull()
+                }
+                CuratedZimCatalog.zimEntries.map { entry ->
+                    val url = CuratedZimCatalog.newestUrlFor(entry, indexes[entry.folder])
+                    val fileName = url.substringAfterLast('/')
+                    val size = runCatching { KiwixCatalog.headCheck(url) }
+                        .getOrNull()?.sizeBytes ?: 0L
+                    val sha = if (runCatching { KiwixCatalog.headCheck("$url.sha256") }.isSuccess) {
+                        "$url.sha256"
+                    } else {
+                        ""
+                    }
+                    ResolvedCurated(entry, fileName, url, size, sha)
+                }
+            }
+            if (isDestroyed) return@launch
+            curatedResolved = resolved
+            curatedLoaded = true
+            setStatus("Offline Wikipedia and the curated ZIM library.", failed = false, succeeded = false)
+            renderCuratedCatalog()
+            kiwixCuratedLoading = false
+            updateLoadingIndicator()
+        }
     }
 
-    private fun sortAndRenderKiwixEntries() {
-        val sortSpinner = findViewById<Spinner>(R.id.spinner_sort)
-        val sortBy = (sortSpinner.selectedItem as? CategoryChoice)?.id ?: "title"
-
-        val sorted = if (sortBy == "size") {
-            kiwixEntries.sortedByDescending { it.sizeBytes }
+    private fun renderCuratedCatalog() {
+        if (!this::storage.isInitialized) return
+        val rows = findViewById<LinearLayout>(R.id.curated_rows) ?: return
+        val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+        val installedNames = installedZimFileNames()
+        val byTitle = curatedResolved.associateBy { it.entry.title }
+        val cards = CuratedZimCatalog.zimEntries.map { entry ->
+            CuratedZimCatalog.evaluate(
+                entry = entry,
+                resolved = byTitle[entry.title],
+                installedFileNames = installedNames,
+                capacity = capacity,
+                partialBytesForFile = { partialBytesForTierFile(it) },
+                downloadStateForFile = { fileName ->
+                    WikipediaDownloadQueue.uiStateFor(fileName)
+                        ?: if (LibraryDownloads.ui.value.running &&
+                            LibraryDownloads.ui.value.title == fileName.substringAfterLast('/')
+                        ) {
+                            WikipediaTierState.DOWNLOADING
+                        } else {
+                            null
+                        }
+                },
+            )
+        }
+        curatedCards = cards
+        if (selectedCurated != null && cards.firstOrNull { it.entry == selectedCurated }
+                ?.state !in listOf(
+                    WikipediaTierState.AVAILABLE,
+                    WikipediaTierState.UPDATE_AVAILABLE,
+                    WikipediaTierState.FAILED,
+                    WikipediaTierState.DOWNLOADING,
+                )
+        ) {
+            selectedCurated = null
+        }
+        rows.removeAllViews()
+        for (card in cards) {
+            rows.addView(curatedRow(card, rows))
+        }
+        val summary = findViewById<TextView>(R.id.tv_curated_selected_summary)
+        val selectedCard = selectedCurated?.let { entry -> cards.firstOrNull { it.entry == entry } }
+        summary.text = if (selectedCard == null || selectedCard.resolved == null) {
+            getString(R.string.curated_no_selection)
         } else {
-            kiwixEntries.sortedBy { it.title.lowercase() }
+            val required = selectedCard.requiredNowBytes
+            val remaining = when {
+                required == Long.MAX_VALUE || capacity == null -> "—"
+                else -> LibraryDownloadService.formatBytes((capacity.usableBytes - required).coerceAtLeast(0L))
+            }
+            getString(
+                R.string.wiki_selected_summary,
+                selectedCard.entry.title,
+                if (selectedCard.resolved.sizeBytes > 0L) {
+                    LibraryDownloadService.formatBytes(selectedCard.resolved.sizeBytes)
+                } else {
+                    getString(R.string.download_size_unknown)
+                },
+                remaining,
+            )
+        }
+        updateDownloadButton(LibraryDownloads.ui.value.running)
+    }
+
+    private fun curatedRow(card: CuratedCard, parent: android.view.ViewGroup): View {
+        val row = LayoutInflater.from(this).inflate(R.layout.item_wikipedia_tier, parent, false)
+        val title = row.findViewById<TextView>(R.id.tv_wiki_tier_title)
+        val detail = row.findViewById<TextView>(R.id.tv_wiki_tier_detail)
+        val state = row.findViewById<TextView>(R.id.tv_wiki_tier_state)
+        val checkbox = row.findViewById<CheckBox>(R.id.cb_wiki_tier)
+        val resolved = card.resolved
+        val sizeText = if (resolved != null && resolved.sizeBytes > 0L) {
+            LibraryDownloadService.formatBytes(resolved.sizeBytes)
+        } else {
+            getString(R.string.download_size_unknown)
+        }
+        val dateText = resolved?.let { WikipediaTiers.dateOfFileName(it.resolvedFileName) }.orEmpty()
+        title.text = listOf(card.entry.title, sizeText, dateText)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        detail.text = listOf(
+            resolved?.resolvedFileName ?: card.entry.fileName,
+            card.reason,
+        ).joinToString("\n")
+        val selectable = card.state == WikipediaTierState.AVAILABLE ||
+            card.state == WikipediaTierState.UPDATE_AVAILABLE ||
+            card.state == WikipediaTierState.FAILED
+        val stateLabel = getString(wikiStateLabelRes(card.state)).replace("%%", "%")
+        state.text = if (selectedCurated == card.entry && selectable) {
+            "$stateLabel · ${getString(R.string.wiki_state_selected)}"
+        } else {
+            stateLabel
+        }
+        val greyed = !selectable && card.state != WikipediaTierState.ALREADY_INSTALLED &&
+            card.state != WikipediaTierState.DOWNLOADING
+        val alpha = if (greyed) 0.45f else 1f
+        title.alpha = alpha
+        detail.alpha = alpha
+        state.setTextColor(
+            ContextCompat.getColor(
+                this,
+                when (card.state) {
+                    WikipediaTierState.FAILED -> R.color.red_accent
+                    WikipediaTierState.ALREADY_INSTALLED -> R.color.field_green
+                    WikipediaTierState.INSUFFICIENT_STORAGE, WikipediaTierState.NOT_IN_CATALOG -> R.color.text_secondary
+                    else -> R.color.amber_accent
+                },
+            ),
+        )
+        checkbox.setOnCheckedChangeListener(null)
+        checkbox.isChecked = selectedCurated == card.entry
+        checkbox.isEnabled = selectable
+        checkbox.setOnCheckedChangeListener { _, checked -> onCuratedChecked(card.entry, checked) }
+        row.isEnabled = selectable
+        row.setOnClickListener {
+            if (selectable) onCuratedChecked(card.entry, selectedCurated != card.entry)
+        }
+        return row
+    }
+
+    private fun onCuratedChecked(entry: CuratedZim, checked: Boolean) {
+        if (checked) {
+            selectedCurated = entry
+            selectedTier = null
+            renderSelection()
+        } else if (selectedCurated == entry) {
+            selectedCurated = null
+        }
+        renderCuratedCatalog()
+        renderWikipediaTiers()
+    }
+
+    private fun selectedCuratedCard(): CuratedCard? =
+        selectedCurated?.let { entry -> curatedCards.firstOrNull { it.entry == entry } }
+
+    private fun renderIaCuratedList() {
+        val rows = findViewById<LinearLayout>(R.id.ia_curated_rows) ?: return
+        collapseIaExpansion()
+        rows.removeAllViews()
+        for (entry in CuratedInternetArchiveCatalog.entries) {
+            val row = LayoutInflater.from(this).inflate(R.layout.item_download_row, rows, false)
+            row.findViewById<TextView>(R.id.tv_row_title).text = entry.title
+            row.findViewById<TextView>(R.id.tv_row_detail).text = entry.query
+            row.setOnClickListener { runIaCuratedSearch(entry, row) }
+            rows.addView(row)
+        }
+    }
+
+    private fun runIaCuratedSearch(entry: CuratedInternetArchiveEntry, row: View) {
+        if (iaExpandedEntry == entry && iaHitsContainer != null) {
+            collapseIaExpansion()
+            return
+        }
+        collapseIaExpansion()
+        iaExpandedEntry = entry
+        iaTargetRow = row
+        // Instant feedback: the dropdown opens under the tapped title right
+        // away with a Loading header instead of popping in seconds later.
+        val parent = row.parent as? android.view.ViewGroup
+        if (parent != null) {
+            val created = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24, 4, 0, 4)
+            }
+            val header = TextView(this).apply {
+                text = getString(R.string.download_lookup_busy)
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(
+                    ContextCompat.getColor(this@DownloadCenterActivity, R.color.amber_accent),
+                )
+            }
+            created.addView(header)
+            iaHitsHeader = header
+            parent.addView(created, parent.indexOfChild(row) + 1)
+            iaHitsContainer = created
+        }
+        findViewById<EditText>(R.id.et_archive_query).setText(entry.query)
+        lookupInternetArchive()
+    }
+
+    private fun collapseFilesExpansion() {
+        iaFilesContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        iaFilesContainer = null
+    }
+
+    private fun collapseIaExpansion() {
+        collapseFilesExpansion()
+        iaHitsContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        iaHitsContainer = null
+        iaHitsHeader = null
+        iaHitRow = null
+        iaTargetRow = null
+        iaExpandedEntry = null
+    }
+
+    private fun vaultLoadingStarted() {
+        vaultLoadingCount += 1
+        updateLoadingIndicator()
+    }
+
+    private fun vaultLoadingFinished() {
+        vaultLoadingCount = (vaultLoadingCount - 1).coerceAtLeast(0)
+        updateLoadingIndicator()
+    }
+
+    private fun renderVaultCategories() {
+        val rows = findViewById<LinearLayout>(R.id.vault_category_rows) ?: return
+        collapseVaultSublist()
+        rows.removeAllViews()
+        vaultCategoryDetails.clear()
+        for (category in FieldManualVault.categories) {
+            val row = LayoutInflater.from(this).inflate(R.layout.item_download_row, rows, false)
+            row.findViewById<TextView>(R.id.tv_row_title).text = category
+            val detail = row.findViewById<TextView>(R.id.tv_row_detail)
+            val count = vaultCounts[category]
+            if (count != null) {
+                detail.text = resources.getQuantityString(
+                    R.plurals.vault_publications_count, count, count,
+                )
+            }
+            vaultCategoryDetails[category] = detail
+            row.setOnClickListener { onVaultCategoryTapped(category, row) }
+            rows.addView(row)
+        }
+    }
+
+    private fun loadVaultCounts() {
+        if (vaultCountsLoaded) return
+        vaultLoadingStarted()
+        lifecycleScope.launch {
+            val results = withContext(Dispatchers.IO) {
+                FieldManualVault.categories.map { category ->
+                    category to runCatching {
+                        FieldManualVault.searchCategory(category, 1)
+                    }.getOrNull()
+                }
+            }
+            vaultLoadingFinished()
+            if (isDestroyed) return@launch
+            val counts = mutableMapOf<String, Int>()
+            for ((category, page) in results) {
+                if (page != null) {
+                    counts[category] = page.total
+                    vaultPage1Cache[category] = page
+                }
+            }
+            if (counts.isNotEmpty()) {
+                vaultCounts = counts
+                vaultCountsLoaded = true
+                for ((category, count) in counts) {
+                    vaultCategoryDetails[category]?.text = resources.getQuantityString(
+                        R.plurals.vault_publications_count, count, count,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun vaultSectionHeader(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.amber_accent))
+    }
+
+    private fun onVaultCategoryTapped(category: String, row: View) {
+        if (vaultSublistCategory == category && vaultSublistContainer != null) {
+            collapseVaultSublist()
+            return
+        }
+        collapseVaultSublist()
+        vaultSublistCategory = category
+        val parent = row.parent as? android.view.ViewGroup ?: return
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 4, 0, 4)
+        }
+        val header = vaultSectionHeader(category)
+        val loading = TextView(this).apply {
+            text = getString(R.string.download_lookup_busy)
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.text_secondary))
+        }
+        container.addView(header)
+        container.addView(loading)
+        parent.addView(container, parent.indexOfChild(row) + 1)
+        vaultSublistContainer = container
+        vaultSublistHeader = header
+        val cached = vaultPage1Cache[category]
+        if (cached != null) {
+            vaultSublistPage = 1
+            populateVaultSublist(category, cached, container, append = false)
+            return
+        }
+        vaultLoadingStarted()
+        lifecycleScope.launch {
+            val page = withContext(Dispatchers.IO) {
+                runCatching { FieldManualVault.searchCategory(category, 1) }.getOrNull()
+            }
+            vaultLoadingFinished()
+            if (isDestroyed || vaultSublistCategory != category) return@launch
+            if (page == null) {
+                loading.text = getString(R.string.vault_unreachable)
+                setStatus("The Field Manual Vault could not be reached.", failed = true, succeeded = false)
+                return@launch
+            }
+            vaultPage1Cache[category] = page
+            vaultSublistPage = 1
+            populateVaultSublist(category, page, container, append = false)
+        }
+    }
+
+    private fun populateVaultSublist(
+        category: String,
+        page: VaultSearchPage,
+        container: LinearLayout,
+        append: Boolean,
+    ) {
+        vaultMoreRow?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        vaultMoreRow = null
+        if (!append) {
+            container.removeAllViews()
+            val header = vaultSectionHeader(category)
+            container.addView(header)
+            vaultSublistHeader = header
+            vaultSublistShown = 0
+        }
+        vaultSublistTotal = page.total
+        for (manual in page.manuals) {
+            container.addView(vaultManualRowView(manual, container))
+            vaultSublistShown += 1
+        }
+        vaultSublistHeader?.text = getString(
+            R.string.vault_count_format, category, vaultSublistShown, vaultSublistTotal,
+        )
+        if (vaultSublistShown < vaultSublistTotal && vaultSublistPage < FieldManualVault.MAX_PAGE) {
+            val moreRow = inflateRow(getString(R.string.vault_load_more), "")
+            moreRow.setOnClickListener { onVaultLoadMore() }
+            container.addView(moreRow)
+            vaultMoreRow = moreRow
+        }
+    }
+
+    private fun onVaultLoadMore() {
+        val category = vaultSublistCategory ?: return
+        val container = vaultSublistContainer ?: return
+        val nextPage = vaultSublistPage + 1
+        vaultLoadingStarted()
+        lifecycleScope.launch {
+            val page = withContext(Dispatchers.IO) {
+                runCatching { FieldManualVault.searchCategory(category, nextPage) }.getOrNull()
+            }
+            vaultLoadingFinished()
+            if (isDestroyed || vaultSublistCategory != category) return@launch
+            if (page == null) {
+                setStatus("The Field Manual Vault could not be reached.", failed = true, succeeded = false)
+                return@launch
+            }
+            vaultSublistPage = nextPage
+            populateVaultSublist(category, page, container, append = true)
+        }
+    }
+
+    private fun vaultManualRowView(manual: VaultManual, parent: android.view.ViewGroup): View {
+        val row = inflateRow(manual.heading, manual.metadata)
+        row.setOnClickListener { onVaultManualTapped(manual, row) }
+        return row
+    }
+
+    private fun onVaultManualTapped(manual: VaultManual, row: View) {
+        if (vaultManualRow == row && vaultManualContainer != null) {
+            collapseVaultManual()
+            return
+        }
+        collapseVaultManual()
+        vaultManualRow = row
+        vaultCurrentDetail = null
+        val parent = row.parent as? android.view.ViewGroup ?: return
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 4, 0, 4)
+        }
+        container.addView(vaultSectionHeader(getString(R.string.download_files)))
+        val loadingButton = vaultDownloadButton(getString(R.string.ia_loading_files), enabled = false) {}
+        container.addView(loadingButton)
+        parent.addView(container, parent.indexOfChild(row) + 1)
+        vaultManualContainer = container
+        vaultLoadingStarted()
+        lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val detail = FieldManualVault.getPublication(manual.id)
+                    val size = runCatching { KiwixCatalog.headCheck(detail.epubUrl) }
+                        .getOrNull()?.sizeBytes ?: 0L
+                    val sha = if (runCatching {
+                            KiwixCatalog.headCheck(detail.epubUrl + ".sha256")
+                        }.isSuccess) {
+                        detail.epubUrl + ".sha256"
+                    } else {
+                        ""
+                    }
+                    detail.copy(epubSizeBytes = size, sha256Url = sha)
+                }.getOrNull()
+            }
+            vaultLoadingFinished()
+            if (isDestroyed || vaultManualRow != row) return@launch
+            if (loaded == null) {
+                setStatus("The Field Manual Vault could not be reached.", failed = true, succeeded = false)
+                collapseVaultManual()
+                return@launch
+            }
+            vaultCurrentDetail = loaded
+            renderVaultManualExpansion(loaded)
+        }
+    }
+
+    private fun vaultDownloadButton(label: String, enabled: Boolean, onClick: () -> Unit): View =
+        com.google.android.material.button.MaterialButton(this).apply {
+            text = label
+            isEnabled = enabled
+            isAllCaps = false
+            minHeight = (48 * resources.displayMetrics.density).toInt()
+            setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.card_bg),
+            )
+            setStrokeColorResource(R.color.amber_accent)
+            setOnClickListener { onClick() }
         }
 
-        val rows = findViewById<LinearLayout>(R.id.download_rows)
-        rows.removeAllViews()
-
-        sorted.forEach { entry ->
-            val sizeStr = if (entry.sizeBytes > 0L) {
-                LibraryDownloadService.formatBytes(entry.sizeBytes)
+    private fun renderVaultManualExpansion(detail: VaultPublicationDetail) {
+        val container = vaultManualContainer ?: return
+        container.removeAllViews()
+        container.addView(vaultSectionHeader(detail.heading.ifBlank { getString(R.string.download_files) }))
+        val placed = LibraryPaths.place(
+            storage.libraryDir, selectedCategory(), detail.epubFileName, "epub",
+        )
+        val destination = placed?.destination
+        val installedCurrent = destination?.isFile == true &&
+            detail.epubSizeBytes > 0L && destination.length() == detail.epubSizeBytes
+        if (installedCurrent) {
+            val installed = TextView(this).apply {
+                text = getString(R.string.ia_installed_detail)
+                textSize = 15f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.field_green))
+            }
+            container.addView(installed)
+        } else {
+            val sizeText = if (detail.epubSizeBytes > 0L) {
+                LibraryDownloadService.formatBytes(detail.epubSizeBytes)
             } else {
                 getString(R.string.download_size_unknown)
             }
-
-            val detail = listOf(
-                "Variant: ${entry.variant}",
-                sizeStr,
-                entry.language.uppercase(),
-                entry.category,
-                entry.license,
-            ).filter { it.isNotBlank() }.joinToString(" · ")
-
-            val row = inflateRow(entry.title, "${entry.summary}\n$detail")
-            row.tag = entry
-            row.setOnClickListener { selectKiwixEntry(entry) }
-            rows.addView(row)
+            val button = vaultDownloadButton(
+                getString(R.string.ia_download_button, sizeText),
+                enabled = true,
+            ) { startVaultDownload(detail) }
+            container.addView(button)
         }
-
-        findViewById<TextView>(R.id.tv_results_label).text = getString(
-            R.string.download_results_count,
-            sorted.size,
-            kiwixTotalResults.coerceAtLeast(sorted.size),
-        )
-
-        val more = findViewById<View>(R.id.btn_load_more)
-        more.visibility = if (sorted.size < kiwixTotalResults) View.VISIBLE else View.GONE
-        renderSelection()
     }
 
-    private fun selectKiwixEntry(entry: KiwixEntry) {
-        selectedKiwixEntry = entry
-        renderSelection()
-        checkStorageForEntry(entry.sizeBytes)
-    }
-
-    private fun loadMore() {
-        if (lookupJob?.isActive == true) return
-        if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            kiwixStart += KiwixCatalog.DEFAULT_PAGE_SIZE
-            lookupKiwix(forceRefresh = false, append = true)
-        } else {
-            if (searchQuery.isBlank()) return
-            val nextPage = searchPage + 1
-            val moreButton = findViewById<MaterialButton>(R.id.btn_load_more)
-            moreButton.isEnabled = false
-            moreButton.text = getString(R.string.download_load_more_busy)
-            lookupJob = lifecycleScope.launch {
-                try {
-                    val result = withContext(Dispatchers.IO) { InternetArchive.searchPage(searchQuery, nextPage) }
-                    if (isDestroyed) return@launch
-                    when (result) {
-                        is LookupResult.Failed -> setStatus(result.message, failed = true, succeeded = false)
-                        is LookupResult.Hits -> showHits(result, append = true)
-                        is LookupResult.Item -> showItem(result.item)
-                    }
-                } finally {
-                    if (!isDestroyed) {
-                        moreButton.isEnabled = true
-                        moreButton.text = getString(R.string.download_load_more)
-                    }
-                }
+    private fun refreshVaultManualExpansion(detail: VaultPublicationDetail) {
+        if (vaultManualContainer == null) return
+        lifecycleScope.launch {
+            val size = withContext(Dispatchers.IO) {
+                runCatching { KiwixCatalog.headCheck(detail.epubUrl) }
+                    .getOrNull()?.sizeBytes ?: detail.epubSizeBytes
             }
+            if (isDestroyed) return@launch
+            val refreshed = detail.copy(epubSizeBytes = size)
+            vaultCurrentDetail = refreshed
+            renderVaultManualExpansion(refreshed)
         }
     }
+
+    private fun startVaultDownload(detail: VaultPublicationDetail) {
+        if (LibraryDownloads.ui.value.running) {
+            setStatus("A download is already running.", failed = true, succeeded = false)
+            return
+        }
+        val category = selectedCategory()
+        val placed = LibraryPaths.place(
+            storage.libraryDir, category, detail.epubFileName, "epub",
+        )
+        if (placed == null) {
+            setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+            return
+        }
+        val partialBytes = placed.partial.takeIf { it.isFile }?.length() ?: 0L
+        val requiredNow = StorageCapacity.requiredNow(detail.epubSizeBytes, partialBytes)
+        val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+        if (detail.epubSizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+            setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
+            return
+        }
+        vaultCurrentDetail = detail
+        LibraryDownloadService.start(
+            context = this,
+            identifier = detail.slug,
+            fileName = detail.epubFileName,
+            extension = "epub",
+            category = category,
+            url = detail.epubUrl,
+            expectedBytes = detail.epubSizeBytes,
+            sha256Url = detail.sha256Url,
+            checkedDownload = true,
+            validateZim = false,
+        )
+    }
+
+    private fun collapseVaultManual() {
+        vaultManualContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        vaultManualContainer = null
+        vaultManualRow = null
+        vaultCurrentDetail = null
+    }
+
+    private fun collapseVaultSublist() {
+        collapseVaultManual()
+        vaultMoreRow = null
+        vaultSublistContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        vaultSublistContainer = null
+        vaultSublistHeader = null
+        vaultSublistCategory = null
+        vaultSublistPage = 0
+        vaultSublistShown = 0
+        vaultSublistTotal = 0
+    }
+
+    private fun partialBytesForTierFile(fileName: String): Long {
+        val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), fileName, "zim")
+        return placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
+    }
+
+    private fun renderWikipediaTiers() {
+        if (!this::storage.isInitialized) return
+        val rows = findViewById<LinearLayout>(R.id.wiki_tier_rows) ?: return
+        val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+        updateStorageInfoDisplay(capacity)
+        val installedNames = installedZimFileNames()
+        val installedFileName = WikipediaTiers.currentInstalled(installedNames)
+        val cards = WikipediaTier.entries.map { tier ->
+            WikipediaTiers.evaluate(
+                tier = tier,
+                entry = wikiTierEntries[tier],
+                installedFileName = installedFileName,
+                capacity = capacity,
+                partialBytesForFile = { partialBytesForTierFile(it) },
+                downloadStateForFile = { fileName ->
+                    WikipediaDownloadQueue.uiStateFor(fileName)
+                        ?: if (LibraryDownloads.ui.value.running &&
+                            LibraryDownloads.ui.value.title == fileName.substringAfterLast('/')
+                        ) {
+                            WikipediaTierState.DOWNLOADING
+                        } else {
+                            null
+                        }
+                },
+            )
+        }
+        wikiTierCards = cards
+        if (selectedTier != null && cards.firstOrNull { it.tier == selectedTier }
+                ?.state !in listOf(
+                    WikipediaTierState.AVAILABLE,
+                    WikipediaTierState.UPDATE_AVAILABLE,
+                    WikipediaTierState.FAILED,
+                    WikipediaTierState.DOWNLOADING,
+                )
+        ) {
+            selectedTier = null
+        }
+        rows.removeAllViews()
+        for (card in cards) {
+            rows.addView(wikipediaTierRow(card, rows))
+        }
+        val storageWarning = findViewById<TextView>(R.id.tv_wiki_storage)
+        storageWarning.text = if (capacity?.belowReserve == true) {
+            getString(
+                R.string.wiki_storage_below_reserve,
+                LibraryDownloadService.formatBytes(capacity.totalBytes),
+                LibraryDownloadService.formatBytes(capacity.availableBytes),
+                LibraryDownloadService.formatBytes(capacity.reserveBytes),
+            )
+        } else {
+            ""
+        }
+        val summary = findViewById<TextView>(R.id.tv_wiki_selected_summary)
+        val selectedCard = selectedTier?.let { tier -> cards.firstOrNull { it.tier == tier } }
+        summary.text = if (selectedCard == null || selectedCard.entry == null) {
+            getString(R.string.wiki_no_selection)
+        } else {
+            val required = selectedCard.requiredNowBytes
+            val remaining = when {
+                required == Long.MAX_VALUE || capacity == null -> "—"
+                else -> LibraryDownloadService.formatBytes((capacity.usableBytes - required).coerceAtLeast(0L))
+            }
+            getString(
+                R.string.wiki_selected_summary,
+                getString(wikiTierNameRes(selectedCard.tier)),
+                if (selectedCard.entry.sizeBytes > 0L) {
+                    LibraryDownloadService.formatBytes(selectedCard.entry.sizeBytes)
+                } else {
+                    getString(R.string.download_size_unknown)
+                },
+                remaining,
+            )
+        }
+        updateDownloadButton(LibraryDownloads.ui.value.running)
+    }
+
+    private fun wikipediaTierRow(card: WikipediaTierCard, parent: android.view.ViewGroup): View {
+        val row = LayoutInflater.from(this).inflate(R.layout.item_wikipedia_tier, parent, false)
+        val title = row.findViewById<TextView>(R.id.tv_wiki_tier_title)
+        val detail = row.findViewById<TextView>(R.id.tv_wiki_tier_detail)
+        val state = row.findViewById<TextView>(R.id.tv_wiki_tier_state)
+        val checkbox = row.findViewById<CheckBox>(R.id.cb_wiki_tier)
+        val entry = card.entry
+        val sizeText = if (entry != null && entry.sizeBytes > 0L) {
+            LibraryDownloadService.formatBytes(entry.sizeBytes)
+        } else {
+            getString(R.string.download_size_unknown)
+        }
+        val dateText = entry?.let { WikipediaTiers.dateOfFileName(WikipediaTiers.fileNameOf(it)) }.orEmpty()
+        title.text = listOf(
+            getString(wikiTierNameRes(card.tier)),
+            sizeText,
+            dateText,
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+        detail.text = listOf(
+            getString(wikiTierDescRes(card.tier)),
+            entry?.let { WikipediaTiers.fileNameOf(it) }.orEmpty(),
+            card.reason,
+        ).filter { it.isNotBlank() }.joinToString("\n")
+        val selectable = card.state == WikipediaTierState.AVAILABLE ||
+            card.state == WikipediaTierState.UPDATE_AVAILABLE ||
+            card.state == WikipediaTierState.FAILED
+        // %% in the XML source is a literal percent once displayed.
+        val stateLabel = getString(wikiStateLabelRes(card.state)).replace("%%", "%")
+        state.text = if (selectedTier == card.tier && selectable) {
+            "$stateLabel · ${getString(R.string.wiki_state_selected)}"
+        } else {
+            stateLabel
+        }
+        val greyed = !selectable && card.state != WikipediaTierState.ALREADY_INSTALLED &&
+            card.state != WikipediaTierState.DOWNLOADING
+        val alpha = if (greyed) 0.45f else 1f
+        title.alpha = alpha
+        detail.alpha = alpha
+        state.setTextColor(
+            ContextCompat.getColor(
+                this,
+                when (card.state) {
+                    WikipediaTierState.FAILED -> R.color.red_accent
+                    WikipediaTierState.ALREADY_INSTALLED -> R.color.field_green
+                    WikipediaTierState.INSUFFICIENT_STORAGE, WikipediaTierState.NOT_IN_CATALOG -> R.color.text_secondary
+                    else -> R.color.amber_accent
+                },
+            ),
+        )
+        checkbox.setOnCheckedChangeListener(null)
+        checkbox.isChecked = selectedTier == card.tier
+        checkbox.isEnabled = selectable
+        checkbox.setOnCheckedChangeListener { _, checked -> onTierChecked(card.tier, checked) }
+        row.isEnabled = selectable
+        row.setOnClickListener {
+            if (selectable) onTierChecked(card.tier, selectedTier != card.tier)
+        }
+        return row
+    }
+
+    private fun onTierChecked(tier: WikipediaTier, checked: Boolean) {
+        if (checked) {
+            selectedTier = tier
+            selectedCurated = null
+            renderSelection()
+        } else if (selectedTier == tier) {
+            selectedTier = null
+        }
+        renderWikipediaTiers()
+        renderCuratedCatalog()
+    }
+
+    private fun wikiStateLabelRes(state: WikipediaTierState): Int = when (state) {
+        WikipediaTierState.AVAILABLE -> R.string.wiki_state_available
+        WikipediaTierState.INSUFFICIENT_STORAGE -> R.string.wiki_state_insufficient
+        WikipediaTierState.ALREADY_INSTALLED -> R.string.wiki_state_installed
+        WikipediaTierState.UPDATE_AVAILABLE -> R.string.wiki_state_update
+        WikipediaTierState.DOWNLOADING -> R.string.wiki_state_downloading
+        WikipediaTierState.FAILED -> R.string.wiki_state_failed
+        WikipediaTierState.NOT_IN_CATALOG -> R.string.wiki_state_not_in_catalog
+    }
+
+    private fun wikiTierNameRes(tier: WikipediaTier): Int = when (tier) {
+        WikipediaTier.ESSENTIAL -> R.string.wiki_tier_essential
+        WikipediaTier.STANDARD -> R.string.wiki_tier_standard
+        WikipediaTier.COMPREHENSIVE -> R.string.wiki_tier_comprehensive
+    }
+
+    private fun wikiTierDescRes(tier: WikipediaTier): Int = when (tier) {
+        WikipediaTier.ESSENTIAL -> R.string.wiki_tier_essential_desc
+        WikipediaTier.STANDARD -> R.string.wiki_tier_standard_desc
+        WikipediaTier.COMPREHENSIVE -> R.string.wiki_tier_comprehensive_desc
+    }
+
+    private fun selectedTierCard(): WikipediaTierCard? =
+        selectedTier?.let { tier -> wikiTierCards.firstOrNull { it.tier == tier } }
 
     private fun showLookupFailure(message: String) {
         archiveItem = null
         selectedFile = null
-        selectedKiwixEntry = null
         fileRows = emptyList()
-        kiwixEntries = emptyList()
+        collapseIaExpansion()
         findViewById<LinearLayout>(R.id.download_rows).removeAllViews()
         findViewById<TextView>(R.id.tv_results_label).text = ""
-        findViewById<View>(R.id.btn_load_more).visibility = View.GONE
         shownHitIds.clear()
         setStatus(message, failed = true, succeeded = false)
         renderSelection()
@@ -418,32 +1158,138 @@ class DownloadCenterActivity : AppCompatActivity() {
         searchTotal = result.numFound
         if (!append) shownHitIds.clear()
         setStatus("Choose an item.", failed = false, succeeded = false)
-        val rows = findViewById<LinearLayout>(R.id.download_rows)
-        if (!append) rows.removeAllViews()
+        val targetRow = iaTargetRow
+        // Collapsed (or switched away) while the search was running: drop it.
+        if (!append && targetRow == null && iaHitsContainer == null) return
+        val inlineParent = targetRow?.parent as? android.view.ViewGroup
+        val container: LinearLayout
+        if (!append) {
+            collapseFilesExpansion()
+            if (inlineParent != null && targetRow != null) {
+                // Reuse the placeholder container opened on tap.
+                val existing = iaHitsContainer
+                val created = if (existing != null && existing.parent == inlineParent) {
+                    existing.apply { removeAllViews() }
+                } else {
+                    existing?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                    LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(24, 4, 0, 4)
+                    }.also { inlineParent.addView(it, inlineParent.indexOfChild(targetRow) + 1) }
+                }
+                val header = TextView(this).apply {
+                    textSize = 14f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(
+                        ContextCompat.getColor(this@DownloadCenterActivity, R.color.amber_accent),
+                    )
+                }
+                created.addView(header)
+                iaHitsHeader = header
+                iaHitsContainer = created
+                container = created
+            } else {
+                val rows = findViewById<LinearLayout>(R.id.download_rows)
+                rows.visibility = View.VISIBLE
+                rows.removeAllViews()
+                iaHitsContainer = null
+                container = rows
+            }
+        } else {
+            container = iaHitsContainer ?: findViewById<LinearLayout>(R.id.download_rows)
+        }
         var added = 0
+        val installedIds = iaInstalledIdentifiers()
         result.hits.forEach { hit ->
             if (!shownHitIds.add(hit.identifier)) return@forEach
             added += 1
             val row = inflateRow(hit.title, hit.identifier)
             row.tag = hit.identifier
+            if (hit.identifier in installedIds) {
+                markRowInstalled(row, hit.identifier)
+            }
             row.setOnClickListener {
                 val identifier = it.tag as? String ?: return@setOnClickListener
-                loadItem(identifier)
+                loadItem(identifier, it)
             }
-            rows.addView(row)
+            container.addView(row)
         }
-        findViewById<TextView>(R.id.tv_results_label).text = getString(
+        val countText = getString(
             R.string.download_results_count,
             shownHitIds.size,
             result.numFound.coerceAtLeast(shownHitIds.size),
         )
-        val more = findViewById<View>(R.id.btn_load_more)
-        more.visibility = if (added > 0 && shownHitIds.size < result.numFound) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.tv_results_label).text = countText
+        iaHitsHeader?.text = countText
         renderSelection()
+        if (!append) prefetchIaItems(result.hits)
     }
 
-    private fun loadItem(identifier: String) {
-        setStatus("Reading files for $identifier…", failed = false, succeeded = false)
+    /**
+     * Warms the item-metadata cache for the first few hits in the
+     * background, so tapping the likeliest editions shows their Download
+     * button immediately instead of after a metadata round-trip.
+     */
+    private fun prefetchIaItems(hits: List<ArchiveHit>) {
+        val targets = hits
+            .map { it.identifier }
+            .distinct()
+            .filter { !iaItemCache.containsKey(it) }
+            .take(3)
+        if (targets.isEmpty()) return
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                for (identifier in targets) {
+                    if (iaItemCache.containsKey(identifier)) continue
+                    runCatching { LookupResult.Item(InternetArchive.fetchItem(identifier)) }
+                        .getOrNull()
+                        ?.let { iaItemCache[identifier] = it }
+                }
+            }
+        }
+    }
+
+    /** Identifiers already imported into the library (IA downloads store the item identifier as the catalog id). */
+    private fun iaInstalledIdentifiers(): Set<String> {
+        val catalog = java.io.File(storage.libraryDir, "04_CATALOG/library_catalog.json")
+        return runCatching { LibraryCatalog.read(catalog) }
+            .getOrDefault(emptyList())
+            .mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }
+            .toSet()
+    }
+
+    private fun markRowInstalled(row: View, identifier: String) {
+        row.findViewById<TextView>(R.id.tv_row_detail)?.apply {
+            text = getString(R.string.ia_installed_detail)
+            setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.field_green))
+        }
+    }
+
+    /** Re-marks open IA hit rows after a download lands in the library. */
+    private fun refreshIaInstalledMarkers() {
+        val container = iaHitsContainer ?: return
+        val installedIds = iaInstalledIdentifiers()
+        for (index in 0 until container.childCount) {
+            val row = container.getChildAt(index)
+            val identifier = row.tag as? String ?: continue
+            if (identifier in installedIds) markRowInstalled(row, identifier)
+        }
+    }
+
+    private fun loadItem(identifier: String, sourceRow: View? = null) {
+        iaHitRow = sourceRow
+        collapseFilesExpansion()
+        setStatus("Reading files for $identifier\u2026", failed = false, succeeded = false)
+        // Prefetched metadata: the real Download button appears instantly.
+        iaItemCache[identifier]?.let {
+            showItem(it.item)
+            return
+        }
+        // Otherwise show a disabled Loading button under the tapped edition
+        // right away, replaced by the real Download button when ready.
+        showIaLoadingButton(sourceRow)
+        iaItemLoading = true
+        updateLoadingIndicator()
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
@@ -453,21 +1299,86 @@ class DownloadCenterActivity : AppCompatActivity() {
                 }
             }
             when (result) {
-                is LookupResult.Item -> showItem(result.item)
+                is LookupResult.Item -> {
+                    iaItemCache[identifier] = result
+                    showItem(result.item)
+                }
                 is LookupResult.Failed -> setStatus(result.message, failed = true, succeeded = false)
                 is LookupResult.Hits -> Unit
             }
+            iaItemLoading = false
+            updateLoadingIndicator()
         }
+    }
+
+    private fun showIaLoadingButton(sourceRow: View?) {
+        val parent = sourceRow?.parent as? android.view.ViewGroup ?: return
+        val created = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 4, 0, 4)
+        }
+        val header = TextView(this).apply {
+            text = getString(R.string.download_files)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(
+                ContextCompat.getColor(this@DownloadCenterActivity, R.color.amber_accent),
+            )
+        }
+        val button = com.google.android.material.button.MaterialButton(this).apply {
+            text = getString(R.string.ia_loading_files)
+            isEnabled = false
+            isAllCaps = false
+            minHeight = (48 * resources.displayMetrics.density).toInt()
+            setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.card_bg),
+            )
+            setStrokeColorResource(R.color.amber_accent)
+        }
+        created.addView(header)
+        created.addView(button)
+        parent.addView(created, parent.indexOfChild(sourceRow) + 1)
+        iaFilesContainer = created
     }
 
     private fun showItem(item: ArchiveItem) {
         archiveItem = item
         selectedFile = null
-        findViewById<View>(R.id.btn_load_more).visibility = View.GONE
         setStatus(item.title, failed = false, succeeded = false)
         findViewById<TextView>(R.id.tv_results_label).text = getString(R.string.download_files)
-        val rows = findViewById<LinearLayout>(R.id.download_rows)
-        rows.removeAllViews()
+        val hitRow = iaHitRow
+        val inlineParent = hitRow?.parent as? android.view.ViewGroup
+        val container: LinearLayout
+        if (inlineParent != null && hitRow != null) {
+            // Reuse the Loading-button placeholder opened on tap, if present.
+            val existing = iaFilesContainer
+            val created = if (existing != null && existing.parent == inlineParent) {
+                existing.apply { removeAllViews() }
+            } else {
+                existing?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(24, 4, 0, 4)
+                }.also { inlineParent.addView(it, inlineParent.indexOfChild(hitRow) + 1) }
+            }
+            val header = TextView(this).apply {
+                text = getString(R.string.download_files)
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(
+                    ContextCompat.getColor(this@DownloadCenterActivity, R.color.amber_accent),
+                )
+            }
+            created.addView(header)
+            iaFilesContainer = created
+            container = created
+        } else {
+            val rows = findViewById<LinearLayout>(R.id.download_rows)
+            rows.visibility = View.VISIBLE
+            rows.removeAllViews()
+            container = rows
+        }
         val storable = InternetArchive.downloadableFiles(item.files)
         if (storable.isEmpty()) {
             fileRows = emptyList()
@@ -479,72 +1390,155 @@ class DownloadCenterActivity : AppCompatActivity() {
             renderSelection()
             return
         }
-        fileRows = storable.map { file ->
-            val size = if (file.sizeBytes >= 0) {
-                LibraryDownloadService.formatBytes(file.sizeBytes)
-            } else {
-                getString(R.string.download_size_unknown)
-            }
-            val extension = LibraryPaths.normalizeExtension(file.name.substringAfterLast('.', ""))
-                .trimStart('.')
-                .uppercase()
-            val detail = listOf(extension, size).filter { it.isNotBlank() }.joinToString(" · ")
-            val row = inflateRow(file.name, detail)
-            row.setOnClickListener { selectFile(file) }
-            rows.addView(row)
-            file to row
+        // The individual files are not listed: the Download button under
+        // the tapped edition downloads and imports all of them.
+        fileRows = emptyList()
+        val totalBytes = StorageCapacity.totalRequired(storable.map { it.sizeBytes.coerceAtLeast(0L) })
+        val detail = if (storable.size > 1) {
+            resources.getQuantityString(
+                R.plurals.ia_download_files_detail,
+                storable.size,
+                storable.size,
+                LibraryDownloadService.formatBytes(totalBytes),
+            )
+        } else {
+            LibraryDownloadService.formatBytes(totalBytes)
         }
+        val downloadButton = com.google.android.material.button.MaterialButton(this).apply {
+            text = getString(R.string.ia_download_button, detail)
+            isAllCaps = false
+            minHeight = (48 * resources.displayMetrics.density).toInt()
+            setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.card_bg),
+            )
+            setStrokeColorResource(R.color.amber_accent)
+        }
+        downloadButton.setOnClickListener { startIaItemDownload(item, storable) }
+        container.addView(downloadButton)
         renderSelection()
     }
 
-    private fun selectFile(file: ArchiveFile) {
-        val extension = file.name.substringAfterLast('.', "")
-        if (!LibraryPaths.canStore(extension)) {
-            selectedFile = null
-            setStatus(LibraryPaths.SUPPORTED_SUMMARY, failed = true, succeeded = false)
-            renderSelection()
+    private fun startIaItemDownload(item: ArchiveItem, files: List<ArchiveFile>) {
+        if (LibraryDownloads.ui.value.running) {
+            setStatus("A download is already running.", failed = true, succeeded = false)
             return
         }
-        selectedFile = file
-        renderSelection()
-        checkStorageForEntry(file.sizeBytes)
+        val category = selectedCategory()
+        // Combined pre-download check: every file must fit under the
+        // mandatory 5% reserve (each is re-checked in the service too).
+        val requiredTotal = StorageCapacity.totalRequired(
+            files.map { file ->
+                val placed = LibraryPaths.place(
+                    storage.libraryDir, category, file.name,
+                    file.name.substringAfterLast('.', ""),
+                )
+                val partial = placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
+                StorageCapacity.requiredNow(file.sizeBytes, partial)
+            },
+        )
+        val knownTotal = StorageCapacity.totalRequired(files.map { it.sizeBytes.coerceAtLeast(0L) })
+        val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+        if (knownTotal > 0L && (capacity == null || !capacity.canFit(requiredTotal))) {
+            setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
+            return
+        }
+        iaBulkPending.clear()
+        iaBulkPending.addAll(files.map { item to it })
+        iaBulkDoneCount = 0
+        iaBulkActive = true
+        startNextIaBulkFile()
+    }
+
+    private fun startNextIaBulkFile() {
+        val next = if (iaBulkPending.isEmpty()) null else iaBulkPending.removeFirst()
+        if (next == null) {
+            iaBulkActive = false
+            val title = archiveItem?.title ?: ""
+            val message = if (iaBulkDoneCount == 1) {
+                getString(R.string.ia_downloaded_one, title)
+            } else {
+                resources.getQuantityString(
+                    R.plurals.ia_downloaded_many, iaBulkDoneCount, title, iaBulkDoneCount,
+                )
+            }
+            setStatus(message, failed = false, succeeded = true)
+            return
+        }
+        val (item, file) = next
+        val extension = file.name.substringAfterLast('.', "")
+        val url = InternetArchive.directFileUrl(item.server, item.dir, file.name)
+        if (url == null) {
+            iaBulkPending.clear()
+            iaBulkActive = false
+            setStatus(getString(R.string.download_no_direct_url), failed = true, succeeded = false)
+            return
+        }
+        val category = selectedCategory()
+        if (LibraryPaths.place(storage.libraryDir, category, file.name, extension) == null) {
+            iaBulkPending.clear()
+            iaBulkActive = false
+            setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+            return
+        }
+        LibraryDownloadService.start(
+            context = this,
+            identifier = item.identifier,
+            fileName = file.name,
+            extension = extension,
+            category = category,
+            url = url,
+            expectedBytes = file.sizeBytes,
+            checkedDownload = true,
+            validateZim = extension.equals("zim", true),
+        )
     }
 
     private fun renderSelection() {
         val label = findViewById<TextView>(R.id.tv_selected_file)
 
         if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            val entry = selectedKiwixEntry
-            if (entry == null) {
-                label.text = getString(R.string.download_choose_file)
+            val tierEntry = selectedTier?.let { wikiTierEntries[it] }
+            if (tierEntry != null && selectedTier != null) {
+                val tierFileName = WikipediaTiers.fileNameOf(tierEntry)
+                val tierSize = if (tierEntry.sizeBytes > 0L) {
+                    LibraryDownloadService.formatBytes(tierEntry.sizeBytes)
+                } else {
+                    getString(R.string.download_size_unknown)
+                }
+                val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), tierFileName, "zim")
+                val extra = when {
+                    placed?.partial?.exists() == true -> resumeText(placed.partial.length(), tierEntry.sizeBytes)
+                    else -> getString(R.string.download_zim_note)
+                }
+                label.text = listOf(
+                    "${getString(wikiTierNameRes(selectedTier!!))} · $tierFileName ($tierSize)",
+                    extra,
+                ).joinToString("\n")
                 updateDownloadButton(LibraryDownloads.ui.value.running)
                 return
             }
-            val size = if (entry.sizeBytes > 0L) {
-                LibraryDownloadService.formatBytes(entry.sizeBytes)
+            val curatedCard = selectedCuratedCard()
+            val curated = curatedCard?.resolved
+            if (curated == null) {
+                label.text = ""
+                updateDownloadButton(LibraryDownloads.ui.value.running)
+                return
+            }
+            val size = if (curated.sizeBytes > 0L) {
+                LibraryDownloadService.formatBytes(curated.sizeBytes)
             } else {
                 getString(R.string.download_size_unknown)
             }
-
-            val fileName = entry.downloadUrl.substringAfterLast('/')
-            val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), fileName, "zim")
+            val placed = LibraryPaths.place(
+                storage.libraryDir, selectedCategory(), curated.resolvedFileName, "zim",
+            )
             val extra = when {
-                placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
-                placed?.partial?.exists() == true -> resumeText(placed.partial.length(), entry.sizeBytes)
+                placed?.partial?.exists() == true -> resumeText(placed.partial.length(), curated.sizeBytes)
                 else -> getString(R.string.download_zim_note)
             }
-
-            val details = getString(
-                R.string.download_kiwix_details,
-                entry.publisher.ifBlank { "Kiwix" },
-                entry.updated.ifBlank { "N/A" },
-                entry.license.ifBlank { "Open Access" },
-            )
-            val variantInfo = getString(R.string.download_kiwix_variant, entry.variant)
-
             label.text = listOf(
-                "ZIM · ${entry.title} ($variantInfo, $size)",
-                details,
+                "${curated.entry.title} · ${curated.resolvedFileName} ($size)",
                 extra,
             ).filter { it.isNotBlank() }.joinToString("\n")
 
@@ -556,7 +1550,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val file = selectedFile
         val item = archiveItem
         if (file == null || item == null) {
-            label.text = if (item != null) item.identifier else getString(R.string.download_choose_file)
+            label.text = item?.identifier.orEmpty()
             paintFileRows()
             updateDownloadButton(LibraryDownloads.ui.value.running)
             return
@@ -582,30 +1576,30 @@ class DownloadCenterActivity : AppCompatActivity() {
         updateDownloadButton(LibraryDownloads.ui.value.running)
     }
 
-    private fun checkStorageForEntry(sizeBytes: Long) {
-        if (sizeBytes <= 0L) return
-        val available = getAvailableStorageBytes()
-        if (available < sizeBytes) {
-            val reqStr = LibraryDownloadService.formatBytes(sizeBytes)
-            val freeStr = LibraryDownloadService.formatBytes(available)
-            val warnMsg = getString(R.string.download_storage_warning, reqStr, freeStr)
-            setStatus(warnMsg, failed = true, succeeded = false)
-        }
-    }
-
-    private fun getAvailableStorageBytes(): Long {
-        return try {
-            val stat = StatFs(storage.libraryDir.path)
-            stat.availableBytes
-        } catch (_: Exception) {
-            Long.MAX_VALUE
-        }
-    }
-
     private fun updateStorageInfoDisplay() {
-        val available = getAvailableStorageBytes()
-        val infoText = findViewById<TextView>(R.id.tv_storage_info)
-        infoText.text = getString(R.string.download_storage_info, LibraryDownloadService.formatBytes(available))
+        updateStorageInfoDisplay(StorageCapacity.forDirectory(storage.libraryDir))
+    }
+
+    private fun updateStorageInfoDisplay(capacity: com.example.arkmobile.storage.VolumeCapacity?) {
+        val infoText = findViewById<TextView>(R.id.tv_storage_info) ?: return
+        infoText.text = if (capacity == null) {
+            getString(R.string.download_storage_info, "—")
+        } else if (capacity.belowReserve) {
+            getString(
+                R.string.wiki_storage_below_reserve,
+                LibraryDownloadService.formatBytes(capacity.totalBytes),
+                LibraryDownloadService.formatBytes(capacity.availableBytes),
+                LibraryDownloadService.formatBytes(capacity.reserveBytes),
+            )
+        } else {
+            getString(
+                R.string.wiki_storage_panel,
+                LibraryDownloadService.formatBytes(capacity.totalBytes),
+                LibraryDownloadService.formatBytes(capacity.availableBytes),
+                LibraryDownloadService.formatBytes(capacity.reserveBytes),
+                LibraryDownloadService.formatBytes(capacity.usableBytes),
+            )
+        }
     }
 
     private fun paintFileRows() {
@@ -620,7 +1614,15 @@ class DownloadCenterActivity : AppCompatActivity() {
     private fun updateDownloadButton(running: Boolean) {
         val btn = findViewById<MaterialButton>(R.id.btn_download)
         if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            btn.isEnabled = selectedKiwixEntry != null && !running
+            val tierCard = selectedTierCard()
+            val tierReady = tierCard?.state == WikipediaTierState.AVAILABLE ||
+                tierCard?.state == WikipediaTierState.UPDATE_AVAILABLE ||
+                tierCard?.state == WikipediaTierState.FAILED
+            val curatedCard = selectedCuratedCard()
+            val curatedReady = curatedCard?.state == WikipediaTierState.AVAILABLE ||
+                curatedCard?.state == WikipediaTierState.UPDATE_AVAILABLE ||
+                curatedCard?.state == WikipediaTierState.FAILED
+            btn.isEnabled = (tierReady || curatedReady) && !running
         } else {
             val file = selectedFile
             val extension = file?.name?.substringAfterLast('.', "").orEmpty()
@@ -636,11 +1638,15 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun selectedPartialBytes(): Long {
         val placed = when (currentMode) {
-            ProviderMode.KIWIX_CATALOG -> selectedKiwixEntry?.let { entry ->
-                LibraryPaths.place(
-                    storage.libraryDir, selectedCategory(),
-                    entry.downloadUrl.substringAfterLast('/'), "zim",
-                )
+            ProviderMode.KIWIX_CATALOG -> {
+                val tierEntry = selectedTier?.let { wikiTierEntries[it] }
+                val curatedFile = selectedCuratedCard()?.resolved?.resolvedFileName
+                val fileName = tierEntry?.let { WikipediaTiers.fileNameOf(it) } ?: curatedFile
+                fileName?.let {
+                    LibraryPaths.place(
+                        storage.libraryDir, selectedCategory(), it, "zim",
+                    )
+                }
             }
             ProviderMode.INTERNET_ARCHIVE -> selectedFile?.let { file ->
                 LibraryPaths.place(
@@ -648,6 +1654,7 @@ class DownloadCenterActivity : AppCompatActivity() {
                     file.name.substringAfterLast('.', ""),
                 )
             }
+            ProviderMode.FIELD_MANUAL_VAULT -> null
         }
         return placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
     }
@@ -677,34 +1684,119 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun startSelectedDownload() {
+        if (currentMode == ProviderMode.FIELD_MANUAL_VAULT) return
         if (LibraryDownloads.ui.value.running) {
             setStatus("A download is already running.", failed = true, succeeded = false)
             return
         }
 
         if (currentMode == ProviderMode.KIWIX_CATALOG) {
-            val entry = selectedKiwixEntry
-            if (entry == null) {
-                setStatus(getString(R.string.download_choose_file), failed = true, succeeded = false)
+            val tier = selectedTier
+            if (tier != null) {
+                val tierEntry = wikiTierEntries[tier]
+                if (tierEntry == null) {
+                    setStatus(getString(R.string.wiki_state_not_in_catalog), failed = true, succeeded = false)
+                    return
+                }
+                // Fresh reserve re-check immediately before enqueueing.
+                val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+                val tierFileName = WikipediaTiers.fileNameOf(tierEntry)
+                val requiredNow = StorageCapacity.requiredNow(
+                    tierEntry.sizeBytes,
+                    partialBytesForTierFile(tierFileName),
+                )
+                if (tierEntry.sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+                    renderWikipediaTiers()
+                    setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
+                    return
+                }
+                val tierCategory = selectedCategory()
+                if (LibraryPaths.place(storage.libraryDir, tierCategory, tierFileName, "zim") == null) {
+                    setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+                    return
+                }
+                WikipediaDownloadQueue.init(
+                    java.io.File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json"),
+                )
+                WikipediaDownloadQueue.enqueue(
+                    WikipediaDownloadQueue.Record(
+                        tierKey = tier.key,
+                        catalogId = tierEntry.id,
+                        fileName = tierFileName,
+                        url = tierEntry.downloadUrl,
+                        expectedBytes = tierEntry.sizeBytes,
+                        sha256Url = tierEntry.sha256Url.orEmpty(),
+                    ),
+                )
+                LibraryDownloadService.start(
+                    context = this,
+                    identifier = tierEntry.id,
+                    fileName = tierFileName,
+                    extension = "zim",
+                    category = tierCategory,
+                    url = tierEntry.downloadUrl,
+                    expectedBytes = tierEntry.sizeBytes,
+                    sha256Url = tierEntry.sha256Url.orEmpty(),
+                    queueTier = tier.key,
+                    validateZim = true,
+                )
+                renderWikipediaTiers()
                 return
             }
-            val fileName = entry.downloadUrl.substringAfterLast('/')
+            val curatedEntry = selectedCurated
+            if (curatedEntry == null) {
+                setStatus("Nothing selected.", failed = true, succeeded = false)
+                return
+            }
+            val resolved = curatedResolved.firstOrNull { it.entry == curatedEntry }
+            if (resolved == null) {
+                setStatus(getString(R.string.wiki_state_not_in_catalog), failed = true, succeeded = false)
+                return
+            }
+            // Same pre-download checking as tiers: fresh reserve re-check
+            // now; HEAD size, SHA-256 and libzim validation in the service.
+            val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+            val requiredNow = StorageCapacity.requiredNow(
+                resolved.sizeBytes,
+                partialBytesForTierFile(resolved.resolvedFileName),
+            )
+            if (resolved.sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+                renderCuratedCatalog()
+                setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
+                return
+            }
             val category = selectedCategory()
-            if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
+            if (LibraryPaths.place(storage.libraryDir, category, resolved.resolvedFileName, "zim") == null) {
                 setStatus("That file name cannot be saved.", failed = true, succeeded = false)
                 return
             }
-
+            WikipediaDownloadQueue.init(
+                java.io.File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json"),
+            )
+            WikipediaDownloadQueue.enqueue(
+                WikipediaDownloadQueue.Record(
+                    tierKey = "curated:${curatedEntry.prefix}",
+                    catalogId = curatedEntry.prefix.removeSuffix("_"),
+                    fileName = resolved.resolvedFileName,
+                    url = resolved.resolvedUrl,
+                    expectedBytes = resolved.sizeBytes,
+                    sha256Url = resolved.sha256Url,
+                ),
+            )
             LibraryDownloadService.start(
                 context = this,
-                identifier = entry.id,
-                fileName = fileName,
+                identifier = curatedEntry.prefix.removeSuffix("_"),
+                fileName = resolved.resolvedFileName,
                 extension = "zim",
                 category = category,
-                url = entry.downloadUrl,
-                expectedBytes = entry.sizeBytes,
-                sha256Url = entry.sha256Url.orEmpty(),
+                url = resolved.resolvedUrl,
+                expectedBytes = resolved.sizeBytes,
+                sha256Url = resolved.sha256Url,
+                queueTier = "curated:${curatedEntry.prefix}",
+                replacePrefix = curatedEntry.prefix,
+                validateZim = true,
             )
+            renderCuratedCatalog()
             return
         }
 
@@ -712,7 +1804,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val item = archiveItem
         val file = selectedFile
         if (item == null || file == null) {
-            setStatus(getString(R.string.download_choose_file), failed = true, succeeded = false)
+            setStatus("Nothing selected.", failed = true, succeeded = false)
             return
         }
         val extension = file.name.substringAfterLast('.', "")
@@ -726,8 +1818,19 @@ class DownloadCenterActivity : AppCompatActivity() {
             return
         }
         val category = selectedCategory()
-        if (LibraryPaths.place(storage.libraryDir, category, file.name, extension) == null) {
+        val placed = LibraryPaths.place(storage.libraryDir, category, file.name, extension)
+        if (placed == null) {
             setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+            return
+        }
+        // Same pre-download checking as curated ZIMs: fresh 5%-reserve
+        // re-check now; the service HEAD-verifies the latest size and
+        // atomically replaces an updated edition of the same file.
+        val capacity = StorageCapacity.forDirectory(storage.libraryDir)
+        val partialBytes = placed.partial.takeIf { it.isFile }?.length() ?: 0L
+        val requiredNow = StorageCapacity.requiredNow(file.sizeBytes, partialBytes)
+        if (file.sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+            setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
             return
         }
         LibraryDownloadService.start(
@@ -738,6 +1841,8 @@ class DownloadCenterActivity : AppCompatActivity() {
             category = category,
             url = url,
             expectedBytes = file.sizeBytes,
+            checkedDownload = true,
+            validateZim = extension.equals("zim", true),
         )
     }
 
@@ -762,6 +1867,21 @@ class DownloadCenterActivity : AppCompatActivity() {
         if (state.succeeded) {
             showCategoryFiles()
             updateStorageInfoDisplay()
+            renderWikipediaTiers()
+            renderCuratedCatalog()
+            refreshIaInstalledMarkers()
+            vaultCurrentDetail?.let { refreshVaultManualExpansion(it) }
+            if (iaBulkActive) {
+                iaBulkDoneCount += 1
+                startNextIaBulkFile()
+            }
+        } else if (state.failed && !state.running) {
+            if (iaBulkActive) {
+                iaBulkPending.clear()
+                iaBulkActive = false
+            }
+            renderWikipediaTiers()
+            renderCuratedCatalog()
         }
     }
 
@@ -773,7 +1893,10 @@ class DownloadCenterActivity : AppCompatActivity() {
             getString(R.string.download_category_files, label)
         val rows = findViewById<LinearLayout>(R.id.category_file_rows)
         rows.removeAllViews()
+        // Only maps are listed here; downloaded documents and ZIM archives
+        // live in My Library and are not repeated in this section.
         val files = LibraryPaths.filesInCategory(storage.libraryDir, category)
+            .filter { LibraryPaths.storageBranch(it) == "04_MAPS" }
         val pad = (16 * resources.displayMetrics.density).toInt()
         if (files.isEmpty()) {
             val empty = TextView(this)
@@ -838,10 +1961,6 @@ class DownloadCenterActivity : AppCompatActivity() {
             redFilterActive,
             ContextCompat.getColor(this, R.color.bg_dark),
         )
-    }
-
-    private data class CategoryChoice(val id: String, val label: String) {
-        override fun toString(): String = label
     }
 
     companion object {

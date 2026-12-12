@@ -179,10 +179,10 @@ object ArchiveTransfer {
         val text = header.toString(Charsets.ISO_8859_1)
         return when (LibraryPaths.normalizeExtension(extension)) {
             ".pdf" -> if (text.startsWith("%PDF")) null else "The file does not start with %PDF."
-            ".docx" -> if (header.size >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
+            ".docx", ".epub" -> if (header.size >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
                 null
             } else {
-                "The file is not a DOCX package."
+                "The file is not a ${extension.uppercase()} package."
             }
             ".doc" -> if (
                 header.size >= 4 &&

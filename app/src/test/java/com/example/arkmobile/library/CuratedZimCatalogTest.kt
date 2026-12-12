@@ -1,0 +1,154 @@
+package com.example.arkmobile.library
+
+import com.example.arkmobile.storage.VolumeCapacity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CuratedZimCatalogTest {
+
+    @Test
+    fun catalogHasThe36ZimEntries() {
+        assertEquals(36, CuratedZimCatalog.zimEntries.size)
+        assertTrue(CuratedZimCatalog.zimEntries.all { it.url.endsWith(".zim") })
+        assertTrue(CuratedZimCatalog.zimEntries.all { it.url.startsWith("https://download.kiwix.org/zim/") })
+        assertEquals(
+            CuratedZimCatalog.zimEntries.map { it.title }.distinct().size,
+            CuratedZimCatalog.zimEntries.size,
+        )
+    }
+
+    @Test
+    fun prefixFolderAndDateDerivation() {
+        val wikiMed = CuratedZimCatalog.zimEntries.first { it.title == "Wikipedia Medicine" }
+        assertEquals("wikipedia", wikiMed.folder)
+        assertEquals("wikipedia_en_medicine_maxi_", wikiMed.prefix)
+        assertEquals("2026-10", wikiMed.listedDate)
+        val gardening = CuratedZimCatalog.zimEntries.first { it.title == "Gardening Stack Exchange" }
+        assertEquals("stack_exchange", gardening.folder)
+        assertEquals("gardening.stackexchange.com_en_all_", gardening.prefix)
+        val knots = CuratedZimCatalog.zimEntries.first { it.title == "Library of Knots" }
+        assertEquals("other", knots.folder)
+        assertEquals("zimgit-knots_en_", knots.prefix)
+    }
+
+    @Test
+    fun newestInIndexPicksNewestDateForThePattern() {
+        val index = """
+            <a href="wikipedia_en_all_nopic_2026-03.zim">wikipedia_en_all_nopic_2026-03.zim</a>
+            <a href="wikipedia_en_all_nopic_2026-06.zim">wikipedia_en_all_nopic_2026-06.zim</a>
+            <a href="wikipedia_en_all_maxi_2026-08.zim">wikipedia_en_all_maxi_2026-08.zim</a>
+            <a href="wikipedia_en_medicine_maxi_2026-10.zim">wikipedia_en_medicine_maxi_2026-10.zim</a>
+        """.trimIndent()
+        assertEquals(
+            "wikipedia_en_all_nopic_2026-06.zim",
+            CuratedZimCatalog.newestInIndex("wikipedia_en_all_nopic_", index),
+        )
+        assertEquals(null, CuratedZimCatalog.newestInIndex("wikivoyage_en_all_nopic_", index))
+    }
+
+    @Test
+    fun newestUrlFallsBackToListedUrlWhenIndexMisses() {
+        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Wikipedia Full" }
+        assertEquals(entry.url, CuratedZimCatalog.newestUrlFor(entry, null))
+        val index = """<a href="wikipedia_en_all_nopic_2026-06.zim">x</a>"""
+        assertEquals(
+            "https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_2026-06.zim",
+            CuratedZimCatalog.newestUrlFor(entry, index),
+        )
+    }
+
+    @Test
+    fun installedAndUpdateDetectionUsesNewestInstalledEdition() {
+        val names = listOf(
+            "based.cooking_en_all_2026-01.zim",
+            "based.cooking_en_all_2026-08.zim",
+            "notes.pdf",
+        )
+        assertEquals(
+            "based.cooking_en_all_2026-08.zim",
+            CuratedZimCatalog.installedFor("based.cooking_en_all_", names),
+        )
+        assertFalse(
+            CuratedZimCatalog.isUpdateAvailable(
+                "based.cooking_en_all_", names, "based.cooking_en_all_2026-08.zim",
+            ),
+        )
+        assertTrue(
+            CuratedZimCatalog.isUpdateAvailable(
+                "based.cooking_en_all_", names, "based.cooking_en_all_2027-01.zim",
+            ),
+        )
+    }
+
+    private fun resolved(entry: CuratedZim, fileName: String, size: Long = 1_000L) = ResolvedCurated(
+        entry = entry,
+        resolvedFileName = fileName,
+        resolvedUrl = "https://download.kiwix.org/zim/${entry.folder}/$fileName",
+        sizeBytes = size,
+        sha256Url = "",
+    )
+
+    private fun evaluate(
+        entry: CuratedZim,
+        resolved: ResolvedCurated?,
+        installed: List<String>,
+        capacity: VolumeCapacity?,
+        downloadState: WikipediaTierState? = null,
+    ) = CuratedZimCatalog.evaluate(entry, resolved, installed, capacity, { 0L }, { downloadState })
+
+    @Test
+    fun evaluateInstalledUpdateAndAvailableStates() {
+        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Based Cooking" }
+        val capacity = VolumeCapacity(totalBytes = 10_000L, availableBytes = 9_000L)
+        val newest = resolved(entry, "based.cooking_en_all_2026-08.zim")
+        assertEquals(
+            WikipediaTierState.ALREADY_INSTALLED,
+            evaluate(entry, newest, listOf("based.cooking_en_all_2026-08.zim"), capacity).state,
+        )
+        assertEquals(
+            WikipediaTierState.UPDATE_AVAILABLE,
+            evaluate(entry, resolved(entry, "based.cooking_en_all_2027-01.zim"), listOf("based.cooking_en_all_2026-08.zim"), capacity).state,
+        )
+        assertEquals(
+            WikipediaTierState.AVAILABLE,
+            evaluate(entry, newest, emptyList(), capacity).state,
+        )
+        assertEquals(
+            WikipediaTierState.NOT_IN_CATALOG,
+            evaluate(entry, null, emptyList(), capacity).state,
+        )
+    }
+
+    @Test
+    fun evaluateGreyOutsWhenNewArchiveWouldBreachTheReserve() {
+        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Based Cooking" }
+        // usable = 200 - 50 = 150; file needs 1000 with the old edition present.
+        val small = VolumeCapacity(totalBytes = 1_000L, availableBytes = 200L)
+        val card = evaluate(entry, resolved(entry, "based.cooking_en_all_2026-08.zim"), listOf("based.cooking_en_all_2026-01.zim"), small)
+        assertEquals(WikipediaTierState.INSUFFICIENT_STORAGE, card.state)
+        val failed = evaluate(
+            entry, resolved(entry, "based.cooking_en_all_2026-08.zim"), emptyList(), small,
+            downloadState = WikipediaTierState.FAILED,
+        )
+        assertEquals(WikipediaTierState.FAILED, failed.state)
+    }
+
+    @Test
+    fun queueRecordsAcceptCuratedTierKeys() {
+        val records = listOf(
+            WikipediaDownloadQueue.Record(
+                tierKey = "curated:based.cooking_en_all_",
+                catalogId = "based.cooking_en_all",
+                fileName = "based.cooking_en_all_2026-08.zim",
+                url = "https://download.kiwix.org/zim/zimit/based.cooking_en_all_2026-08.zim",
+                expectedBytes = 15_000_000L,
+                sha256Url = "https://download.kiwix.org/zim/zimit/based.cooking_en_all_2026-08.zim.sha256",
+                state = WikipediaDownloadQueue.State.QUEUED,
+                updatedAtEpochMs = 7L,
+            ),
+        )
+        assertEquals(records, WikipediaDownloadQueue.decode(WikipediaDownloadQueue.encode(records)))
+    }
+}

@@ -36,6 +36,9 @@ object LibraryDocumentOpener {
             extension == "zim" -> activity.startActivity(
                 ZimReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
             )
+            extension == "epub" -> activity.startActivity(
+                EpubReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
+            )
             else -> openExternally(activity, file)
         }
     }

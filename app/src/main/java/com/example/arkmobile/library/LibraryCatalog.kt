@@ -126,6 +126,119 @@ object LibraryCatalog {
         return@synchronized writeEntry(catalogFile, existing, listed, entry, destination.length())
     }
 
+    /**
+     * Installs [partial] as [destination], replacing any catalog rows and
+     * files in [replacedRelativePaths]/[replacedFiles] (e.g. a lower Wikipedia
+     * tier). The replaced files are deleted only after the new file is in
+     * place and the catalog has been updated; if the catalog write fails the
+     * new file is moved back to [partial] and the replaced files are left
+     * untouched, so a working archive is never lost to a failed install.
+     * Returns an error message, or null on success.
+     */
+    fun installReplacing(
+        catalogFile: File,
+        partial: File,
+        destination: File,
+        entry: CatalogEntry,
+        replacedRelativePaths: Set<String>,
+        replacedFiles: List<File>,
+        replaceDestination: Boolean = false,
+    ): String? = synchronized(lock) {
+        val existing = try {
+            read(catalogFile)
+        } catch (e: Exception) {
+            return@synchronized "The library catalog could not be read. The download was not added."
+        }
+        val replacedKeys = replacedRelativePaths.map { pathKey(it) }.toSet()
+        if (destination.exists() && !replaceDestination) {
+            if (partial.canonicalFile != destination.canonicalFile) partial.delete()
+            if (entry.sizeBytes > 0L && destination.length() != entry.sizeBytes) {
+                return@synchronized "That file is already in the library with a different size."
+            }
+            val updated = buildUpdated(existing, entry, destination.length(), replacedKeys)
+            val error = try {
+                writeAtomically(catalogFile, updated)
+                null
+            } catch (e: Exception) {
+                "The file is on the device, but the library catalog could not be updated."
+            }
+            if (error != null) return@synchronized error
+            replacedFiles.forEach { it.delete() }
+            return@synchronized null
+        }
+        if (!partial.isFile || partial.length() <= 0L) {
+            return@synchronized "The download did not produce a file."
+        }
+        destination.parentFile?.mkdirs()
+        var backup: File? = null
+        if (destination.exists()) {
+            // Updated edition: set the working file aside until the new
+            // file is in place and the catalog has been updated.
+            val aside = File(destination.parentFile, destination.name + ".previous")
+            aside.delete()
+            if (!destination.renameTo(aside)) {
+                return@synchronized "The existing file could not be set aside for replacement."
+            }
+            backup = aside
+        }
+        fun restoreBackup() {
+            val aside = backup ?: return
+            if (aside.isFile && !destination.exists()) aside.renameTo(destination)
+        }
+        val moved = partial.renameTo(destination) || run {
+            val staging = File(destination.parentFile, destination.name + ".installing")
+            staging.delete()
+            val copied = runCatching {
+                partial.inputStream().use { input ->
+                    staging.outputStream().use { output -> input.copyTo(output, 8192) }
+                }
+            }.isSuccess
+            if (copied && staging.length() == partial.length() && staging.renameTo(destination)) {
+                partial.delete()
+                true
+            } else {
+                staging.delete()
+                false
+            }
+        }
+        if (!moved) {
+            restoreBackup()
+            return@synchronized "The file could not be moved into the library."
+        }
+        val updated = buildUpdated(existing, entry, destination.length(), replacedKeys)
+        try {
+            writeAtomically(catalogFile, updated)
+        } catch (e: Exception) {
+            if (!destination.renameTo(partial)) {
+                runCatching {
+                    destination.inputStream().use { input ->
+                        partial.outputStream().use { output -> input.copyTo(output, 8192) }
+                    }
+                    if (partial.length() == destination.length()) destination.delete()
+                }
+            }
+            if (backup != null && destination.exists()) destination.delete()
+            restoreBackup()
+            return@synchronized "The file is on the device, but the library catalog could not be updated."
+        }
+        backup?.delete()
+        replacedFiles.forEach { it.delete() }
+        null
+    }
+
+    private fun buildUpdated(
+        existing: List<CatalogEntry>,
+        entry: CatalogEntry,
+        destinationBytes: Long,
+        replacedKeys: Set<String>,
+    ): List<CatalogEntry> {
+        val recorded = entry.copy(sizeBytes = destinationBytes, sizeGB = sizeGb(destinationBytes))
+        val kept = existing.filter {
+            pathKey(it.relativePath) !in replacedKeys && it.relativePath != entry.relativePath
+        }
+        return kept + recorded
+    }
+
     private fun writeEntry(
         catalogFile: File,
         existing: List<CatalogEntry>,

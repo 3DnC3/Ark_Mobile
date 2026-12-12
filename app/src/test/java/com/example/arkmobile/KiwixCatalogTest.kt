@@ -54,6 +54,37 @@ class KiwixCatalogTest {
     }
 
     @Test
+    fun parsesLiveOpdsV2Meta4AcquisitionLinks() {
+        // The live catalog links acquisitions as .zim.meta4 metalinks with a
+        // plain-text <category>; the entry must expose the canonical .zim
+        // URL, a derived .sha256 sidecar, and the mapped category.
+        val sampleXml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog">
+              <totalResults>1</totalResults>
+              <entry>
+                <id>urn:uuid:50e94998-c1ec-b5e7-ec34-499f1d907c30</id>
+                <title>Wikipedia</title>
+                <summary>The free encyclopedia</summary>
+                <language>eng</language>
+                <category>wikipedia</category>
+                <publisher>openZIM</publisher>
+                <issued>2026-08-25</issued>
+                <link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim.meta4" length="127418088448" />
+              </entry>
+            </feed>
+        """.trimIndent()
+
+        val item = KiwixCatalog.parseOpdsFeed(sampleXml).entries.single()
+        assertEquals("https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim", item.downloadUrl)
+        assertEquals("https://lb.download.kiwix.org/zim/wikipedia/wikipedia_en_all_maxi_2026-08.zim.sha256", item.sha256Url)
+        assertEquals("wikipedia", item.category)
+        assertEquals("08_General_Reference", item.arkCategory)
+        assertEquals(127_418_088_448L, item.sizeBytes)
+        assertEquals("Maxi", item.variant)
+    }
+
+    @Test
     fun mapsKiwixCategoriesToArkCategories() {
         assertEquals("02_Medical_Health", KiwixCategoryMapper.mapCategory("Medical", "Medical Handbook"))
         assertEquals("03_Food_Cooking", KiwixCategoryMapper.mapCategory("Food", "Recipes & Cooking"))

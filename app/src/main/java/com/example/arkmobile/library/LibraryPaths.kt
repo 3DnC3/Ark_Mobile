@@ -38,7 +38,7 @@ object LibraryPaths {
     val storageBranches = listOf("02_DOCUMENTS", "03_ZIM_ARCHIVES", "04_MAPS")
 
     const val SUPPORTED_SUMMARY =
-        "This app can store TXT, Markdown, PDF, DOC, DOCX, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, MBTiles, GPX, KML, and ZIM."
+        "This app can store TXT, Markdown, PDF, DOC, DOCX, EPUB, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, EPUB, MBTiles, GPX, KML, and ZIM."
 
     fun normalizeExtension(extension: String): String {
         val clean = extension.lowercase().trim().trimStart('.')
@@ -48,7 +48,7 @@ object LibraryPaths {
     fun topFolder(extension: String): String? = when (normalizeExtension(extension)) {
         ".zim" -> "03_ZIM_ARCHIVES"
         ".mbtiles", ".gpx", ".kml" -> "04_MAPS"
-        ".pdf", ".txt", ".md", ".markdown", ".doc", ".docx" -> "02_DOCUMENTS"
+        ".pdf", ".txt", ".md", ".markdown", ".doc", ".docx", ".epub" -> "02_DOCUMENTS"
         else -> null
     }
 
@@ -100,6 +100,7 @@ object LibraryPaths {
             !file.name.endsWith(".extracted.txt") &&
             file.parentFile?.name != "extracted" &&
             file.name != "library_catalog.json" &&
+            file.name != "wikipedia_downloads.json" &&
             !file.name.endsWith(".json.tmp")
     }
 
