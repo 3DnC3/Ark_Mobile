@@ -94,7 +94,6 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
 
         setupProviderSpinner()
-        setupCategorySpinner()
         setupKiwixFilterSpinners()
         updateStorageInfoDisplay()
 
@@ -170,26 +169,6 @@ class DownloadCenterActivity : AppCompatActivity() {
             setStatus("Look up an Internet Archive item or search.", failed = false, succeeded = false)
         }
         renderSelection()
-    }
-
-    private fun setupCategorySpinner() {
-        val choices = LibraryPaths.categoryLabels.map { (id, label) -> CategoryChoice(id, label) }
-        val categories = ArrayAdapter(
-            this,
-            R.layout.item_category_spinner,
-            R.id.tv_category_name,
-            choices,
-        )
-        categories.setDropDownViewResource(R.layout.item_category_dropdown)
-        val categorySpinner = findViewById<Spinner>(R.id.spinner_category)
-        categorySpinner.adapter = categories
-        categorySpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                showCategoryFiles()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
     }
 
     private fun setupKiwixFilterSpinners() {
@@ -788,7 +767,8 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun showCategoryFiles() {
         val category = selectedCategory()
-        val label = LibraryPaths.categoryLabels.firstOrNull { it.first == category }?.second ?: category
+        val label = LibraryPaths.categoryLabels.firstOrNull { it.first == category }?.second
+            ?: if (category == DEFAULT_DOWNLOAD_CATEGORY) "Review / Unclassified" else category
         findViewById<TextView>(R.id.tv_category_files_label).text =
             getString(R.string.download_category_files, label)
         val rows = findViewById<LinearLayout>(R.id.category_file_rows)
@@ -849,10 +829,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         return row
     }
 
-    private fun selectedCategory(): String {
-        val spinner = findViewById<Spinner>(R.id.spinner_category)
-        return (spinner.selectedItem as? CategoryChoice)?.id ?: LibraryPaths.categoryLabels.first().first
-    }
+    private fun selectedCategory(): String = DEFAULT_DOWNLOAD_CATEGORY
 
     private fun applyWindow() {
         ScreenDisplay.apply(
@@ -869,6 +846,7 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
+        private const val DEFAULT_DOWNLOAD_CATEGORY = "09_Review_Unclassified"
 
         fun createIntent(context: Context, redFilterActive: Boolean): Intent {
             return Intent(context, DownloadCenterActivity::class.java)
