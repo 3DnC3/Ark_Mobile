@@ -125,6 +125,70 @@ object ZimReference {
         return found
     }
 
+    /**
+     * Articles whose *title* contains one of [terms], found by searching each
+     * term on its own. libzim's BM25 ranks long articles that merely mention a
+     * term above the article actually named after it, so a general question
+     * like "how do I purify water" used to quote a plant article instead of
+     * "Purified water". Title hits are the strongest signal available.
+     */
+    fun titlePassages(
+        context: Context,
+        archives: List<File>,
+        terms: List<String>,
+        limit: Int = 2,
+    ): List<ZimPassage> {
+        val queries = terms.map { it.trim() }.filter { it.length >= 3 }.distinct().take(4)
+        if (queries.isEmpty() || archives.isEmpty() || limit <= 0) return emptyList()
+        try {
+            ZimArchive.ensureLoaded(context.applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return emptyList()
+        } catch (_: LinkageError) {
+            return emptyList()
+        }
+        val found = mutableListOf<ZimPassage>()
+        val seen = mutableSetOf<String>()
+        var searches = 0
+        synchronized(archiveLock) {
+            for (file in archives) {
+                if (found.size >= limit) break
+                val archive = openCached(context, file) ?: continue
+                for (query in queries) {
+                    if (found.size >= limit || searches >= MAX_SEARCHES) break
+                    searches += 1
+                    val hits = try {
+                        archive.search(query, 8)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    for (hit in hits) {
+                        if (!hit.title.lowercase().contains(query.lowercase())) continue
+                        if (!seen.add("${file.absolutePath}|${hit.path}")) continue
+                        val item = archive.get(hit.path) ?: break
+                        if (item.tooLarge) continue
+                        val plain = ZimText.plain(item.mime, item.bytes).take(8_000)
+                        if (plain.isBlank()) continue
+                        val images = articleImageFiles(context, archive, hit.path, item.bytes)
+                        found += ZimPassage(
+                            "${file.name} · ${hit.title.ifBlank { item.title }}",
+                            plain,
+                            file,
+                            hit.path,
+                            images,
+                        )
+                        break
+                    }
+                }
+            }
+        }
+        return found
+    }
+
     // ------------------------------------------------------------------
     // Open-handle LRU. All access is serialized: the archive methods are
     // synchronized individually, but eviction must not close an archive

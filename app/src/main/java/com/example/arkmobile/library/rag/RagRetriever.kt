@@ -424,17 +424,23 @@ object RagRetriever {
     ): List<RagHit> {
         if (archives.isEmpty()) return emptyList()
         return runCatching {
-            ZimReference.passages(context, archives, terms, limit = 3).mapIndexed { index, passage ->
-                RagHit(
-                    passage.source,
-                    passage.source,
-                    passage.text.take(1200),
-                    60.0 - index * 10.0,
-                    linkKind = SourceLinkKind.ZIM_ARTICLE,
-                    linkTarget = "${relativePathOf(libraryDir, passage.archiveFile)}|${passage.articlePath}",
-                    imagePath = passage.imageFiles.firstOrNull()?.absolutePath,
-                )
-            }
+            // Title hits lead: an article actually named after a question term
+            // ("Purified water") beats a huge archive's BM25 text matches.
+            val titlePassages = ZimReference.titlePassages(context, archives, terms, limit = 2)
+            val passages = ZimReference.passages(context, archives, terms, limit = 3)
+            (titlePassages + passages)
+                .distinctBy { it.articlePath }
+                .mapIndexed { index, passage ->
+                    RagHit(
+                        passage.source,
+                        passage.source,
+                        passage.text.take(1200),
+                        80.0 - index * 10.0,
+                        linkKind = SourceLinkKind.ZIM_ARTICLE,
+                        linkTarget = "${relativePathOf(libraryDir, passage.archiveFile)}|${passage.articlePath}",
+                        imagePath = passage.imageFiles.firstOrNull()?.absolutePath,
+                    )
+                }
         }.getOrDefault(emptyList())
     }
 
