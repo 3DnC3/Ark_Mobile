@@ -6,10 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.database.sqlite.SQLiteDatabase
 import android.widget.Toast
 import com.example.arkmobile.AiChatActivity
-import com.example.arkmobile.document.extractors.EpubBookParser
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -318,43 +316,7 @@ class MapViewerActivity : AppCompatActivity() {
                 runCatching {
                     val region = regions.firstOrNull { it.fileName == file.name }
                     val header = region?.let { "${it.name} (${it.kind})\n" }.orEmpty()
-                    val body = when (file.extension.lowercase()) {
-                        "mbtiles" -> SQLiteDatabase.openDatabase(
-                            file.path, null, SQLiteDatabase.OPEN_READONLY,
-                        ).use { db ->
-                            val lines = mutableListOf<String>()
-                            db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
-                                while (cursor.moveToNext()) {
-                                    lines += "${cursor.getString(0)}: ${cursor.getString(1)}"
-                                }
-                            }
-                            lines.joinToString("\n")
-                        }
-                        "gpx", "kml" -> EpubBookParser.stripHtml(
-                            file.readText(Charsets.UTF_8).take(200_000),
-                        )
-                        else -> runCatching {
-                            // PMTiles archive: summarize its header (bounds/center/zooms).
-                            file.inputStream().use { input ->
-                                val bytes = ByteArray(PmTiles.HEADER_BYTES)
-                                val read = input.read(bytes)
-                                if (read < PmTiles.HEADER_BYTES) error("short header")
-                                val h = PmTiles.readHeader(bytes)
-                                listOf(
-                                    "Bounds: %.4f to %.4f latitude, %.4f to %.4f longitude".format(
-                                        java.util.Locale.US, h.minLat, h.maxLat, h.minLon, h.maxLon,
-                                    ),
-                                    "Center: %.4f, %.4f (zoom %d)".format(
-                                        java.util.Locale.US, h.centerLat, h.centerLon, h.centerZoom,
-                                    ),
-                                    "Zoom range: %d to %d".format(
-                                        java.util.Locale.US, h.minZoom, h.maxZoom,
-                                    ),
-                                    "Addressed tiles: %d".format(java.util.Locale.US, h.addressedTiles),
-                                ).joinToString("\n")
-                            }
-                        }.getOrDefault("")
-                    }
+                    val body = runCatching { mapManager.describeMapFile(file) }.getOrDefault("")
                     (header + body).take(4000).takeIf { it.isNotBlank() }
                 }.getOrNull()
             }

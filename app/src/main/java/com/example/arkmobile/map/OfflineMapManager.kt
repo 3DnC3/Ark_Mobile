@@ -1,8 +1,10 @@
 package com.example.arkmobile.map
 
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.document.extractors.EpubBookParser
 import com.example.arkmobile.importing.FileStreams
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.importing.ImportDisposition
@@ -11,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 /**
  * Imports MBTiles, GPX, and KML. Other map types are rejected until they have a tested reader.
@@ -133,6 +136,42 @@ class OfflineMapManager(private val context: Context) {
     }
 
     suspend fun getImportedMapFiles(): List<File> = storageManager.getDownloadedMaps()
+
+    /**
+     * Human-readable summary of a map file for the "Ask Ark about this map"
+     * excerpt: MBTiles metadata rows, GPX/KML text, or the PMTiles header
+     * (bounds/center/zooms). Performs file I/O; call off the main thread.
+     */
+    fun describeMapFile(file: File): String = when (file.extension.lowercase()) {
+        "mbtiles" -> SQLiteDatabase.openDatabase(
+            file.path, null, SQLiteDatabase.OPEN_READONLY,
+        ).use { db ->
+            val lines = mutableListOf<String>()
+            db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    lines += "${cursor.getString(0)}: ${cursor.getString(1)}"
+                }
+            }
+            lines.joinToString("\n")
+        }
+        "gpx", "kml" -> EpubBookParser.stripHtml(file.readText(Charsets.UTF_8).take(200_000))
+        else -> file.inputStream().use { input ->
+            val bytes = ByteArray(PmTiles.HEADER_BYTES)
+            val read = input.read(bytes)
+            if (read < PmTiles.HEADER_BYTES) error("short header")
+            val header = PmTiles.readHeader(bytes)
+            listOf(
+                "Bounds: %.4f to %.4f latitude, %.4f to %.4f longitude".format(
+                    Locale.US, header.minLat, header.maxLat, header.minLon, header.maxLon,
+                ),
+                "Center: %.4f, %.4f (zoom %d)".format(
+                    Locale.US, header.centerLat, header.centerLon, header.centerZoom,
+                ),
+                "Zoom range: %d to %d".format(Locale.US, header.minZoom, header.maxZoom),
+                "Addressed tiles: %d".format(Locale.US, header.addressedTiles),
+            ).joinToString("\n")
+        }
+    }
 
     fun canDeleteImportedMap(file: File): Boolean = importedMapOrNull(file) != null
 
