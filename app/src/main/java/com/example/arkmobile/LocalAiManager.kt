@@ -3,6 +3,7 @@ package com.example.arkmobile
 import android.content.Context
 import android.os.SystemClock
 import timber.log.Timber
+import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.identify.IdentifyResult
 import com.example.arkmobile.identify.IdentifyUseCase
 import com.google.ai.edge.litertlm.Backend
@@ -73,21 +74,58 @@ class LocalAiManager(context: Context) {
     private var cancelRequested = false
     private var pendingSwitchModel: String? = null
 
-    private val _statuses = MutableStateFlow(computeStatus())
+    /**
+     * Resolved on first use and reused: the model file does not change unless
+     * a switch/download/delete invalidates it, so status refreshes must not
+     * stat the models directory on every publish.
+     */
+    @Volatile
+    private var cachedModelFile: File? = null
+    @Volatile
+    private var modelFileResolved = false
+
+    private val _statuses = MutableStateFlow<AiModelStatus>(AiModelStatus.Loading)
     val statuses: StateFlow<AiModelStatus> = _statuses.asStateFlow()
 
+    init {
+        // Resolve the installed-model state off the main thread; construction
+        // happens from screens, and scanning the models directory here used to
+        // block them.
+        worker().execute {
+            if (!disposed.get()) publish()
+        }
+    }
+
+    /** Selected model file name from settings, without touching the filesystem. */
+    val selectedModelFileName: String
+        get() = settingsManager.selectedAiModelFilename
+
     fun findAvailableModelFile(): File? {
+        if (modelFileResolved) return cachedModelFile
+        return resolveModelFile()
+    }
+
+    private fun resolveModelFile(): File? {
         val modelsDir = storageManager.modelsDir
         val selectedName = settingsManager.selectedAiModelFilename
-        if (selectedName.isNotBlank()) {
-            val selected = File(modelsDir, selectedName)
-            if ((selected.isFile) && (selected.length() > 0L)) return selected
+        val found = when {
+            selectedName.isNotBlank() &&
+                File(modelsDir, selectedName).let { it.isFile && it.length() > 0L } ->
+                File(modelsDir, selectedName)
+            File(modelsDir, AppConstants.AI_MODEL_FILENAME).let { it.isFile && it.length() > 0L } ->
+                File(modelsDir, AppConstants.AI_MODEL_FILENAME)
+            else -> modelsDir.listFiles()?.firstOrNull { file ->
+                file.isFile && file.length() > 0L && file.extension.equals("litertlm", ignoreCase = true)
+            }
         }
-        val preferred = File(modelsDir, AppConstants.AI_MODEL_FILENAME)
-        if ((preferred.isFile) && (preferred.length() > 0L)) return preferred
-        return modelsDir.listFiles()?.firstOrNull { file ->
-            file.isFile && file.length() > 0L && file.extension.equals("litertlm", ignoreCase = true)
-        }
+        cachedModelFile = found
+        modelFileResolved = true
+        return found
+    }
+
+    private fun invalidateModelFileCache() {
+        modelFileResolved = false
+        cachedModelFile = null
     }
 
     fun getModelStatus(): AiModelStatus = _statuses.value
@@ -120,6 +158,7 @@ class LocalAiManager(context: Context) {
 
     private fun performModelSwitch(modelFileName: String) {
         settingsManager.selectedAiModelFilename = modelFileName
+        invalidateModelFileCache()
         closeConversationOnce()
         closeEngineOnce()
         phase = Phase.Idle
@@ -141,6 +180,7 @@ class LocalAiManager(context: Context) {
             phase = Phase.Idle
             errorMessage = null
             action()
+            invalidateModelFileCache()
             openEngineIfPresent()
         }
     }
@@ -349,13 +389,15 @@ class LocalAiManager(context: Context) {
         }
     }
 
+    private val identifyUseCase: IdentifyUseCase by lazy { IdentifyUseCase(appContext) }
+
     fun identifyPhoto(path: String): Flow<IdentifyResult> = flow {
-        emit(IdentifyUseCase(appContext).identifyPhoto(path))
+        emit(identifyUseCase.identifyPhoto(path))
     }.flowOn(Dispatchers.IO)
 
     /** Looks up a typed description in the offline library. Does not start the chat model. */
     fun answerExplanation(text: String): Flow<IdentifyResult> = flow {
-        emit(IdentifyUseCase(appContext).identifyWithText(text))
+        emit(identifyUseCase.identifyWithText(text))
     }.flowOn(Dispatchers.IO)
 
     private fun worker(): ExecutorService {
@@ -395,7 +437,7 @@ class LocalAiManager(context: Context) {
         // is unusable, and leaking it would strand ~3GB of native memory.
         closeConversationOnce()
         closeEngineOnce()
-        val opened = createInitializedEngine(MAX_NUM_TOKENS) ?: return false
+        val opened = createInitializedEngine(AIResourceManager.contextTokenBudget(appContext)) ?: return false
         if (disposed.get()) {
             // initialize() succeeded, then the screen was destroyed.
             if (opened.isInitialized()) opened.close()
@@ -615,7 +657,6 @@ class LocalAiManager(context: Context) {
             }
 
         private const val TAG = "LocalAiManager"
-        private const val MAX_NUM_TOKENS = 3072
         private const val THINKING_TOKEN_BUDGET = 256
         // Long answers used to stop mid-sentence at 512 tokens.
         private const val MAX_OUTPUT_TOKENS = 1024

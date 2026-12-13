@@ -554,15 +554,19 @@ class MapViewerActivity : AppCompatActivity() {
     }
 
     private fun loadDefaultOrFirstMap() {
-        val chosen = mapManager.getImportedMapFiles()
-            .asSequence()
-            .filter { it.extension.equals("pmtiles", ignoreCase = true) && it.name.startsWith("protomaps-") }
-            .maxByOrNull { it.lastModified() }
-        if (chosen == null) {
-            showDetails(getString(R.string.map_empty_hint))
-            return
+        lifecycleScope.launch {
+            val chosen = withContext(Dispatchers.IO) {
+                mapManager.getImportedMapFiles()
+                    .asSequence()
+                    .filter { it.extension.equals("pmtiles", ignoreCase = true) && it.name.startsWith("protomaps-") }
+                    .maxByOrNull { it.lastModified() }
+            }
+            if (chosen == null) {
+                showDetails(getString(R.string.map_empty_hint))
+                return@launch
+            }
+            openPmtiles(chosen)
         }
-        openPmtiles(chosen)
     }
 
     private fun openLocalMap(file: File) {

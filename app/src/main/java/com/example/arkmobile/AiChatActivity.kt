@@ -588,8 +588,9 @@ class AiChatActivity : AppCompatActivity() {
         spinner.adapter = adapter
         spinner.setPopupBackgroundDrawable(cardBgColor.toDrawable())
 
-        val activeFile = localAiManager.findAvailableModelFile()
-        val initialIndex = modelTiers.indexOfFirst { it.modelFileName == activeFile?.name }.coerceAtLeast(0)
+        val activeFile = (localAiManager.getModelStatus() as? AiModelStatus.Ready)?.modelFile
+        val activeName = activeFile?.name ?: localAiManager.selectedModelFileName
+        val initialIndex = modelTiers.indexOfFirst { it.modelFileName == activeName }.coerceAtLeast(0)
         spinner.setSelection(initialIndex, false)
 
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -627,10 +628,10 @@ class AiChatActivity : AppCompatActivity() {
         val isSelectedDownloaded = selectedFile.isFile && selectedFile.length() > 0L
 
         val status = localAiManager.getModelStatus()
-        val activeFile = (status as? AiModelStatus.Ready)?.modelFile
-            ?: localAiManager.findAvailableModelFile()
+        val activeName = (status as? AiModelStatus.Ready)?.modelFile?.name
+            ?: localAiManager.selectedModelFileName
         val isSelectedActive = isSelectedDownloaded &&
-            activeFile?.name == selected.modelFileName &&
+            activeName == selected.modelFileName &&
             status is AiModelStatus.Ready &&
             status.isLoaded
 

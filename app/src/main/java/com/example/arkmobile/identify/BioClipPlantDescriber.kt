@@ -44,6 +44,14 @@ class BioClipPlantDescriber(context: Context) {
 
     private val appContext = context.applicationContext
 
+    // The ONNX session and the dequantized taxa table are rebuilt per photo
+    // in the old code (seconds of setup per tap). Both are immutable for the
+    // process lifetime, so they are loaded once and shared.
+    private val cacheLock = Any()
+    private var cachedSession: Pair<File, OrtSession>? = null
+    private var cachedTaxa: TaxaTable? = null
+    private var taxaUnavailable = false
+
     suspend fun classify(photoPath: String): List<BioClipCandidate> =
         withContext(Dispatchers.IO) {
             try {
@@ -70,7 +78,7 @@ class BioClipPlantDescriber(context: Context) {
                     "bioclip embedding0=${embedding[0]} ${embedding[1]} ${embedding[2]} ${embedding[3]}",
                 )
             }
-            val taxa = loadTaxa() ?: return emptyList()
+            val taxa = taxaTable() ?: return emptyList()
             val candidates = BioClipScoring.rank(
                 embedding = embedding,
                 taxaFlat = taxa.flat,
@@ -97,9 +105,9 @@ class BioClipPlantDescriber(context: Context) {
         }
     }
 
-    /** One ONNX inference; the session is created and closed per photo
-     *  (explicit user-initiated action, and it keeps no second model
-     *  resident alongside the chat/vision engines). */
+    /** One ONNX inference. The session is created once per model file and
+     *  reused; it is never closed, matching the process-wide embedder in
+     *  PlantVisualSearch (OrtSession is thread-safe). */
     private fun embed(source: Bitmap): FloatArray? {
         val size = IdentifyConfig.BIOCLIP_INPUT_SIZE
         val scaled = if (source.width == size && source.height == size) {
@@ -122,27 +130,58 @@ class BioClipPlantDescriber(context: Context) {
                 IdentifyLog.write(appContext, "bioclip: model asset copy failed")
                 return null
             }
+            val session = sessionFor(modelFile) ?: return null
             val env = OrtEnvironment.getEnvironment()
-            val options = OrtSession.SessionOptions().apply {
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            }
-            env.createSession(modelFile.absolutePath, options).use { session ->
-                OnnxTensor.createTensor(
-                    env,
-                    FloatBuffer.wrap(input),
-                    longArrayOf(1, 3, size.toLong(), size.toLong()),
-                ).use { tensor ->
-                    session.run(mapOf(INPUT_NAME to tensor)).use { result ->
-                        val output = (result[0] as OnnxTensor).floatBuffer
-                        val embedding = FloatArray(IdentifyConfig.BIOCLIP_EMBEDDING_DIM)
-                        output.rewind()
-                        output.get(embedding)
-                        return normalize(embedding)
-                    }
+            OnnxTensor.createTensor(
+                env,
+                FloatBuffer.wrap(input),
+                longArrayOf(1, 3, size.toLong(), size.toLong()),
+            ).use { tensor ->
+                session.run(mapOf(INPUT_NAME to tensor)).use { result ->
+                    val output = (result[0] as OnnxTensor).floatBuffer
+                    val embedding = FloatArray(IdentifyConfig.BIOCLIP_EMBEDDING_DIM)
+                    output.rewind()
+                    output.get(embedding)
+                    return normalize(embedding)
                 }
             }
         } finally {
             if (scaled !== source) scaled.recycle()
+        }
+    }
+
+    private fun sessionFor(modelFile: File): OrtSession? {
+        synchronized(cacheLock) {
+            val cached = cachedSession
+            if (cached != null && cached.first == modelFile) return cached.second
+            return runCatching {
+                val env = OrtEnvironment.getEnvironment()
+                val session = OrtSession.SessionOptions().use { options ->
+                    options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    env.createSession(modelFile.absolutePath, options)
+                }
+                cachedSession = modelFile to session
+                session
+            }.onFailure {
+                IdentifyLog.write(appContext, "bioclip: session failed ${it.message}")
+            }.getOrNull()
+        }
+    }
+
+    /** The taxa table is ~17 MB of floats; it was re-read and dequantized
+     *  from the asset on every photo. Bundled assets cannot change at
+     *  runtime, so a load failure is remembered too. */
+    private fun taxaTable(): TaxaTable? {
+        synchronized(cacheLock) {
+            cachedTaxa?.let { return it }
+            if (taxaUnavailable) return null
+            val loaded = loadTaxa()
+            if (loaded == null) {
+                taxaUnavailable = true
+            } else {
+                cachedTaxa = loaded
+            }
+            return loaded
         }
     }
 

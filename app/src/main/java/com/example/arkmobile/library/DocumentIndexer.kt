@@ -3,7 +3,7 @@ package com.example.arkmobile.library
 import android.content.Context
 import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
-import com.example.arkmobile.ai.resource.AIWorkloadScheduler
+import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.document.DocumentExtractionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,12 +61,8 @@ object DocumentIndexer {
     ): Boolean =
         withContext(Dispatchers.IO) {
             if (!isIndexable(file)) return@withContext false
-            if (deferrable) {
-                val allowed = AIWorkloadScheduler.runIndexingIfAllowed(
-                    context.applicationContext,
-                    deferrable = true,
-                ) { true }
-                if (allowed != true) return@withContext false
+            if (deferrable && !AIResourceManager.shouldIndexNow(context.applicationContext, deferrable)) {
+                return@withContext false
             }
             val relativePath = runCatching {
                 LibraryFileAccess.relativePath(libraryDir, file)

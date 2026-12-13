@@ -711,6 +711,7 @@ class IdentifyUseCase(context: Context) {
         // Retrieve wide, then rank by coverage: RagRetriever's raw scores mix
         // per-source scales (ZIM/Bible fixed values outrank document BM25),
         // so a narrow top-N can crowd out the best-coverage document hit.
+        // Prompt-facing retrieval uses the resource mode's budget instead.
         const val MAX_HITS = 20
         const val MAX_SHOWN_HITS = 3
         val AVOID_PATTERN = Regex(

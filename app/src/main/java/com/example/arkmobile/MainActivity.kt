@@ -20,11 +20,7 @@ import com.example.arkmobile.comms.CommsActivity
 import com.example.arkmobile.library.DownloadCenterActivity
 import com.example.arkmobile.comms.MeshConnectionService
 import com.example.arkmobile.comms.MeshPermissions
-import com.example.arkmobile.identify.PlantVisualSearch
-import com.example.arkmobile.library.FileIngestionManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.example.arkmobile.library.work.LibraryMaintenanceWorker
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -147,19 +143,12 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // Pre-load the downloaded AI model in the background (no-op when
-        // none is installed) so AI Chat is ready as soon as it opens.
-        LocalAiManager.shared(this).start()
-
-        // Central ingestion sweep: index anything new copied into library
-        // storage (USB/computer/SAF downloads) that no arrival path tagged.
-        // Idempotent and resource-gated inside FileIngestionManager.
-        CoroutineScope(Dispatchers.IO).launch {
-            runCatching { FileIngestionManager.scanLibrary(applicationContext) }
-            // Build/resume the plant-photo visual index in the background
-            // when the plant database is present (no-op otherwise).
-            PlantVisualSearch.maybeBuildAsync(applicationContext)
-        }
+        // The AI engine loads lazily on first use (AiChatActivity); eagerly
+        // loading up to 3 GB at launch slowed every start for users who never
+        // opened AI.
+        // Library ingestion and the plant index build are deferred to
+        // WorkManager (charging, not low battery) instead of running at launch.
+        LibraryMaintenanceWorker.enqueue(this)
     }
 
     override fun onResume() {

@@ -410,15 +410,19 @@ object LibraryFileIndex {
 
     private fun legacyMayBelongToDocument(root: File, document: File, legacy: File): Boolean {
         if (!legacy.isFile || !LibraryPaths.isInside(root, legacy)) return true
+        // Resolve the two known paths once, and only canonicalize candidates
+        // whose base name matches: the old walk resolved up to three
+        // canonical paths for every file in the library.
+        val documentCanonical = runCatching { document.canonicalFile }.getOrNull()
+        val legacyCanonical = runCatching { legacy.canonicalFile }.getOrNull()
         return root.walkTopDown().none { candidate ->
             candidate.isFile &&
-                runCatching { candidate.canonicalFile }.getOrNull() !=
-                    runCatching { document.canonicalFile }.getOrNull() &&
-                runCatching { candidate.canonicalFile }.getOrNull() !=
-                    runCatching { legacy.canonicalFile }.getOrNull() &&
                 !candidate.name.endsWith(".partial") &&
                 !candidate.name.endsWith(".extracted.txt") &&
-                candidate.nameWithoutExtension == document.nameWithoutExtension
+                candidate.nameWithoutExtension == document.nameWithoutExtension &&
+                runCatching { candidate.canonicalFile }.getOrNull().let { canonical ->
+                    canonical != documentCanonical && canonical != legacyCanonical
+                }
         }
     }
 

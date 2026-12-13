@@ -209,6 +209,17 @@ object PlantVisualSearch {
         }
     }
 
+    // The parsed index (path, title, vector per entry) kept once per index
+    // file version: every identify used to re-read and re-parse the whole
+    // file, which is a multi-second disk read. A rebuild renames a new file
+    // into place, changing length/mtime and invalidating this cache.
+    private data class IndexedVector(val articlePath: String, val title: String, val vector: FloatArray)
+    private data class CachedIndex(val key: String, val entries: List<IndexedVector>)
+
+    private val indexCacheLock = Any()
+    @Volatile
+    private var cachedIndex: CachedIndex? = null
+
     /** Embeds the photo and returns the most similar plant articles. */
     suspend fun search(
         context: Context,
@@ -226,14 +237,30 @@ object PlantVisualSearch {
             } finally {
                 bitmap.recycle()
             } ?: return@withContext emptyList()
+            val entries = cachedEntries(index)
             val scored = mutableListOf<VisualCandidate>()
-            readEntries(index) { articlePath, title, vector ->
-                val similarity = VisualMath.cosine(query, vector)
+            for (entry in entries) {
+                val similarity = VisualMath.cosine(query, entry.vector)
                 if (similarity >= IdentifyConfig.VISUAL_MIN_SIMILARITY) {
-                    scored += VisualCandidate(articlePath, title, similarity)
+                    scored += VisualCandidate(entry.articlePath, entry.title, similarity)
                 }
             }
             scored.sortedByDescending { it.similarity }.take(topK)
+        }
+    }
+
+    private fun cachedEntries(index: File): List<IndexedVector> {
+        val key = "${index.absolutePath}|${index.length()}|${index.lastModified()}"
+        cachedIndex?.let { if (it.key == key) return it.entries }
+        synchronized(indexCacheLock) {
+            cachedIndex?.let { if (it.key == key) return it.entries }
+            val entries = ArrayList<IndexedVector>()
+            readEntries(index) { articlePath, title, vector ->
+                entries += IndexedVector(articlePath, title, vector)
+            }
+            val loaded = CachedIndex(key, entries)
+            cachedIndex = loaded
+            return loaded.entries
         }
     }
 

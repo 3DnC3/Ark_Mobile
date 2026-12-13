@@ -72,15 +72,20 @@ internal fun exifTransform(orientation: Int): ExifTransform = when (orientation)
     else -> ExifTransform()
 }
 
-/** On-device photo labels. The model is packaged with the app and does not use the network. */
+/**
+ * On-device photo labels. The model is packaged with the app and does not use
+ * the network.
+ *
+ * The ML Kit client is process-wide and never closed: creating it per call
+ * cost seconds on mid-range phones, and the BioCLIP path labels the same
+ * photo twice (corroboration + fallback). ML Kit clients are thread-safe.
+ */
 class PhotoLabeler {
 
     suspend fun label(path: String): List<LabelScore> {
         val bitmap = PhotoBitmaps.decodeUpright(path, 640) ?: return emptyList()
         val image = InputImage.fromBitmap(bitmap, 0)
-        val labeler = ImageLabeling.getClient(
-            ImageLabelerOptions.Builder().setConfidenceThreshold(0.4f).build(),
-        )
+        val labeler = sharedLabeler
         return try {
             labeler.process(image).await()
                 .asSequence()
@@ -89,8 +94,15 @@ class PhotoLabeler {
                 .take(6)
                 .toList()
         } finally {
-            labeler.close()
             bitmap.recycle()
+        }
+    }
+
+    private companion object {
+        val sharedLabeler by lazy {
+            ImageLabeling.getClient(
+                ImageLabelerOptions.Builder().setConfidenceThreshold(0.4f).build(),
+            )
         }
     }
 

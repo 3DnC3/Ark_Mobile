@@ -3,6 +3,7 @@ package com.example.arkmobile.library.rag
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.example.arkmobile.SourceLinkKind
+import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.bible.BibleDatabaseInstaller
 import com.example.arkmobile.document.extractors.EpubBookParser
 import com.example.arkmobile.library.DocumentIndexRepository
@@ -70,7 +71,12 @@ object RagRetriever {
         "please", "can", "did", "some", "kind", "sort", "type", "around",
     )
 
-    fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int = 6): List<RagHit> {
+    /**
+     * [maxHits] defaults to the current resource mode's passage budget so
+     * low-memory devices retrieve less material per question instead of
+     * hardcoding one library-wide constant.
+     */
+    fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int? = null): List<RagHit> {
         val terms = termsOf(question)
         if (terms.isEmpty()) return emptyList()
         // One library walk feeds every source. Previously documents, ZIM and
@@ -81,10 +87,11 @@ object RagRetriever {
         hits += zimHits(context, libraryDir, inventory.zimArchives, terms)
         hits += bibleHits(context, terms)
         hits += mapHits(inventory.mapFiles, terms)
+        val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
         return hits
             .sortedByDescending { it.score }
             .distinctBy { it.source to it.locator }
-            .take(maxHits.coerceAtLeast(1))
+            .take(limit.coerceAtLeast(1))
     }
 
     /** Prompt + short source label for the user bubble, or (question, null) when nothing matched. */

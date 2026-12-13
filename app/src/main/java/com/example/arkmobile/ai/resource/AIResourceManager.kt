@@ -49,7 +49,7 @@ data class ResourceSnapshot(
 /** Pure mode policy: snapshot in, operating mode + adjustments out. Unit-tested. */
 object ResourcePolicy {
 
-    /** Context token budget per mode (engine recreation is a later step; see audit). */
+    /** Context token budget per mode, fed into the LLM engine config. */
     fun contextTokenBudget(mode: OperatingMode): Int = when (mode) {
         OperatingMode.PERFORMANCE, OperatingMode.BALANCED -> 3072
         OperatingMode.BATTERY_SAVER -> 2048
@@ -112,6 +112,10 @@ object AIResourceManager {
     fun contextTokenBudget(context: Context): Int =
         ResourcePolicy.contextTokenBudget(mode(context))
 
+    /** Passage budget for one retrieval question under the current mode. */
+    fun retrievalBatchSize(context: Context): Int =
+        ResourcePolicy.retrievalBatchSize(mode(context))
+
     /** One-line human summary for diagnostics UIs. */
     fun summaryText(context: Context): String {
         val snapshot = snapshot(context)
@@ -127,19 +131,6 @@ object AIResourceManager {
         OperatingMode.BATTERY_SAVER -> "Battery Saver"
         OperatingMode.LOW_MEMORY -> "Low Memory"
         OperatingMode.EMERGENCY -> "Emergency"
-    }
-}
-
-/** Gates heavyweight work (indexing/extraction) on the current operating mode. */
-object AIWorkloadScheduler {
-
-    suspend fun <T> runIndexingIfAllowed(
-        context: Context,
-        deferrable: Boolean,
-        block: suspend () -> T,
-    ): T? {
-        if (!AIResourceManager.shouldIndexNow(context, deferrable)) return null
-        return block()
     }
 }
 

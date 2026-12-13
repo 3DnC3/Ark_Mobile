@@ -132,7 +132,7 @@ class OfflineMapManager(private val context: Context) {
         }
     }
 
-    fun getImportedMapFiles(): List<File> = storageManager.getDownloadedMaps()
+    suspend fun getImportedMapFiles(): List<File> = storageManager.getDownloadedMaps()
 
     fun canDeleteImportedMap(file: File): Boolean = importedMapOrNull(file) != null
 

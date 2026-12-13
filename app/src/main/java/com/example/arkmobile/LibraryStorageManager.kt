@@ -1,6 +1,8 @@
 package com.example.arkmobile
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -9,12 +11,18 @@ import java.io.File
 class LibraryStorageManager(private val context: Context) {
 
     /**
+     * Resolved once: getExternalFilesDir crosses into the system package
+     * manager, and every directory getter used to call it again.
+     */
+    private val filesRoot: File? by lazy { context.getExternalFilesDir(null) }
+
+    /**
      * Main folder for downloaded library files:
      * /sdcard/Android/data/com.example.arkmobile/files/library/
      */
     val libraryDir: File
         get() {
-            val dir = File(context.getExternalFilesDir(null), LIBRARY_FOLDER)
+            val dir = File(filesRoot, LIBRARY_FOLDER)
             if (!dir.exists()) {
                 dir.mkdirs()
             }
@@ -26,7 +34,7 @@ class LibraryStorageManager(private val context: Context) {
      * Path: .../files/models/
      */
     val modelsDir: File
-        get() = File(context.getExternalFilesDir(null), "models").also { if (!it.exists()) it.mkdirs() }
+        get() = File(filesRoot, "models").also { if (!it.exists()) it.mkdirs() }
 
     /**
      * Directory dedicated to repositories downloaded via the Download Center.
@@ -44,16 +52,18 @@ class LibraryStorageManager(private val context: Context) {
 
     /**
      * Returns a list of all downloaded map files (.mbtiles, .gpx, .kml, .geojson, etc.).
+     * Suspends on the IO dispatcher: walking the tree on the caller's thread
+     * (often the UI thread) was the main-thread I/O this API invited.
      */
-    fun getDownloadedMaps(): List<File> {
-        return mapsDir.walkTopDown().filter { it.isFile }.toList()
+    suspend fun getDownloadedMaps(): List<File> = withContext(Dispatchers.IO) {
+        mapsDir.walkTopDown().filter { it.isFile }.toList()
     }
 
     /**
      * Returns a list of all downloaded files in the library.
      */
-    fun getDownloadedFiles(): List<File> {
-        return libraryDir.walkTopDown().filter { file ->
+    suspend fun getDownloadedFiles(): List<File> = withContext(Dispatchers.IO) {
+        libraryDir.walkTopDown().filter { file ->
             file.isFile &&
                 !file.name.endsWith(".partial") &&
                 file.name != "library_catalog.json" &&
