@@ -68,6 +68,9 @@ object IdentifyConfig {
     /** How long a single vision description may take before falling back. */
     const val DESCRIBE_TIMEOUT_MS = 90_000L
 
+    /** Visual stage budget: embedding plus the taxa scan must stay snappy. */
+    const val BIOCLIP_TIMEOUT_MS = 30_000L
+
     // ---- Confidence scoring (see IdentifyScoring) ----
     // "Coverage" = fraction of query terms present in a hit's text/source.
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Back up only small user-authored data (chat history, locker and Bible
+    marks in databases, preferences). Downloaded library content, AI models,
+    debug logs and caches are excluded: they are large and re-downloadable.
+-->
+<full-backup-content>
+    <exclude domain="file" path="library/" />
+    <exclude domain="file" path="models/" />
+    <exclude domain="file" path="identify/" />
+    <exclude domain="file" path="mesh-sdk/" />
+    <exclude domain="file" path="mesh/" />
+    <exclude domain="external" path="." />
+    <exclude domain="cache" path="." />
+</full-backup-content>

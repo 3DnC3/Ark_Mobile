@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.example.arkmobile.PhotoBitmaps
+import com.example.arkmobile.ai.resource.AIResourceManager
+import com.example.arkmobile.ai.resource.OperatingMode
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -42,6 +44,14 @@ class GemmaVisionDescriber(context: Context) {
 
     private suspend fun describeCatching(photoPath: String): VisionDescription? =
         withContext(Dispatchers.IO) {
+            // Never load the multi-gigabyte vision engine under memory
+            // pressure: the cheaper BioCLIP/ML Kit stages already ran and
+            // their result is returned instead.
+            val mode = AIResourceManager.mode(appContext)
+            if (mode == OperatingMode.LOW_MEMORY || mode == OperatingMode.EMERGENCY) {
+                IdentifyLog.write(appContext, "vision skipped under $mode")
+                return@withContext null
+            }
             val modelFile = IdentifyConfig.visionModelFile(appContext)
             IdentifyLog.write(
                 appContext,

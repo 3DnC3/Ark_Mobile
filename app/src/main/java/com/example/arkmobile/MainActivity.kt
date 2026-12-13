@@ -29,6 +29,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsManager: SettingsManager
     private lateinit var adapter: DashboardAdapter
     private val tileSpacing = TileSpacing()
+    private var lastHomeSize: HomeSizeInputs? = null
 
     private val settingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -182,6 +183,19 @@ class MainActivity : AppCompatActivity() {
         if ((availW <= 0) || (availH <= 0)) return
 
         val density = resources.displayMetrics.density
+        // The layout-change listener calls this on every pass, and applying
+        // new layout params triggers another pass. Skip when nothing that
+        // feeds the metrics changed.
+        val inputs = HomeSizeInputs(
+            availW = availW,
+            availH = availH,
+            itemCount = adapter.itemCount,
+            footerHeight = footer.height,
+            dividerHeight = divider.height,
+            density = density,
+        )
+        if (inputs == lastHomeSize) return
+        lastHomeSize = inputs
         val topGap = (4 * density).roundToInt()
         val midGap = (8 * density).roundToInt()
         val chrome = footer.height.coerceAtLeast((40 * density).roundToInt()) +
@@ -311,6 +325,16 @@ class MainActivity : AppCompatActivity() {
         val vGap: Int,
         val gridH: Int,
         val total: Int,
+    )
+
+    /** Inputs that determine the home layout; used to skip redundant passes. */
+    private data class HomeSizeInputs(
+        val availW: Int,
+        val availH: Int,
+        val itemCount: Int,
+        val footerHeight: Int,
+        val dividerHeight: Int,
+        val density: Float,
     )
 
     private companion object {

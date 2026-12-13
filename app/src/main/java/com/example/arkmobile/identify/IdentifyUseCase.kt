@@ -9,6 +9,7 @@ import com.example.arkmobile.library.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 enum class ConfidenceTier { HIGH, MEDIUM, LOW }
@@ -431,7 +432,12 @@ class IdentifyUseCase(context: Context) {
         visualCandidates: List<VisualCandidate>,
     ): VisionDescription? {
         val bioCandidates = try {
-            bioClipDescriber.classify(photoPath)
+            // Staged budget: the visual stage is bounded separately from the
+            // vision-LLM fallback so a slow ONNX load cannot eat the whole
+            // identify timeout.
+            withTimeoutOrNull(IdentifyConfig.BIOCLIP_TIMEOUT_MS) {
+                bioClipDescriber.classify(photoPath)
+            } ?: emptyList()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
