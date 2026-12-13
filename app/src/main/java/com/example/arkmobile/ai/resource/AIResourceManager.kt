@@ -90,6 +90,12 @@ object ResourcePolicy {
  */
 object AIResourceManager {
 
+    // Reserve for the answer (MAX_OUTPUT_TOKENS in LocalAiManager), the
+    // system instruction and the rolling chat history; ~4 chars per token.
+    private const val OUTPUT_AND_HISTORY_RESERVE_TOKENS = 1536
+    private const val MIN_PROMPT_TOKENS = 256
+    private const val CHARS_PER_TOKEN = 4
+
     fun snapshot(context: Context): ResourceSnapshot =
         DeviceCapabilityDetector.snapshot(context.applicationContext)
 
@@ -106,6 +112,17 @@ object AIResourceManager {
     /** Passage budget for one retrieval question under the current mode. */
     fun retrievalBatchSize(context: Context): Int =
         ResourcePolicy.retrievalBatchSize(mode(context))
+
+    /**
+     * Characters of retrieved context a prompt can afford: the context token
+     * budget minus the output and chat-history reserve, at ~4 chars/token.
+     * Keeps RAG assembly inside the KV window on low-memory modes.
+     */
+    fun retrievalPromptChars(context: Context): Int {
+        val tokens = (contextTokenBudget(context) - OUTPUT_AND_HISTORY_RESERVE_TOKENS)
+            .coerceAtLeast(MIN_PROMPT_TOKENS)
+        return tokens * CHARS_PER_TOKEN
+    }
 
     /** One-line human summary for diagnostics UIs. */
     fun summaryText(context: Context): String {

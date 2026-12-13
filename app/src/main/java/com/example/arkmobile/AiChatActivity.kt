@@ -1,6 +1,7 @@
 package com.example.arkmobile
 
 import android.Manifest
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -519,7 +520,7 @@ class AiChatActivity : AppCompatActivity() {
                         chatAdapter.notifyItemRangeRemoved(0, oldSize)
                         // Delete the persisted history too, or the cleared
                         // chat reappears on the next app start.
-                        CoroutineScope(Dispatchers.IO).launch {
+                        historyScope.launch {
                             runCatching {
                                 chatHistoryFile().delete()
                                 File(filesDir, "chat/history.json.tmp").delete()
@@ -1395,7 +1396,13 @@ class AiChatActivity : AppCompatActivity() {
         // metadata) and let the local model reason over them offline.
         return try {
             val hits = RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
-            val (builtPrompt, _) = RagRetriever.buildPrompt(prompt, hits)
+            // Budget retrieved context from the context-token policy so the
+            // RAG block, history and answer fit the KV window together.
+            val (builtPrompt, _) = RagRetriever.buildPrompt(
+                prompt,
+                hits,
+                com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this),
+            )
             PreparedPrompt(builtPrompt, hits.firstOrNull { it.imagePath != null }, hits)
         } catch (e: CancellationException) {
             throw e
@@ -1449,6 +1456,15 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            localAiManager.releaseIfIdle()
+        }
+    }
+
     override fun onDestroy() {
         runCatching {
             getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback)
@@ -1456,9 +1472,11 @@ class AiChatActivity : AppCompatActivity() {
         plantWebJob?.cancel()
         modelDownloadJob?.cancel()
         generating = false
-        // Shared manager: stop any generation but keep the engine loaded
-        // for the next chat visit (MainActivity preloads it at app start).
+        // Shared manager: stop any generation, then free the engine if it is
+        // idle. It reloads lazily the next time AI Chat opens, so leaving the
+        // screen no longer pins multi-gigabyte native memory for the process.
         localAiManager.cancelGeneration()
+        localAiManager.releaseIfIdle()
         // The vision model is only used from this screen; release its ~2.6 GB
         // engine when the user leaves instead of holding it for the process.
         GemmaVisionDescriber.releaseEngine()

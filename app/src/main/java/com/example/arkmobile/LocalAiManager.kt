@@ -389,6 +389,23 @@ class LocalAiManager(context: Context) {
         }
     }
 
+    /**
+     * Frees the engine when the AI screen goes away or the system reports
+     * memory pressure, without interrupting a running generation. The shared
+     * instance reloads lazily on the next use.
+     */
+    fun releaseIfIdle() {
+        if (disposed.get()) return
+        worker().execute {
+            if (phase == Phase.Generating || phase == Phase.Initializing) return@execute
+            closeConversationOnce()
+            closeEngineOnce()
+            phase = Phase.Idle
+            errorMessage = null
+            publish()
+        }
+    }
+
     private val identifyUseCase: IdentifyUseCase by lazy { IdentifyUseCase(appContext) }
 
     fun identifyPhoto(path: String): Flow<IdentifyResult> = flow {

@@ -95,13 +95,17 @@ object RagRetriever {
     }
 
     /** Prompt + short source label for the user bubble, or (question, null) when nothing matched. */
-    fun buildPrompt(question: String, hits: List<RagHit>): Pair<String, String?> {
+    fun buildPrompt(
+        question: String,
+        hits: List<RagHit>,
+        maxPromptChars: Int = MAX_PROMPT_CHARS,
+    ): Pair<String, String?> {
         if (hits.isEmpty()) return question to null
         val contextText = StringBuilder()
         val included = mutableListOf<RagHit>()
         for (hit in hits) {
             val block = "[${included.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
-            if (contextText.length + block.length > MAX_PROMPT_CHARS && included.isNotEmpty()) break
+            if (contextText.length + block.length > maxPromptChars && included.isNotEmpty()) break
             if (contextText.isNotEmpty()) contextText.append("\n\n")
             contextText.append(block)
             included += hit

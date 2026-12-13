@@ -13,6 +13,7 @@ import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -105,6 +106,8 @@ object PlantVisualSearch {
             (parts[3].toIntOrNull() ?: 0) > 0
     }
 
+    private val buildScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Launches a background build if the plant DB exists and the index is stale. */
     fun maybeBuildAsync(context: Context) {
         val appContext = context.applicationContext
@@ -112,7 +115,7 @@ object PlantVisualSearch {
         if (!zimFile.isFile) return
         if (isIndexComplete(appContext, zimFile)) return
         if (!building.compareAndSet(false, true)) return
-        CoroutineScope(Dispatchers.IO).launch {
+        buildScope.launch {
             try {
                 runCatching { buildIndex(appContext, zimFile) }
                     .onFailure { error ->
