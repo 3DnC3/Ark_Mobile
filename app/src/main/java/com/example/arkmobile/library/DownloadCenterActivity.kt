@@ -243,7 +243,10 @@ class DownloadCenterActivity : AppCompatActivity() {
         setupProviderSpinner()
         findViewById<View>(R.id.download_rows).visibility = View.GONE
         findViewById<View>(R.id.tv_results_label).visibility = View.GONE
-        renderIaCuratedList()
+        // Initialize the screen for the default provider (Kiwix). The
+        // spinner's initial selection does not fire a mode change, so the
+        // IA list used to render first regardless of the selected provider.
+        onProviderChanged()
         listOf<View?>(
             findViewById(R.id.layout_vault_banner),
             findViewById(R.id.tv_vault_visit),
