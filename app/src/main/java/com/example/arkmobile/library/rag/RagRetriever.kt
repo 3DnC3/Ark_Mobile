@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.example.arkmobile.LibraryIdentifySearch
 import com.example.arkmobile.SourceLinkKind
+import com.example.arkmobile.bible.BibleDatabaseInstaller
 import com.example.arkmobile.document.extractors.EpubBookParser
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.IndexedDocument
@@ -301,7 +302,7 @@ object RagRetriever {
 
     private fun bibleHits(context: Context, terms: List<String>): List<RagHit> {
         val hits = mutableListOf<RagHit>()
-        val dbFile = ensureBibleDatabase(context) ?: return emptyList()
+        val dbFile = BibleDatabaseInstaller.ensureInstalled(context) ?: return emptyList()
         val db = runCatching {
             SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
         }.getOrNull() ?: return emptyList()
@@ -411,20 +412,6 @@ object RagRetriever {
             userDb.close()
         }
         return hits.sortedByDescending { it.score }.take(3)
-    }
-
-    private fun ensureBibleDatabase(context: Context): File? {
-        val dir = File(context.filesDir, "bible").apply { mkdirs() }
-        val target = File(dir, "bible.db")
-        if (target.isFile && target.length() > 0L) return target
-        return runCatching {
-            val tmp = File(dir, "bible.db.tmp")
-            context.assets.open("bible.db").use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (target.exists()) target.delete()
-            if (tmp.renameTo(target)) target else null
-        }.getOrNull()
     }
 
     // ------------------------------------------------------------------

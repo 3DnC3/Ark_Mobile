@@ -15,15 +15,16 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.ThinkingConfig
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -151,10 +152,10 @@ class LocalAiManager(context: Context) {
         }
         val producer = this
         fun emitEvent(event: AiResponseEvent) {
-            val result = producer.trySend(event)
-            if (result.isClosed || result.isSuccess) return
-            // A full buffer must not drop streamed text.
-            runBlocking { producer.send(event) }
+            // The flow uses an unbounded buffer (see buffer(Channel.UNLIMITED)
+            // below), so this only fails after the collector has closed.
+            // Never block the LiteRT callback thread waiting for a slow UI.
+            producer.trySend(event)
         }
         val litertWorker = worker()
         litertWorker.execute {
@@ -319,7 +320,7 @@ class LocalAiManager(context: Context) {
                 Timber.tag(TAG).i("phase=cancel skipped type=${rejected.javaClass.simpleName}")
             }
         }
-    }
+    }.buffer(Channel.UNLIMITED)
 
     /** Asks the in-flight generation to stop. The conversation stays open until the terminal callback. */
     fun cancelGeneration() {

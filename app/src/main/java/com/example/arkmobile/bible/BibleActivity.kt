@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -61,7 +62,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
@@ -94,32 +94,45 @@ class BibleActivity : ComponentActivity() {
             isRedFilterActive,
             getColor(R.color.bg_dark),
         )
-        val dbFile = ensureBibleDatabase()
+        val initialTranslation = intent.getStringExtra(EXTRA_TRANSLATION) ?: "KJV"
+        val initialBookId = intent.getIntExtra(EXTRA_BOOK_ID, 43)
+        val initialChapter = intent.getIntExtra(EXTRA_CHAPTER, 3)
+        val initialVerse = intent.getIntExtra(EXTRA_VERSE, -1).takeIf { it > 0 }
         setContent {
             MaterialTheme(colorScheme = arkDarkColorScheme()) {
-                BibleRoute(
-                    dbFile = dbFile,
-                    initialTranslation = intent.getStringExtra(EXTRA_TRANSLATION) ?: "KJV",
-                    initialBookId = intent.getIntExtra(EXTRA_BOOK_ID, 43),
-                    initialChapter = intent.getIntExtra(EXTRA_CHAPTER, 3),
-                    initialVerse = intent.getIntExtra(EXTRA_VERSE, -1).takeIf { it > 0 },
-                ) { finish() }
+                var dbFile by remember { mutableStateOf<File?>(null) }
+                var loadFailed by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    // The bundled database is ~24 MB; never copy it on the UI thread.
+                    val installed = withContext(Dispatchers.IO) {
+                        BibleDatabaseInstaller.ensureInstalled(this@BibleActivity)
+                    }
+                    dbFile = installed
+                    loadFailed = installed == null || !installed.isFile
+                }
+                val ready = dbFile
+                if (ready != null && ready.isFile) {
+                    BibleRoute(
+                        dbFile = ready,
+                        initialTranslation = initialTranslation,
+                        initialBookId = initialBookId,
+                        initialChapter = initialChapter,
+                        initialVerse = initialVerse,
+                    ) { finish() }
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (loadFailed) {
+                            Text("The Bible database could not be opened.")
+                        } else {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
             }
         }
-    }
-
-    private fun ensureBibleDatabase(): File {
-        val dir = File(filesDir, "bible").apply { mkdirs() }
-        val target = File(dir, "bible.db")
-        val prefs = getSharedPreferences("bible_prefs", MODE_PRIVATE)
-        if (!target.isFile || prefs.getInt("db_version", -1) != DB_ASSET_VERSION) {
-            val tmp = File(dir, "bible.db.tmp")
-            assets.open("bible.db").use { input -> tmp.outputStream().use { output -> input.copyTo(output) } }
-            if (target.exists()) target.delete()
-            tmp.renameTo(target)
-            prefs.edit { putInt("db_version", DB_ASSET_VERSION) }
-        }
-        return target
     }
 
     companion object {
@@ -128,7 +141,6 @@ class BibleActivity : ComponentActivity() {
         private const val EXTRA_BOOK_ID = "extra_book_id"
         private const val EXTRA_CHAPTER = "extra_chapter"
         private const val EXTRA_VERSE = "extra_verse"
-        private const val DB_ASSET_VERSION = 1
 
         fun createIntent(context: Context, isRedFilterActive: Boolean): Intent {
             return Intent(context, BibleActivity::class.java).apply {

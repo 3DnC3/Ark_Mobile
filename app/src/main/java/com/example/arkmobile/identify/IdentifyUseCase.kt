@@ -422,9 +422,9 @@ class IdentifyUseCase(context: Context) {
      * its top candidate names the photo only when independently
      * corroborated (MobileNet genus match, or a plant-like ML Kit label
      * with a clear BioCLIP winner — see [BioClipScoring.accepted]).
-     * Anything else falls through to the demoted legacy chain: Gemma
-     * vision when already installed (non-plant/pill subjects), then
-     * ML Kit labels. BioCLIP failure/missing assets never block this.
+     * Anything else falls through to the cheap ML Kit label first and only
+     * escalates to the large Gemma vision engine when that label is
+     * inconclusive. BioCLIP failure/missing assets never block this.
      */
     private suspend fun describePhoto(
         photoPath: String,
@@ -467,17 +467,19 @@ class IdentifyUseCase(context: Context) {
                 )
             }
         }
-        val vision = try {
-            visionDescriber.describe(photoPath)
+        // ML Kit labels are cheap and already used to corroborate BioCLIP;
+        // a usable label is enough to skip the multi-gigabyte vision engine.
+        val labels = try {
+            labelDescriber.describe(photoPath)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             null
         }
-        if (vision != null && !vision.isBlank()) return vision
-        if (vision != null && vision.kind == SubjectKind.UNCLEAR) return vision
-        val labels = try {
-            labelDescriber.describe(photoPath)
+        if (labels != null && !labels.isBlank()) return labels
+        // Expensive fallback only when the cheap evidence was inconclusive.
+        val vision = try {
+            visionDescriber.describe(photoPath)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

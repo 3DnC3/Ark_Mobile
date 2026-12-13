@@ -66,7 +66,7 @@ object IdentifyConfig {
     const val MAX_VISION_IMAGE_SIDE = 1024
 
     /** How long a single vision description may take before falling back. */
-    const val DESCRIBE_TIMEOUT_MS = 300_000L
+    const val DESCRIBE_TIMEOUT_MS = 90_000L
 
     // ---- Confidence scoring (see IdentifyScoring) ----
     // "Coverage" = fraction of query terms present in a hit's text/source.

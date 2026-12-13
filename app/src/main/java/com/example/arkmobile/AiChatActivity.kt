@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
 import com.example.arkmobile.identify.IdentifyScoring
 import com.example.arkmobile.identify.PlantDatabase
@@ -1422,6 +1423,9 @@ class AiChatActivity : AppCompatActivity() {
         // Shared manager: stop any generation but keep the engine loaded
         // for the next chat visit (MainActivity preloads it at app start).
         localAiManager.cancelGeneration()
+        // The vision model is only used from this screen; release its ~2.6 GB
+        // engine when the user leaves instead of holding it for the process.
+        GemmaVisionDescriber.releaseEngine()
         super.onDestroy()
     }
 

@@ -76,4 +76,29 @@ class PlantVisualSearchTest {
             file.delete()
         }
     }
+
+    @Test
+    fun readEntriesReportsByteOffsetOfLastCompleteRecord() {
+        val good = java.io.ByteArrayOutputStream()
+        DataOutputStream(good).use { out ->
+            out.writeUTF("plants/1/dandelion")
+            out.writeUTF("Dandelion")
+            out.writeInt(2)
+            out.writeFloat(1f)
+            out.writeFloat(0f)
+        }
+        val file = File.createTempFile("plant-index-offset", ".bin")
+        try {
+            DataOutputStream(file.outputStream().buffered()).use { out ->
+                out.write(good.toByteArray())
+                out.writeUTF("plants/2/fern")
+                out.writeInt(4)
+                out.writeFloat(0.25f)
+            }
+            val validBytes = PlantVisualSearch.readEntries(file) { _, _, _ -> }
+            assertEquals(good.size().toLong(), validBytes)
+        } finally {
+            file.delete()
+        }
+    }
 }

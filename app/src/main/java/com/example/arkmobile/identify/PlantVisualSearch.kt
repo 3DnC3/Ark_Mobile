@@ -17,10 +17,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
-import java.io.DataInputStream
+import java.io.BufferedOutputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.coroutines.coroutineContext
 import kotlin.math.sqrt
 
@@ -56,11 +57,13 @@ object VisualMath {
  *
  * A one-time background index embeds the first displayable photo of every
  * plant article with the bundled MediaPipe MobileNetV3 embedder (10.9 MB
- * asset, Apache-2.0, no Play Services needed). Index format is an append
- * stream of (articlePath, title, dim, floats) records in internal files,
- * so an interrupted build resumes by skipping recorded paths. Queries
- * embed the user's photo the same way and scan the index by cosine
- * similarity — sequential dot products over ~15k×1024 floats, no big RAM.
+ * asset, Apache-2.0, no Play Services needed). The index is an append
+ * stream of (articlePath, title, dim, floats) records in internal files.
+ * Builds are written to `plant-image-index.bin.tmp` and renamed into place
+ * only after the last record is on disk, so an interrupted build can resume
+ * from its temp file without ever leaving a torn live index. Queries embed
+ * the user's photo the same way and scan the index by cosine similarity —
+ * sequential dot products over ~15k×1024 floats, no big RAM.
  */
 object PlantVisualSearch {
 
@@ -130,50 +133,79 @@ object PlantVisualSearch {
     ): Int = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val embedder = sharedEmbedder(appContext) ?: return@withContext 0
-        run {
-            val index = indexFile(appContext)
-            val donePaths = readIndexPaths(index)
-            val archive = ZimArchive.open(appContext, zimFile)
+        val index = indexFile(appContext)
+        val buildFile = File(index.parentFile, "$INDEX_FILE.tmp")
+        val buildMeta = File(index.parentFile, "$INDEX_FILE.tmp.meta")
+        val sourceKey = "${zimFile.absolutePath}|${zimFile.length()}|${zimFile.lastModified()}"
+        val previousKey = runCatching { buildMeta.readText().trim() }.getOrNull()
+        if (buildFile.isFile && previousKey != sourceKey) {
+            // The temp file belongs to a different archive; never mix vectors.
+            buildFile.delete()
+        }
+        if (!buildFile.isFile) {
+            runCatching { buildMeta.writeText(sourceKey) }
+        }
+        val (donePaths, validBytes) = readIndexPaths(buildFile)
+        // A previous build may have been killed mid-record. Drop the torn
+        // tail so appends resume at the last complete entry rather than
+        // landing after garbage that readers would stop at.
+        if (buildFile.isFile && buildFile.length() > validBytes) {
+            runCatching { RandomAccessFile(buildFile, "rw").use { it.setLength(validBytes) } }
+        }
+        val archive = ZimArchive.open(appContext, zimFile)
+        try {
+            val articlePaths = archive.allArticlePaths(MAX_ARTICLES)
+            if (articlePaths.isEmpty()) return@withContext 0
+            var written = 0
+            val stream = java.io.FileOutputStream(buildFile, true)
+            val out = DataOutputStream(BufferedOutputStream(stream))
             try {
-                val articlePaths = archive.allArticlePaths(MAX_ARTICLES)
-                if (articlePaths.isEmpty()) return@withContext 0
-                var written = 0
-                DataOutputStream(java.io.FileOutputStream(index, true).buffered()).use { out ->
-                    articlePaths.forEachIndexed { position, articlePath ->
-                        coroutineContext.ensureActive()
-                        if (position % 50 == 0 && position > 0 &&
-                            !AIResourceManager.shouldIndexNow(appContext, deferrable = true)
-                        ) {
-                            Timber.tag(TAG).i("plant image index paused by resource policy at %s", position)
-                            return@withContext written
-                        }
-                        if (articlePath !in donePaths) {
-                            val embedded = embedArticleImage(appContext, embedder, archive, articlePath)
-                            if (embedded != null) {
-                                out.writeUTF(articlePath)
-                                out.writeUTF(embedded.first)
-                                out.writeInt(embedded.second.size)
-                                for (value in embedded.second) out.writeFloat(value)
-                                written += 1
-                                donePaths += articlePath
-                            }
-                        }
-                        if (position % 100 == 0) {
-                            out.flush()
-                            onProgress(position, articlePaths.size)
+                articlePaths.forEachIndexed { position, articlePath ->
+                    coroutineContext.ensureActive()
+                    if (position % 50 == 0 && position > 0 &&
+                        !AIResourceManager.shouldIndexNow(appContext, deferrable = true)
+                    ) {
+                        Timber.tag(TAG).i("plant image index paused by resource policy at %s", position)
+                        out.flush()
+                        return@withContext written
+                    }
+                    if (articlePath !in donePaths) {
+                        val embedded = embedArticleImage(appContext, embedder, archive, articlePath)
+                        if (embedded != null) {
+                            out.writeUTF(articlePath)
+                            out.writeUTF(embedded.first)
+                            out.writeInt(embedded.second.size)
+                            for (value in embedded.second) out.writeFloat(value)
+                            written += 1
+                            donePaths += articlePath
                         }
                     }
-                    out.flush()
+                    if (position % 100 == 0) {
+                        out.flush()
+                        onProgress(position, articlePaths.size)
+                    }
                 }
-                onProgress(articlePaths.size, articlePaths.size)
+                out.flush()
+                stream.fd.sync()
+            } finally {
+                runCatching { out.close() }
+            }
+            onProgress(articlePaths.size, articlePaths.size)
+            // Publish atomically: searches only ever see a fully written index.
+            val replaced = !index.exists() || index.delete()
+            if (replaced && buildFile.renameTo(index)) {
+                buildMeta.delete()
                 doneMarker(appContext).writeText(
                     "${zimFile.absolutePath}|${zimFile.length()}|${zimFile.lastModified()}|${articlePaths.size}",
                 )
-                Timber.tag(TAG).i("plant image index complete: %s entries", donePaths.size)
-                written
-            } finally {
-                archive.close()
+            } else {
+                Timber.tag(TAG).w("plant image index publish failed; keeping %s for resume", buildFile.name)
+                return@withContext written
             }
+            Timber.tag(TAG).i("plant image index complete: %s entries", donePaths.size)
+            written
+        } finally {
+            archive.close()
         }
     }
 
@@ -267,11 +299,10 @@ object PlantVisualSearch {
             }
         }.getOrNull()
 
-    private fun readIndexPaths(index: File): MutableSet<String> {
+    private fun readIndexPaths(index: File): Pair<MutableSet<String>, Long> {
         val paths = mutableSetOf<String>()
-        if (!index.isFile) return paths
-        readEntriesQuiet(index) { articlePath, _, _ -> paths += articlePath }
-        return paths
+        val validBytes = readEntriesQuiet(index) { articlePath, _, _ -> paths += articlePath }
+        return paths to validBytes
     }
 
     internal fun readEntries(
@@ -279,12 +310,19 @@ object PlantVisualSearch {
         onEntry: (articlePath: String, title: String, vector: FloatArray) -> Unit,
     ) = readEntriesQuiet(index, onEntry)
 
+    /**
+     * Streams complete records and returns the byte offset just past the last
+     * one. A torn tail (interrupted append) is ignored; callers that append
+     * can truncate to the returned offset first.
+     */
     private fun readEntriesQuiet(
         index: File,
         onEntry: (articlePath: String, title: String, vector: FloatArray) -> Unit,
-    ) {
+    ): Long {
+        if (!index.isFile) return 0L
+        var validBytes = 0L
         try {
-            DataInputStream(index.inputStream().buffered()).use { input ->
+            RandomAccessFile(index, "r").use { input ->
                 while (true) {
                     val articlePath = try {
                         input.readUTF()
@@ -297,11 +335,13 @@ object PlantVisualSearch {
                     val vector = FloatArray(dim)
                     for (i in 0 until dim) vector[i] = input.readFloat()
                     onEntry(articlePath, title, vector)
+                    validBytes = input.filePointer
                 }
             }
         } catch (_: Exception) {
             // Truncated tail from an interrupted append: keep what read cleanly.
         }
+        return validBytes
     }
 
     private const val MAX_ARTICLES = 300_000
