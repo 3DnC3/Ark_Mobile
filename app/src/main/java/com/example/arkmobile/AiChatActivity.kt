@@ -31,7 +31,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
@@ -164,7 +163,7 @@ class AiChatActivity : AppCompatActivity() {
         loadChatHistory()
         setupUI()
         if (messages.isNotEmpty()) {
-            findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_chat_messages)
+            findViewById<RecyclerView>(R.id.rv_chat_messages)
                 ?.scrollToPosition(messages.lastIndex)
         }
         lifecycleScope.launch {
@@ -1256,10 +1255,9 @@ class AiChatActivity : AppCompatActivity() {
         bar?.visibility = View.VISIBLE
         bar?.isIndeterminate = true
         plantWebJob = lifecycleScope.launch {
-            var downloaded: File? = null
             var installed = false
             try {
-                downloaded = PlantWebDownloader.downloadViaWebView(this@AiChatActivity, host) { percent, downloadedBytes, totalBytes ->
+                val downloaded = PlantWebDownloader.downloadViaWebView(this@AiChatActivity, host) { percent, downloadedBytes, totalBytes ->
                     showPlantProgress(percent, downloadedBytes, totalBytes)
                 }
                 if (downloaded != null) {

@@ -1,15 +1,6 @@
 package com.example.arkmobile.ai.resource
 
 import android.content.Context
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 
 /** Operating modes the workload scheduler can fall back through under pressure. */
 enum class OperatingMode {
@@ -131,38 +122,5 @@ object AIResourceManager {
         OperatingMode.BATTERY_SAVER -> "Battery Saver"
         OperatingMode.LOW_MEMORY -> "Low Memory"
         OperatingMode.EMERGENCY -> "Emergency"
-    }
-}
-
-/**
- * Lifecycle-aware 30 s polling monitor feeding a [StateFlow]. Start from a
- * screen's lifecycleScope, stop in onDestroy. Deliberately infrequent to
- * avoid measurable battery cost.
- */
-class ResourceMonitor(context: Context) {
-
-    private val appContext = context.applicationContext
-    private val _snapshots = MutableStateFlow<ResourceSnapshot?>(null)
-    val snapshots: StateFlow<ResourceSnapshot?> = _snapshots.asStateFlow()
-
-    private var job: Job? = null
-
-    fun start(scope: CoroutineScope) {
-        stop()
-        job = scope.launch(Dispatchers.IO) {
-            while (isActive) {
-                _snapshots.value = AIResourceManager.snapshot(appContext)
-                delay(SNAPSHOT_INTERVAL_MS)
-            }
-        }
-    }
-
-    fun stop() {
-        job?.cancel()
-        job = null
-    }
-
-    private companion object {
-        const val SNAPSHOT_INTERVAL_MS = 30_000L
     }
 }
