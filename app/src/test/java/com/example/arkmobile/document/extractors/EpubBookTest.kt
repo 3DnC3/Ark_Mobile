@@ -74,6 +74,15 @@ class EpubBookTest {
     }
 
     @Test
+    fun parseSkipsBinaryAssets() {
+        val parsed = EpubBookParser.parse(
+            ByteArrayInputStream(epubBytes(mapOf("OEBPS/cover.jpg" to "not-an-image"))),
+        )
+        assertFalse(parsed.entries.containsKey("OEBPS/cover.jpg"))
+        assertTrue(parsed.entries.containsKey("OEBPS/chap1.xhtml"))
+    }
+
+    @Test
     fun extractionSkipsZipSlipEntries() {
         val root = File(System.getProperty("java.io.tmpdir"), "ark-epub-${System.nanoTime()}").apply { mkdirs() }
         val source = File(root, "book.epub")

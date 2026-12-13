@@ -3,9 +3,11 @@ package com.example.arkmobile.document.extractors
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.URLDecoder
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -36,8 +38,20 @@ data class ParsedEpub(
  */
 object EpubBookParser {
 
-    private const val MAX_TOTAL_BYTES = 300L * 1024 * 1024
-    private const val MAX_EXTRACT_BYTES = 500L * 1024 * 1024
+    // Caps keep a malformed or oversized archive from exhausting the heap
+    // while still allowing large single-file books: 32 MB per entry, 64 MB
+    // of text retained for parsing, 128 MB written when extracting for the
+    // reader. Binary assets are never needed by the parser.
+    private const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
+    private const val MAX_EXTRACT_BYTES = 128L * 1024 * 1024
+    private const val MAX_ENTRY_BYTES = 32L * 1024 * 1024
+
+    private val BINARY_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "svg",
+        "ttf", "otf", "woff", "woff2", "eot",
+        "mp3", "m4a", "ogg", "wav", "mp4", "webm", "mov",
+        "pdf", "zip", "jar", "bin",
+    )
 
     fun parse(input: InputStream): ParsedEpub {
         val entries = linkedMapOf<String, ByteArray>()
@@ -45,8 +59,8 @@ object EpubBookParser {
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                if (!entry.isDirectory) {
-                    val bytes = zip.readBytes()
+                if (!entry.isDirectory && keepTextEntry(entry.name)) {
+                    val bytes = readBounded(zip, entry.size)
                     total += bytes.size
                     if (total > MAX_TOTAL_BYTES) {
                         throw IOException("This EPUB is too large to read safely.")
@@ -89,13 +103,13 @@ object EpubBookParser {
                     destination.mkdirs()
                     continue
                 }
-                total += entry.size.coerceAtLeast(0L)
+                destination.parentFile?.mkdirs()
+                val copied = zip.getInputStream(entry).use { input ->
+                    destination.outputStream().use { output -> copyBounded(input, output) }
+                }
+                total += copied
                 if (total > MAX_EXTRACT_BYTES) {
                     throw IOException("This EPUB is too large to extract safely.")
-                }
-                destination.parentFile?.mkdirs()
-                zip.getInputStream(entry).use { input ->
-                    destination.outputStream().use { output -> input.copyTo(output) }
                 }
             }
         }
@@ -105,13 +119,59 @@ object EpubBookParser {
     fun parseFromDirectory(rootDir: File): EpubBook {
         val container = File(rootDir, "META-INF/container.xml")
         if (!container.isFile) throw IOException("This EPUB is missing META-INF/container.xml.")
-        val opfPath = opfPathFromContainer(container.readBytes())
+        val opfPath = opfPathFromContainer(readFileBounded(container))
             ?: throw IOException("This EPUB does not declare its content file.")
         val opfFile = File(rootDir, opfPath)
         if (!opfFile.isFile) throw IOException("This EPUB is missing its content file ($opfPath).")
-        return parseOpf(opfFile.readBytes(), opfPath) { href ->
-            File(rootDir, href).takeIf { it.isFile }?.readBytes()
+        return parseOpf(readFileBounded(opfFile), opfPath) { href ->
+            File(rootDir, href).takeIf { it.isFile }?.let { readFileBounded(it) }
         }
+    }
+
+    private fun keepTextEntry(name: String): Boolean {
+        val extension = name.substringAfterLast('.', "").lowercase()
+        return extension !in BINARY_EXTENSIONS
+    }
+
+    private fun readBounded(input: InputStream, declaredSize: Long): ByteArray {
+        // Only use the declared size as a hint: a lying header must not force
+        // a large allocation, and the real cap is enforced while reading.
+        val initial = declaredSize.coerceIn(0L, 1024L * 1024L).toInt()
+        val out = ByteArrayOutputStream(initial)
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_ENTRY_BYTES) {
+                throw IOException("An EPUB entry is too large to read safely.")
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun copyBounded(input: InputStream, output: OutputStream): Long {
+        val buffer = ByteArray(32 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > MAX_ENTRY_BYTES) {
+                throw IOException("An EPUB entry is too large to extract safely.")
+            }
+            output.write(buffer, 0, read)
+        }
+        return total
+    }
+
+    private fun readFileBounded(file: File): ByteArray {
+        if (file.length() > MAX_ENTRY_BYTES) {
+            throw IOException("EPUB file is too large to read safely: ${file.name}")
+        }
+        return file.readBytes()
     }
 
     private fun opfPathFromContainer(bytes: ByteArray): String? {

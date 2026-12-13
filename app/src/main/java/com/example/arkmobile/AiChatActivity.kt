@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import timber.log.Timber
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -202,61 +203,74 @@ class AiChatActivity : AppCompatActivity() {
     private fun loadChatHistory() {
         val file = chatHistoryFile()
         if (!file.isFile) return
-        runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            val array = if (raw.trimStart().startsWith("{")) {
-                JSONObject(raw).optJSONArray("messages") ?: JSONArray()
-            } else {
-                JSONArray(raw)
+        val parsed = runCatching { parseChatHistory(file) }.getOrElse { error ->
+            // Keep the damaged file instead of letting the next onPause save
+            // overwrite it, then continue with an empty in-memory history.
+            Timber.w(error, "Chat history could not be parsed; quarantining %s", file)
+            val quarantine = File(file.parentFile, "history.json.bad")
+            runCatching {
+                quarantine.delete()
+                if (!file.renameTo(quarantine)) file.copyTo(quarantine, overwrite = true)
             }
-            for (index in 0 until array.length()) {
-                val item = array.optJSONObject(index) ?: continue
-                val sender = runCatching {
-                    MessageSender.valueOf(item.optString("sender"))
-                }.getOrNull() ?: continue
-                val text = item.optString("text")
-                if (text.isBlank() || text == "...") continue
-                val imageLink = item.optJSONObject("imageLink")?.let { linkItem ->
+            return
+        }
+        if (parsed.isEmpty()) return
+        messages.clear()
+        messages.addAll(parsed.takeLast(MAX_HISTORY_MESSAGES))
+    }
+
+    private fun parseChatHistory(file: File): List<ChatMessage> {
+        val raw = file.readText(Charsets.UTF_8)
+        val array = if (raw.trimStart().startsWith("{")) {
+            JSONObject(raw).optJSONArray("messages")
+                ?: throw org.json.JSONException("Chat history is missing its messages array.")
+        } else {
+            JSONArray(raw)
+        }
+        val loaded = mutableListOf<ChatMessage>()
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val sender = runCatching {
+                MessageSender.valueOf(item.optString("sender"))
+            }.getOrNull() ?: continue
+            val text = item.optString("text")
+            if (text.isBlank() || text == "...") continue
+            val imageLink = item.optJSONObject("imageLink")?.let { linkItem ->
+                val kind = runCatching {
+                    SourceLinkKind.valueOf(linkItem.optString("kind"))
+                }.getOrNull()
+                val label = linkItem.optString("label")
+                val target = linkItem.optString("target")
+                if (kind != null && label.isNotBlank() && target.isNotBlank()) {
+                    SourceLink(label, kind, target)
+                } else {
+                    null
+                }
+            }
+            val links = mutableListOf<SourceLink>()
+            val linksArray = item.optJSONArray("links")
+            if (linksArray != null) {
+                for (linkIndex in 0 until linksArray.length()) {
+                    val linkItem = linksArray.optJSONObject(linkIndex) ?: continue
                     val kind = runCatching {
                         SourceLinkKind.valueOf(linkItem.optString("kind"))
-                    }.getOrNull()
+                    }.getOrNull() ?: continue
                     val label = linkItem.optString("label")
                     val target = linkItem.optString("target")
-                    if (kind != null && label.isNotBlank() && target.isNotBlank()) {
-                        SourceLink(label, kind, target)
-                    } else {
-                        null
-                    }
+                    if (label.isBlank() || target.isBlank()) continue
+                    links += SourceLink(label, kind, target)
                 }
-                val links = mutableListOf<SourceLink>()
-                val linksArray = item.optJSONArray("links")
-                if (linksArray != null) {
-                    for (linkIndex in 0 until linksArray.length()) {
-                        val linkItem = linksArray.optJSONObject(linkIndex) ?: continue
-                        val kind = runCatching {
-                            SourceLinkKind.valueOf(linkItem.optString("kind"))
-                        }.getOrNull() ?: continue
-                        val label = linkItem.optString("label")
-                        val target = linkItem.optString("target")
-                        if (label.isBlank() || target.isBlank()) continue
-                        links += SourceLink(label, kind, target)
-                    }
-                }
-                messages += ChatMessage(
-                    sender = sender,
-                    text = text,
-                    imagePath = item.optString("imagePath").takeIf { it.isNotBlank() && File(it).isFile },
-                    timestamp = item.optString("timestamp"),
-                    sourceLinks = links,
-                    imageLink = imageLink,
-                )
             }
+            loaded += ChatMessage(
+                sender = sender,
+                text = text,
+                imagePath = item.optString("imagePath").takeIf { it.isNotBlank() && File(it).isFile },
+                timestamp = item.optString("timestamp"),
+                sourceLinks = links,
+                imageLink = imageLink,
+            )
         }
-        if (messages.size > MAX_HISTORY_MESSAGES) {
-            val trimmed = messages.takeLast(MAX_HISTORY_MESSAGES)
-            messages.clear()
-            messages.addAll(trimmed)
-        }
+        return loaded
     }
 
     private fun saveChatHistory() {
