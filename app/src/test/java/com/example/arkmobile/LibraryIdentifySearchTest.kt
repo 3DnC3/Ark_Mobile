@@ -9,52 +9,13 @@ import java.io.File
 class LibraryIdentifySearchTest {
 
     @Test
-    fun edibleLibraryNoteIsQuoted() {
-        val hits = LibraryIdentifySearch.search(
-            passages = listOf(
-                LibraryPassage(
-                    "wild-edibles.extracted.txt",
-                    "Dandelion leaves are edible and can be eaten raw. The root can be roasted.",
-                ),
-            ),
-            labels = listOf("Dandelion"),
-        )
-        assertEquals("wild-edibles", hits.single().sourceName)
-        assertTrue(hits.single().eatNotes.single().contains("edible"))
-        assertTrue(hits.single().avoidNotes.isEmpty())
-    }
-
-    @Test
-    fun doNotEatIsAnAvoidNote() {
-        val hits = LibraryIdentifySearch.search(
-            passages = listOf(
-                LibraryPassage(
-                    "fungi.txt",
-                    "The death cap is deadly poisonous. Do not eat it.",
-                ),
-            ),
-            labels = listOf("death cap"),
-        )
-        assertTrue(hits.single().avoidNotes.isNotEmpty())
-        assertTrue(hits.single().eatNotes.isEmpty())
-        val report = LibraryIdentifySearch.report(hits)
-        assertTrue(report.contains("fungi"))
-        assertTrue(report.contains("deadly poisonous"))
-        assertFalse(report.contains("Could not identify"))
-    }
-
-    @Test
     fun genericPlantLabelDoesNotInventEdibility() {
         val labels = listOf(LabelScore("Plant", 0.9f), LabelScore("Flower", 0.6f))
         assertTrue(LibraryIdentifySearch.usefulLabels(labels).isEmpty())
-        assertEquals(LibraryIdentifySearch.COULD_NOT_IDENTIFY, LibraryIdentifySearch.report(emptyList()))
-    }
-
-    @Test
-    fun noPassageSaysCouldNotIdentify() {
         assertEquals(
+            "Could not identify. Is there any additional information you can provide? " +
+                "(color, size, location, markings, or a clearer close-up photo)",
             LibraryIdentifySearch.COULD_NOT_IDENTIFY,
-            LibraryIdentifySearch.report(emptyList()),
         )
     }
 
@@ -80,34 +41,6 @@ class LibraryIdentifySearchTest {
                 listOf(LabelScore("Food", 0.55f), LabelScore("Mobile phone", 0.82f)),
             ),
         )
-    }
-
-    @Test
-    fun oneMentionInsideABroadGuideIsNotAMatch() {
-        val guide = "Mushrooms can be dangerous. Fire starting uses tinder. " +
-            "Food procurement follows the season. A radio is useful in camp. " +
-            "Carry water and a shelter plan for the night ahead. " +
-            "Pack a paper map and a spare cord. ".repeat(30)
-        val hits = LibraryIdentifySearch.search(
-            passages = listOf(LibraryPassage("survival-manual.txt", guide)),
-            labels = listOf("radio"),
-        )
-        assertTrue(hits.isEmpty())
-        assertFalse(LibraryIdentifySearch.isAbout("survival-manual.txt", guide, "radio"))
-    }
-
-    @Test
-    fun aPassageAboutTheObjectIsQuotedWithoutNeighboringTopics() {
-        val handbook = "The radio needs a charged battery. Use the radio on a clear channel. " +
-            "Mushrooms and fire starting are covered in another chapter. " +
-            "Pack a paper map and a spare cord. ".repeat(30)
-        val hits = LibraryIdentifySearch.search(
-            passages = listOf(LibraryPassage("field-notes.txt", handbook)),
-            labels = listOf("radio"),
-        )
-        assertEquals("field-notes", hits.single().sourceName)
-        assertTrue(hits.single().excerpt.contains("charged battery"))
-        assertFalse(hits.single().excerpt.contains("Mushrooms"))
     }
 
     @Test

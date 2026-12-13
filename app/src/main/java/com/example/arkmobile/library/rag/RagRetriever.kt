@@ -1,0 +1,490 @@
+package com.example.arkmobile.library.rag
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import com.example.arkmobile.LibraryIdentifySearch
+import com.example.arkmobile.SourceLinkKind
+import com.example.arkmobile.document.extractors.EpubBookParser
+import com.example.arkmobile.library.DocumentIndexRepository
+import com.example.arkmobile.library.IndexedDocument
+import com.example.arkmobile.library.LibraryFileAccess
+import com.example.arkmobile.library.ZimArchive
+import com.example.arkmobile.library.ZimReference
+import com.example.arkmobile.library.ZimText
+import kotlinx.coroutines.CancellationException
+import java.io.File
+import kotlin.math.ln
+
+data class RagHit(
+    val source: String,
+    val locator: String,
+    val text: String,
+    val score: Double,
+    /** Optional deep link to the cited passage (see SourceLink targets). */
+    val linkKind: SourceLinkKind? = null,
+    val linkTarget: String? = null,
+    /** Optional display picture extracted from the source (cache file path). */
+    val imagePath: String? = null,
+)
+
+/**
+ * Offline retrieval over everything indexed in the Ark library, feeding
+ * the local LLM with cited passages (RAG phase 1).
+ *
+ * Sources, in one ranked list:
+ *  - extracted documents (PDF/TXT/MD/DOCX/EPUB/HTML/CSV/code sidecars in
+ *    `documents/extracted/by-id`, plus legacy `.extracted.txt` and loose
+ *    txt/md files), split into overlapping ~450-token chunks,
+ *  - ZIM archives via libzim search (`ZimReference`),
+ *  - Bible verses (KJV FTS) plus the user's bookmarks/highlights/notes,
+ *  - map metadata (MBTiles `metadata` table, GPX/KML text).
+ *
+ * Scoring is BM25-style term frequency with document-frequency weighting
+ * and a filename/title boost — no network, no embeddings yet. The
+ * `scoreChunks` seam is where a future embedding/vector stage
+ * (EmbeddingGemma/MiniLM + sqlite-vec) can slot in: chunks, citations and
+ * prompt assembly stay unchanged. Everything is capped (chunk count,
+ * chars per file, total prompt chars) for the small on-device context
+ * window (~3k tokens) and to bound work per question.
+ */
+object RagRetriever {
+
+    private const val CHUNK_CHARS = 1800          // ~450 tokens
+    private const val CHUNK_OVERLAP = 400
+    private const val MAX_FILE_CHARS = 250_000
+    private const val MAX_CHUNKS = 4000
+    private const val MAX_DOC_HITS_PER_FILE = 2
+    private const val MAX_PROMPT_CHARS = 6000
+
+    private val stopwords = setOf(
+        "the", "and", "for", "are", "but", "not", "you", "your", "this", "that",
+        "with", "from", "have", "has", "was", "were", "what", "how", "its",
+        "about", "into", "than", "then", "them", "they", "there", "here",
+        "where", "when", "which", "while", "does", "could", "would", "should",
+        "please", "can", "did", "some", "kind", "sort", "type", "around",
+    )
+
+    fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int = 6): List<RagHit> {
+        val terms = termsOf(question)
+        if (terms.isEmpty()) return emptyList()
+        val hits = mutableListOf<RagHit>()
+        hits += documentHits(context, libraryDir, terms)
+        hits += zimHits(context, libraryDir, terms)
+        hits += bibleHits(context, terms)
+        hits += mapHits(libraryDir, terms)
+        return hits
+            .sortedByDescending { it.score }
+            .distinctBy { it.source to it.locator }
+            .take(maxHits.coerceAtLeast(1))
+    }
+
+    /** Prompt + short source label for the user bubble, or (question, null) when nothing matched. */
+    fun buildPrompt(question: String, hits: List<RagHit>): Pair<String, String?> {
+        if (hits.isEmpty()) return question to null
+        val contextText = StringBuilder()
+        val included = mutableListOf<RagHit>()
+        for (hit in hits) {
+            val block = "[${included.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
+            if (contextText.length + block.length > MAX_PROMPT_CHARS && included.isNotEmpty()) break
+            if (contextText.isNotEmpty()) contextText.append("\n\n")
+            contextText.append(block)
+            included += hit
+        }
+        val prompt = "Answer using the library sources below when they are relevant, and cite them by number or name like [1].\n" +
+            "Give a direct answer first, then organized details drawn from the sources themselves: " +
+            "use short headings for distinct aspects the question touches (for plants, foods and medicines: " +
+            "Description, Edible / cooking, Warnings, Medicinal uses / preparation). " +
+            "Quote or closely paraphrase source lines for the details; do not invent facts beyond the sources.\n\n$contextText\n\nQuestion: $question"
+        val label = included.map { it.source }.distinct().joinToString("; ").take(140)
+        return prompt to label
+    }
+
+    fun termsOf(question: String): List<String> =
+        question.lowercase()
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 3 && it !in stopwords }
+            .distinct()
+            .take(12)
+
+    /**
+     * Full text of the page a hit came from, for the structured
+     * "From the sources" finish of a chat answer. ZIM hits carry only a
+     * capped snippet in [RagHit.text], so the whole article is re-read
+     * (plain text, bounded) — the sections then quote the actual page,
+     * including parts past the snippet cap. Document/Bible/map hits
+     * already carry their relevant chunk/verse text, which is returned
+     * as-is. Best-effort: any failure falls back to [RagHit.text].
+     * Call off the main thread.
+     */
+    fun pageText(context: Context, libraryDir: File, hit: RagHit, maxChars: Int = 8000): String {
+        if (hit.linkKind != SourceLinkKind.ZIM_ARTICLE) return hit.text
+        return try {
+            val parts = hit.linkTarget?.split("|", limit = 2)
+            if (parts == null || parts.size != 2) return hit.text
+            runCatching { ZimArchive.ensureLoaded(context.applicationContext) }
+            val archiveFile = runCatching {
+                LibraryFileAccess.resolve(libraryDir, parts[0])
+            }.getOrNull() ?: return hit.text
+            val archive = ZimArchive.open(context, archiveFile)
+            try {
+                val item = archive.get(parts[1]) ?: return hit.text
+                if (item.tooLarge) return hit.text
+                ZimText.plain(item.mime, item.bytes).take(maxChars).ifBlank { hit.text }
+            } finally {
+                archive.close()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            hit.text
+        } catch (_: LinkageError) {
+            hit.text
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Documents (extracted sidecars + loose text files), chunk-scored.
+    // ------------------------------------------------------------------
+
+    private data class Chunk(
+        val source: String,
+        val locator: String,
+        val text: String,
+        val linkTarget: String? = null,
+    )
+
+    private fun documentHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
+        val files = LibraryIdentifySearch.textFiles(libraryDir, 80)
+        if (files.isEmpty()) return emptyList()
+        val records = sidecarRecords(context, libraryDir, files)
+        val chunks = mutableListOf<Chunk>()
+        for (file in files) {
+            if (chunks.size >= MAX_CHUNKS) break
+            val text = readLimited(file, MAX_FILE_CHARS)
+            if (text.isBlank()) continue
+            val record = records[file.nameWithoutExtension]
+            val source = record?.displayName ?: displaySourceName(file)
+            val linkTarget = record?.relativePath ?: relativePathOf(libraryDir, file)
+            for (chunkText in chunkWindows(text)) {
+                if (chunks.size >= MAX_CHUNKS) break
+                chunks += Chunk(source, locatorFor(source, chunkText), chunkText, linkTarget)
+            }
+        }
+        return scoreTopChunks(chunks, terms, maxPerSource = MAX_DOC_HITS_PER_FILE)
+    }
+
+    private fun sidecarRecords(
+        context: Context,
+        libraryDir: File,
+        files: List<File>,
+    ): Map<String, IndexedDocument> {
+        val ids = files.mapNotNull { file ->
+            file.nameWithoutExtension.takeIf {
+                it.matches(Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
+            }
+        }
+        if (ids.isEmpty()) return emptyMap()
+        return runCatching {
+            DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
+                ids.mapNotNull { id ->
+                    repository.findById(id)?.let { id to it }
+                }.toMap()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun relativePathOf(libraryDir: File, file: File): String = runCatching {
+        libraryDir.canonicalFile.toPath()
+            .relativize(file.canonicalFile.toPath()).toString().replace('/', '\\')
+    }.getOrElse { file.name }
+
+    private fun displaySourceName(file: File): String =
+        file.name.removeSuffix(".extracted.txt").removeSuffix(".txt")
+
+    private fun locatorFor(source: String, chunkText: String): String {
+        val section = Regex("""\[([^\]]{1,80})]""").find(chunkText.trimStart())
+            ?.groupValues?.get(1)?.trim()
+        return if (section.isNullOrBlank()) source else "$source · $section"
+    }
+
+    private fun chunkWindows(text: String): List<String> {
+        if (text.length <= CHUNK_CHARS) return listOf(text)
+        val chunks = mutableListOf<String>()
+        var start = 0
+        while (start < text.length) {
+            val end = minOf(text.length, start + CHUNK_CHARS)
+            chunks += text.substring(start, end)
+            if (end == text.length) break
+            start += CHUNK_CHARS - CHUNK_OVERLAP
+        }
+        return chunks
+    }
+
+    private fun scoreTopChunks(
+        chunks: List<Chunk>,
+        terms: List<String>,
+        maxPerSource: Int,
+    ): List<RagHit> {
+        if (chunks.isEmpty()) return emptyList()
+        val lowerTexts = chunks.map { it.text.lowercase() }
+        val docFreq = terms.associateWith { term ->
+            lowerTexts.count { it.contains(term) }
+        }
+        val scored = chunks.mapIndexed { index, chunk ->
+            val lower = lowerTexts[index]
+            var score = 0.0
+            for (term in terms) {
+                val tf = countOccurrences(lower, term).toDouble()
+                if (tf <= 0) continue
+                val idf = ln(1.0 + chunks.size.toDouble() / (1 + (docFreq[term] ?: 0)))
+                score += (tf / (1.0 + ln(1.0 + chunk.text.length / 500.0))) * idf
+                if (chunk.source.lowercase().contains(term)) score += 3.0
+                if (chunk.locator.lowercase().contains(term)) score += 1.5
+            }
+            Triple(chunk, score, index)
+        }.filter { it.second > 0.0 }
+            .sortedWith(compareByDescending<Triple<Chunk, Double, Int>> { it.second }.thenBy { it.third })
+
+        val perSource = mutableMapOf<String, Int>()
+        val results = mutableListOf<RagHit>()
+        for ((chunk, score, _) in scored) {
+            val count = perSource.getOrDefault(chunk.source, 0)
+            if (count >= maxPerSource) continue
+            perSource[chunk.source] = count + 1
+            results += RagHit(
+                chunk.source,
+                chunk.locator,
+                chunk.text.trim().take(1400),
+                score,
+                linkKind = if (chunk.linkTarget != null) SourceLinkKind.DOCUMENT else null,
+                linkTarget = chunk.linkTarget,
+            )
+        }
+        return results
+    }
+
+    private fun countOccurrences(haystack: String, needle: String): Int {
+        if (needle.isEmpty()) return 0
+        var count = 0
+        var from = 0
+        while (true) {
+            val index = haystack.indexOf(needle, from)
+            if (index < 0) return count
+            count += 1
+            from = index + needle.length
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // ZIM archives via libzim search (existing ZimReference passages).
+    // ------------------------------------------------------------------
+
+    private fun zimHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
+        return runCatching {
+            ZimReference.passages(context, libraryDir, terms, limit = 3).mapIndexed { index, passage ->
+                RagHit(
+                    passage.source,
+                    passage.source,
+                    passage.text.take(1200),
+                    60.0 - index * 10.0,
+                    linkKind = SourceLinkKind.ZIM_ARTICLE,
+                    linkTarget = "${relativePathOf(libraryDir, passage.archiveFile)}|${passage.articlePath}",
+                    imagePath = passage.imageFiles.firstOrNull()?.absolutePath,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    // ------------------------------------------------------------------
+    // Bible: KJV FTS verses + user notes/highlights.
+    // ------------------------------------------------------------------
+
+    private fun bibleHits(context: Context, terms: List<String>): List<RagHit> {
+        val hits = mutableListOf<RagHit>()
+        val dbFile = ensureBibleDatabase(context) ?: return emptyList()
+        val db = runCatching {
+            SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
+        }.getOrNull() ?: return emptyList()
+        try {
+            val bookNames = mutableMapOf<Int, String>()
+            db.rawQuery("SELECT id, name FROM books ORDER BY id", null).use { cursor ->
+                while (cursor.moveToNext()) bookNames[cursor.getInt(0)] = cursor.getString(1)
+            }
+            val ftsQuery = terms.joinToString(" ") { "\"${it.replace("\"", "")}\"" }
+            if (ftsQuery.isNotBlank()) {
+                runCatching {
+                    db.rawQuery(
+                        "SELECT v.book, v.chapter, v.verse, v.text FROM verses_fts " +
+                            "JOIN verses v ON v.id = verses_fts.rowid " +
+                            "WHERE verses_fts MATCH ? AND v.translation = 'KJV' " +
+                            "ORDER BY bm25(verses_fts) LIMIT 5",
+                        arrayOf(ftsQuery),
+                    ).use { cursor ->
+                        var rank = 0
+                        while (cursor.moveToNext()) {
+                            val bookId = cursor.getInt(0)
+                            val book = bookNames[bookId] ?: "Book $bookId"
+                            val locator = "$book ${cursor.getInt(1)}:${cursor.getInt(2)} (KJV)"
+                            hits += RagHit(
+                                "Bible (KJV)",
+                                locator,
+                                cursor.getString(3).take(500),
+                                55.0 - rank * 5.0,
+                                linkKind = SourceLinkKind.BIBLE,
+                                linkTarget = "KJV:$bookId:${cursor.getInt(1)}:${cursor.getInt(2)}",
+                            )
+                            rank += 1
+                        }
+                    }
+                }
+            }
+            hits += bibleMarkHits(context, db, bookNames, terms)
+        } catch (_: Exception) {
+            // Bible is best-effort context; other sources still apply.
+        } finally {
+            db.close()
+        }
+        return hits
+    }
+
+    private fun bibleMarkHits(
+        context: Context,
+        db: SQLiteDatabase,
+        bookNames: Map<Int, String>,
+        terms: List<String>,
+    ): List<RagHit> {
+        val userDbFile = context.getDatabasePath("bible_user.db")
+        if (!userDbFile.isFile) return emptyList()
+        val userDb = runCatching {
+            SQLiteDatabase.openDatabase(userDbFile.path, null, SQLiteDatabase.OPEN_READONLY)
+        }.getOrNull() ?: return emptyList()
+        val hits = mutableListOf<RagHit>()
+        try {
+            userDb.rawQuery(
+                "SELECT ref, bookmark, highlight, note FROM marks WHERE note != '' OR highlight != 0 OR bookmark != 0",
+                null,
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val ref = cursor.getString(0)
+                    val parts = ref.split(":")
+                    if (parts.size != 4) continue
+                    val translation = parts[0]
+                    val bookId = parts[1].toIntOrNull() ?: continue
+                    val chapter = parts[2].toIntOrNull() ?: continue
+                    val verse = parts[3].toIntOrNull() ?: continue
+                    val note = cursor.getString(3).orEmpty()
+                    val verseText = runCatching {
+                        db.rawQuery(
+                            "SELECT text FROM verses WHERE translation = ? AND book = ? AND chapter = ? AND verse = ?",
+                            arrayOf(translation, bookId.toString(), chapter.toString(), verse.toString()),
+                        ).use { verseCursor ->
+                            if (verseCursor.moveToFirst()) verseCursor.getString(0) else ""
+                        }
+                    }.getOrDefault("")
+                    val haystack = "$note $verseText".lowercase()
+                    val matched = terms.count { it in haystack }
+                    if (matched == 0) continue
+                    val book = bookNames[bookId] ?: "Book $bookId"
+                    val flags = buildList {
+                        if (cursor.getInt(1) != 0) add("bookmarked")
+                        if (cursor.getInt(2) != 0) add("highlighted")
+                    }
+                    val locator = "$book $chapter:$verse ($translation" +
+                        if (flags.isNotEmpty()) ", ${flags.joinToString(", ")})" else ")"
+                    val combined = buildString {
+                        append(verseText)
+                        if (note.isNotBlank()) append("\nYour note: ").append(note)
+                    }
+                    hits += RagHit(
+                        "Bible (KJV)",
+                        locator,
+                        combined.take(700),
+                        40.0 + matched * 3.0,
+                        linkKind = SourceLinkKind.BIBLE,
+                        linkTarget = "$translation:$bookId:$chapter:$verse",
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        } finally {
+            userDb.close()
+        }
+        return hits.sortedByDescending { it.score }.take(3)
+    }
+
+    private fun ensureBibleDatabase(context: Context): File? {
+        val dir = File(context.filesDir, "bible").apply { mkdirs() }
+        val target = File(dir, "bible.db")
+        if (target.isFile && target.length() > 0L) return target
+        return runCatching {
+            val tmp = File(dir, "bible.db.tmp")
+            context.assets.open("bible.db").use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (target.exists()) target.delete()
+            if (tmp.renameTo(target)) target else null
+        }.getOrNull()
+    }
+
+    // ------------------------------------------------------------------
+    // Map metadata (MBTiles metadata table, GPX/KML text).
+    // ------------------------------------------------------------------
+
+    private fun mapHits(libraryDir: File, terms: List<String>): List<RagHit> {
+        if (!libraryDir.isDirectory) return emptyList()
+        val files = libraryDir.walkTopDown()
+            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
+            .filter { it.isFile && it.extension.lowercase() in setOf("mbtiles", "gpx", "kml") }
+            .sortedByDescending { it.lastModified() }
+            .take(20)
+            .toList()
+        val chunks = mutableListOf<Chunk>()
+        for (file in files) {
+            val text = mapFileText(file)
+            if (text.isBlank()) continue
+            for (chunkText in chunkWindows(text)) {
+                chunks += Chunk(file.name, file.name, chunkText)
+                if (chunks.size >= MAX_CHUNKS) break
+            }
+        }
+        return scoreTopChunks(chunks, terms, maxPerSource = 1)
+    }
+
+    private fun mapFileText(file: File): String {
+        return when (file.extension.lowercase()) {
+            "mbtiles" -> runCatching {
+                SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    val lines = mutableListOf<String>()
+                    db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            lines += "${cursor.getString(0)}: ${cursor.getString(1)}"
+                        }
+                    }
+                    lines.joinToString("\n")
+                }
+            }.getOrDefault("")
+            "gpx", "kml" -> runCatching {
+                EpubBookParser.stripHtml(readLimited(file, MAX_FILE_CHARS))
+            }.getOrDefault("")
+            else -> ""
+        }
+    }
+
+    private fun readLimited(file: File, limitChars: Int): String {
+        return runCatching {
+            file.inputStream().use { input ->
+                val reader = input.bufferedReader(Charsets.UTF_8)
+                val buffer = CharArray(8192)
+                val text = StringBuilder()
+                while (text.length < limitChars) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    val room = limitChars - text.length
+                    text.append(buffer, 0, minOf(count, room))
+                }
+                text.toString()
+            }
+        }.getOrDefault("")
+    }
+}

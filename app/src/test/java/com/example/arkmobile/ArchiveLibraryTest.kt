@@ -82,12 +82,23 @@ class ArchiveLibraryTest {
     @Test
     fun searchQueryStaysOnTextDocuments() {
         val tiers = InternetArchive.searchTiers("  Where   There Is No Doctor ")
-        assertEquals(3, tiers.size)
         assertTrue(tiers[0].startsWith("mediatype:texts AND"))
         assertTrue(tiers[0].contains("title:\"Where There Is No Doctor\""))
         assertFalse(tiers[0].contains("description:"))
         assertTrue(tiers[1].contains("title:(\"Where\" AND \"There\" AND \"Is\" AND \"No\" AND \"Doctor\")"))
         assertTrue(tiers[2].contains("description:\"Where There Is No Doctor\""))
+        // Fallbacks for searches the precise tiers miss entirely: every
+        // word in the description, every word anywhere, then progressively
+        // shorter leading groups (5 terms -> 4, 3, 2).
+        assertEquals(8, tiers.size)
+        assertTrue(tiers[3].contains("description:(\"Where\" AND \"There\" AND \"Is\" AND \"No\" AND \"Doctor\")"))
+        assertTrue(tiers[4].contains("AND (\"Where\" AND \"There\" AND \"Is\" AND \"No\" AND \"Doctor\")"))
+        assertTrue(tiers[5].contains("AND (\"Where\" AND \"There\" AND \"Is\" AND \"No\")"))
+        assertTrue(tiers[6].contains("AND (\"Where\" AND \"There\" AND \"Is\")"))
+        assertTrue(tiers[7].contains("AND (\"Where\" AND \"There\")"))
+        val single = InternetArchive.searchTiers("Foxfire")
+        assertEquals(3, single.size)
+        assertTrue(single[2].contains("AND \"Foxfire\""))
         assertTrue(tiers[0].contains("-mediatype:audio"))
         assertTrue(tiers[0].contains("-mediatype:movies"))
         assertTrue(tiers[0].contains("-mediatype:etree"))

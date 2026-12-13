@@ -147,7 +147,7 @@ class LibraryDownloadService : Service() {
                     } else {
                         queueMark(placed.fileName, WikipediaDownloadQueue.State.INSTALLED)
                         WikipediaDownloadQueue.clearInstalledExcept(placed.fileName)
-                        publishSaved(placed.fileName, existingBytes)
+                        publishSaved(placed.destination, existingBytes)
                     }
                     return
                 }
@@ -159,7 +159,7 @@ class LibraryDownloadService : Service() {
                     entry = catalogEntry(spec, placed, placed.destination.length()),
                 )
                 if (error != null) finishFailure(error, deletePartial = placed.partial) else {
-                    publishSaved(placed.fileName, placed.destination.length())
+                    publishSaved(placed.destination, placed.destination.length())
                 }
                 return
             }
@@ -286,7 +286,7 @@ class LibraryDownloadService : Service() {
                     } else {
                         queueMark(placed.fileName, WikipediaDownloadQueue.State.INSTALLED)
                         WikipediaDownloadQueue.clearInstalledExcept(placed.fileName)
-                        publishSaved(placed.fileName, result.bytes)
+                        publishSaved(placed.destination, result.bytes)
                     }
                 } else {
                     val error = LibraryCatalog.install(
@@ -295,7 +295,7 @@ class LibraryDownloadService : Service() {
                         destination = placed.destination,
                         entry = catalogEntry(spec, placed, result.bytes),
                     )
-                    if (error != null) finishFailure(error, deletePartial = null) else publishSaved(placed.fileName, result.bytes)
+                    if (error != null) finishFailure(error, deletePartial = null) else publishSaved(placed.destination, result.bytes)
                 }
             }
             is TransferResult.Failure -> {
@@ -382,8 +382,20 @@ class LibraryDownloadService : Service() {
         downloadUrl = spec.url,
     )
 
-    private fun publishSaved(fileName: String, bytes: Long) {
+    private fun publishSaved(destination: File, bytes: Long) {
+        val fileName = destination.name
         val message = "Saved $fileName"
+        // Index the downloaded document in the background so AI chat and
+        // library search can use it right away (no-op for archives/maps).
+        scope.launch {
+            runCatching {
+                DocumentIndexer.ensureIndexed(
+                    applicationContext,
+                    LibraryStorageManager(applicationContext).libraryDir,
+                    destination,
+                )
+            }
+        }
         LibraryDownloads.publish(
             DownloadUi(
                 running = false,

@@ -60,6 +60,20 @@ class DownloadCenterActivity : AppCompatActivity() {
     private var iaHitsHeader: TextView? = null
     private var iaFilesContainer: LinearLayout? = null
 
+    /**
+     * While an inline expansion opens, collapses, or fills, the tapped row
+     * must stay exactly where the user left it on screen. Without this lock
+     * the ScrollView scrolls to reveal newly inserted content (notably when
+     * a focused button is replaced during reuse), shifting the tapped row
+     * up; and collapsing a previous expansion *above* the tapped row would
+     * also pull it up. The lock therefore anchors on the tapped row's
+     * screen Y when one is supplied, falling back to the numeric scrollY.
+     */
+    private var lockedScrollY: Int? = null
+    private var lockedRow: View? = null
+    private var lockedRowScreenY: Int? = null
+    private var scrollRoot: android.widget.ScrollView? = null
+
     /** Prefetched IA item metadata, keyed by identifier (top hits first). */
     private val iaItemCache = java.util.concurrent.ConcurrentHashMap<String, LookupResult.Item>()
 
@@ -113,8 +127,72 @@ class DownloadCenterActivity : AppCompatActivity() {
             ProviderMode.INTERNET_ARCHIVE -> iaSearchLoading || iaItemLoading
             ProviderMode.FIELD_MANUAL_VAULT -> vaultLoadingCount > 0
         }
-        bar.visibility = if (loading) View.VISIBLE else View.GONE
+        // The loading label sits with the bar at the top of the screen for
+        // the Internet Archive and Kiwix, so any main-screen load is visible
+        // without hunting for it below the list being loaded. In Field
+        // Manual Vault mode the same indicator instead sits directly above
+        // the "Visit T.REX ARMS" banner. Both hide as soon as loading ends.
+        val vaultMode = currentMode == ProviderMode.FIELD_MANUAL_VAULT
+        bar.visibility = if (loading && !vaultMode) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.tv_loading_label)?.visibility =
+            if (loading && !vaultMode) View.VISIBLE else View.GONE
+        val vaultVisible = if (loading && vaultMode) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.progress_vault_loading)?.visibility = vaultVisible
+        findViewById<TextView>(R.id.tv_vault_loading_label)?.visibility = vaultVisible
     }
+
+    private fun beginExpansionScrollLock(row: View? = null) {
+        val root = scrollRoot ?: findViewById<android.widget.ScrollView>(R.id.root_download) ?: return
+        if (row != null && row.isAttachedToWindow) {
+            val location = IntArray(2)
+            row.getLocationOnScreen(location)
+            lockedRow = row
+            lockedRowScreenY = location[1]
+            lockedScrollY = root.scrollY
+        } else if (lockedRow == null) {
+            lockedScrollY = root.scrollY
+        }
+    }
+
+    private fun restoreExpansionScrollLock() {
+        val root = scrollRoot ?: findViewById<android.widget.ScrollView>(R.id.root_download)
+        val row = lockedRow
+        val screenY = lockedRowScreenY
+        val y = lockedScrollY
+        if (root == null) return
+        if (row != null && screenY != null && row.isAttachedToWindow) {
+            val location = IntArray(2)
+            row.getLocationOnScreen(location)
+            val target = (root.scrollY + (location[1] - screenY)).coerceAtLeast(0)
+            if (target != root.scrollY) root.scrollTo(0, target)
+        } else if (y != null && root.scrollY != y) {
+            root.scrollTo(0, y)
+        }
+    }
+
+    private fun endExpansionScrollLock() {
+        val root = scrollRoot ?: findViewById<android.widget.ScrollView>(R.id.root_download)
+        val row = lockedRow
+        val screenY = lockedRowScreenY
+        val y = lockedScrollY
+        if (root == null) {
+            lockedRow = null
+            lockedRowScreenY = null
+            lockedScrollY = null
+            return
+        }
+        root.post {
+            if (lockedRow === row && lockedRowScreenY == screenY) {
+                restoreExpansionScrollLock()
+                lockedRow = null
+                lockedRowScreenY = null
+                lockedScrollY = null
+            } else if (row == null && y != null && root.scrollY != y) {
+                root.scrollTo(0, y)
+            }
+        }
+    }
+
     private var searchQuery = ""
     private var searchPage = 1
     private var searchTotal = 0
@@ -128,6 +206,15 @@ class DownloadCenterActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_download_center)
+        scrollRoot = findViewById<android.widget.ScrollView>(R.id.root_download)
+        // Instant (non-animated) scroll adjustments only, so the expansion
+        // scroll lock below always wins within the same frame. The listener
+        // sits on the content child: its height changes whenever an
+        // expansion opens, collapses, or fills.
+        scrollRoot?.isSmoothScrollingEnabled = false
+        scrollRoot?.getChildAt(0)?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            restoreExpansionScrollLock()
+        }
         storage = LibraryStorageManager(this)
         WikipediaDownloadQueue.init(java.io.File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json"))
         redFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
@@ -159,7 +246,6 @@ class DownloadCenterActivity : AppCompatActivity() {
         renderIaCuratedList()
         listOf<View?>(
             findViewById(R.id.layout_vault_banner),
-            findViewById(R.id.iv_vault_skull),
             findViewById(R.id.tv_vault_visit),
         ).forEach { bannerView ->
             bannerView?.setOnClickListener { openVaultLink() }
@@ -167,8 +253,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         updateStorageInfoDisplay()
 
         updateDownloadButton(running = false)
-        val root = findViewById<View>(R.id.root_download)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(scrollRoot!!) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
@@ -213,6 +298,9 @@ class DownloadCenterActivity : AppCompatActivity() {
                     else -> ProviderMode.INTERNET_ARCHIVE
                 }
                 if (newMode != currentMode) {
+                    lockedScrollY = null
+                    lockedRow = null
+                    lockedRowScreenY = null
                     currentMode = newMode
                     onProviderChanged()
                 }
@@ -550,6 +638,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun onCuratedChecked(entry: CuratedZim, checked: Boolean) {
+        beginExpansionScrollLock()
         if (checked) {
             selectedCurated = entry
             selectedTier = null
@@ -559,6 +648,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         renderCuratedCatalog()
         renderWikipediaTiers()
+        endExpansionScrollLock()
     }
 
     private fun selectedCuratedCard(): CuratedCard? =
@@ -578,8 +668,10 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun runIaCuratedSearch(entry: CuratedInternetArchiveEntry, row: View) {
+        beginExpansionScrollLock(row)
         if (iaExpandedEntry == entry && iaHitsContainer != null) {
             collapseIaExpansion()
+            endExpansionScrollLock()
             return
         }
         collapseIaExpansion()
@@ -608,14 +700,18 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         findViewById<EditText>(R.id.et_archive_query).setText(entry.query)
         lookupInternetArchive()
+        endExpansionScrollLock()
     }
 
     private fun collapseFilesExpansion() {
+        beginExpansionScrollLock()
         iaFilesContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         iaFilesContainer = null
+        endExpansionScrollLock()
     }
 
     private fun collapseIaExpansion() {
+        beginExpansionScrollLock()
         collapseFilesExpansion()
         iaHitsContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         iaHitsContainer = null
@@ -623,6 +719,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         iaHitRow = null
         iaTargetRow = null
         iaExpandedEntry = null
+        endExpansionScrollLock()
     }
 
     private fun vaultLoadingStarted() {
@@ -696,13 +793,19 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun onVaultCategoryTapped(category: String, row: View) {
+        beginExpansionScrollLock(row)
         if (vaultSublistCategory == category && vaultSublistContainer != null) {
             collapseVaultSublist()
+            endExpansionScrollLock()
             return
         }
         collapseVaultSublist()
         vaultSublistCategory = category
-        val parent = row.parent as? android.view.ViewGroup ?: return
+        val parent = row.parent as? android.view.ViewGroup
+        if (parent == null) {
+            endExpansionScrollLock()
+            return
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 4, 0, 4)
@@ -722,6 +825,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         if (cached != null) {
             vaultSublistPage = 1
             populateVaultSublist(category, cached, container, append = false)
+            endExpansionScrollLock()
             return
         }
         vaultLoadingStarted()
@@ -740,6 +844,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             vaultSublistPage = 1
             populateVaultSublist(category, page, container, append = false)
         }
+        endExpansionScrollLock()
     }
 
     private fun populateVaultSublist(
@@ -748,6 +853,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         container: LinearLayout,
         append: Boolean,
     ) {
+        beginExpansionScrollLock()
         vaultMoreRow?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         vaultMoreRow = null
         if (!append) {
@@ -771,6 +877,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             container.addView(moreRow)
             vaultMoreRow = moreRow
         }
+        endExpansionScrollLock()
     }
 
     private fun onVaultLoadMore() {
@@ -800,14 +907,20 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun onVaultManualTapped(manual: VaultManual, row: View) {
+        beginExpansionScrollLock(row)
         if (vaultManualRow == row && vaultManualContainer != null) {
             collapseVaultManual()
+            endExpansionScrollLock()
             return
         }
         collapseVaultManual()
         vaultManualRow = row
         vaultCurrentDetail = null
-        val parent = row.parent as? android.view.ViewGroup ?: return
+        val parent = row.parent as? android.view.ViewGroup
+        if (parent == null) {
+            endExpansionScrollLock()
+            return
+        }
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 4, 0, 4)
@@ -844,12 +957,14 @@ class DownloadCenterActivity : AppCompatActivity() {
             vaultCurrentDetail = loaded
             renderVaultManualExpansion(loaded)
         }
+        endExpansionScrollLock()
     }
 
     private fun vaultDownloadButton(label: String, enabled: Boolean, onClick: () -> Unit): View =
         com.google.android.material.button.MaterialButton(this).apply {
             text = label
             isEnabled = enabled
+            isFocusable = false
             isAllCaps = false
             minHeight = (48 * resources.displayMetrics.density).toInt()
             setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
@@ -862,6 +977,7 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun renderVaultManualExpansion(detail: VaultPublicationDetail) {
         val container = vaultManualContainer ?: return
+        beginExpansionScrollLock()
         container.removeAllViews()
         container.addView(vaultSectionHeader(detail.heading.ifBlank { getString(R.string.download_files) }))
         val placed = LibraryPaths.place(
@@ -890,6 +1006,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             ) { startVaultDownload(detail) }
             container.addView(button)
         }
+        endExpansionScrollLock()
     }
 
     private fun refreshVaultManualExpansion(detail: VaultPublicationDetail) {
@@ -942,13 +1059,16 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun collapseVaultManual() {
+        beginExpansionScrollLock()
         vaultManualContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         vaultManualContainer = null
         vaultManualRow = null
         vaultCurrentDetail = null
+        endExpansionScrollLock()
     }
 
     private fun collapseVaultSublist() {
+        beginExpansionScrollLock()
         collapseVaultManual()
         vaultMoreRow = null
         vaultSublistContainer?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
@@ -958,6 +1078,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         vaultSublistPage = 0
         vaultSublistShown = 0
         vaultSublistTotal = 0
+        endExpansionScrollLock()
     }
 
     private fun partialBytesForTierFile(fileName: String): Long {
@@ -1102,6 +1223,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun onTierChecked(tier: WikipediaTier, checked: Boolean) {
+        beginExpansionScrollLock()
         if (checked) {
             selectedTier = tier
             selectedCurated = null
@@ -1111,6 +1233,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         renderWikipediaTiers()
         renderCuratedCatalog()
+        endExpansionScrollLock()
     }
 
     private fun wikiStateLabelRes(state: WikipediaTierState): Int = when (state) {
@@ -1161,6 +1284,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val targetRow = iaTargetRow
         // Collapsed (or switched away) while the search was running: drop it.
         if (!append && targetRow == null && iaHitsContainer == null) return
+        beginExpansionScrollLock()
         val inlineParent = targetRow?.parent as? android.view.ViewGroup
         val container: LinearLayout
         if (!append) {
@@ -1223,6 +1347,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         iaHitsHeader?.text = countText
         renderSelection()
         if (!append) prefetchIaItems(result.hits)
+        endExpansionScrollLock()
     }
 
     /**
@@ -1277,12 +1402,14 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun loadItem(identifier: String, sourceRow: View? = null) {
+        beginExpansionScrollLock(sourceRow)
         iaHitRow = sourceRow
         collapseFilesExpansion()
         setStatus("Reading files for $identifier\u2026", failed = false, succeeded = false)
         // Prefetched metadata: the real Download button appears instantly.
-        iaItemCache[identifier]?.let {
-            showItem(it.item)
+        iaItemCache[identifier]?.let { cached ->
+            showItem(cached.item)
+            endExpansionScrollLock()
             return
         }
         // Otherwise show a disabled Loading button under the tapped edition
@@ -1309,6 +1436,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             iaItemLoading = false
             updateLoadingIndicator()
         }
+        endExpansionScrollLock()
     }
 
     private fun showIaLoadingButton(sourceRow: View?) {
@@ -1328,6 +1456,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val button = com.google.android.material.button.MaterialButton(this).apply {
             text = getString(R.string.ia_loading_files)
             isEnabled = false
+            isFocusable = false
             isAllCaps = false
             minHeight = (48 * resources.displayMetrics.density).toInt()
             setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
@@ -1343,6 +1472,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun showItem(item: ArchiveItem) {
+        beginExpansionScrollLock()
         archiveItem = item
         selectedFile = null
         setStatus(item.title, failed = false, succeeded = false)
@@ -1388,6 +1518,7 @@ class DownloadCenterActivity : AppCompatActivity() {
                 succeeded = false,
             )
             renderSelection()
+            endExpansionScrollLock()
             return
         }
         // The individual files are not listed: the Download button under
@@ -1407,6 +1538,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val downloadButton = com.google.android.material.button.MaterialButton(this).apply {
             text = getString(R.string.ia_download_button, detail)
             isAllCaps = false
+            isFocusable = false
             minHeight = (48 * resources.displayMetrics.density).toInt()
             setTextColor(ContextCompat.getColor(context, R.color.amber_accent))
             backgroundTintList = android.content.res.ColorStateList.valueOf(
@@ -1417,6 +1549,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         downloadButton.setOnClickListener { startIaItemDownload(item, storable) }
         container.addView(downloadButton)
         renderSelection()
+        endExpansionScrollLock()
     }
 
     private fun startIaItemDownload(item: ArchiveItem, files: List<ArchiveFile>) {

@@ -1,11 +1,18 @@
 package com.example.arkmobile
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.util.LruCache
+import android.graphics.Color
+import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.text.style.UnderlineSpan
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -13,8 +20,13 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.bible.BibleActivity
+import com.example.arkmobile.library.LibraryDocumentOpener
+import com.example.arkmobile.library.LibraryFileAccess
+import com.example.arkmobile.library.ZimReaderActivity
 import com.google.android.material.card.MaterialCardView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -23,8 +35,15 @@ import java.util.concurrent.Executors
 // Unmatched trailing ** while streaming stays literal until its pair arrives.
 private val BOLD_PATTERN = Regex("""\*\*(.+?)\*\*""", RegexOption.DOT_MATCHES_ALL)
 
-private fun styledText(raw: String): CharSequence {
-    if (!raw.contains("**")) return raw
+private fun styledText(
+    raw: String,
+    links: List<SourceLink> = emptyList(),
+    linkColor: Int = WARNING_RED,
+    onLinkClick: (SourceLink) -> Unit = {},
+): CharSequence {
+    val hasBold = raw.contains("**")
+    val hasWarning = WARNING_LINE_PREFIXES.any { raw.lineSequence().any { line -> line.startsWith(it) } }
+    if (!hasBold && !hasWarning && links.isEmpty()) return raw
     val out = SpannableStringBuilder()
     var last = 0
     for (match in BOLD_PATTERN.findAll(raw)) {
@@ -35,8 +54,60 @@ private fun styledText(raw: String): CharSequence {
         last = match.range.last + 1
     }
     out.append(raw, last, raw.length)
+    if (hasWarning) {
+        // Identify warnings/disclaimers render in red bold lettering.
+        var lineStart = 0
+        val plain = out.toString()
+        for (index in plain.indices) {
+            if (plain[index] == '\n' || index == plain.lastIndex) {
+                val lineEnd = if (plain[index] == '\n') index else plain.length
+                val line = plain.substring(lineStart, lineEnd)
+                if (WARNING_LINE_PREFIXES.any { line.startsWith(it) }) {
+                    out.setSpan(
+                        ForegroundColorSpan(WARNING_RED),
+                        lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    out.setSpan(
+                        StyleSpan(Typeface.BOLD),
+                        lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
+                lineStart = index + 1
+            }
+        }
+    }
+    // Source links are spanned here, BEFORE setText: TextView copies the
+    // CharSequence on setText (NORMAL buffer), so spans added afterwards
+    // would land on a detached builder and never render or receive clicks.
+    if (links.isNotEmpty()) {
+        var searchFrom = 0
+        for (link in links) {
+            val start = out.indexOf(link.label, searchFrom)
+            if (start < 0) continue
+            val end = start + link.label.length
+            out.setSpan(
+                object : ClickableSpan() {
+                    override fun onClick(view: View) = onLinkClick(link)
+                },
+                start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+            out.setSpan(ForegroundColorSpan(linkColor), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(UnderlineSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            searchFrom = end
+        }
+    }
     return out
 }
+
+private val WARNING_LINE_PREFIXES = listOf(
+    "NOT 100% CONFIDENT",
+    "Medical disclaimer:",
+    "WARNING:",
+)
+
+// Muted dark red: clearly red against the dark chat background, without the
+// glare of pure Color.RED.
+private val WARNING_RED = Color.rgb(205, 62, 62)
 
 class ChatAdapter(
     private val messages: List<ChatMessage>,
@@ -45,6 +116,7 @@ class ChatAdapter(
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val rootLayout: LinearLayout = view as LinearLayout
         val cardBubble: MaterialCardView = view.findViewById(R.id.card_chat_bubble)
+        val cardPhoto: MaterialCardView = view.findViewById(R.id.card_chat_photo)
         val tvSender: TextView = view.findViewById(R.id.tv_sender_name)
         val tvMessage: TextView = view.findViewById(R.id.tv_message_text)
         val photo: ImageView = view.findViewById(R.id.iv_message_photo)
@@ -69,10 +141,16 @@ class ChatAdapter(
             R.color.card_stroke,
         )
 
-        holder.tvMessage.text = styledText(msg.text)
+        holder.tvMessage.movementMethod =
+            if (msg.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
+        holder.tvMessage.text = styledText(
+            msg.text,
+            msg.sourceLinks,
+            ContextCompat.getColor(context, R.color.field_green),
+        ) { link -> openSourceLink(holder.itemView.context, link) }
         holder.tvMessage.setTextColor(accentColor)
         holder.tvSender.setTextColor(accentColor)
-        bindPhoto(holder.photo, msg)
+        bindPhoto(holder, msg)
 
         if (msg.sender == MessageSender.USER) {
             holder.rootLayout.gravity = Gravity.END
@@ -82,6 +160,7 @@ class ChatAdapter(
                 R.color.card_bg,
             )
             holder.cardBubble.setCardBackgroundColor(userBg)
+            holder.cardPhoto.setCardBackgroundColor(userBg)
         } else {
             holder.rootLayout.gravity = Gravity.START
             holder.tvSender.setText(R.string.sender_ai)
@@ -90,22 +169,75 @@ class ChatAdapter(
                 R.color.bg_dark,
             )
             holder.cardBubble.setCardBackgroundColor(aiBg)
+            holder.cardPhoto.setCardBackgroundColor(aiBg)
         }
 
         holder.cardBubble.strokeColor = cardStrokeColor
+        holder.cardPhoto.strokeColor = cardStrokeColor
     }
 
     // Streaming updates only change the message text; bind just that instead of
     // rebinding sender/photo/colors on every token.
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.contains(PAYLOAD_TEXT)) {
-            holder.tvMessage.text = styledText(messages[position].text)
+            val message = messages[position]
+            holder.tvMessage.movementMethod =
+                if (message.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
+            holder.tvMessage.text = styledText(
+                message.text,
+                message.sourceLinks,
+                ContextCompat.getColor(holder.itemView.context, R.color.field_green),
+            ) { link -> openSourceLink(holder.itemView.context, link) }
+            // Photo bubble may have been attached after the initial bind
+            // (e.g. a picture found by retrieval for this answer).
+            bindPhoto(holder, message)
             return
         }
         onBindViewHolder(holder, position)
     }
 
     override fun getItemCount(): Int = messages.size
+
+    /**
+     * Makes each cited source label in the message a link to the passage it
+     * references (ZIM article, library document, or Bible reference).
+     */
+    private fun openSourceLink(context: Context, link: SourceLink) {
+        val redFilter = runCatching { SettingsManager(context).isRedFilterActive }.getOrDefault(false)
+        runCatching {
+            when (link.kind) {
+                SourceLinkKind.ZIM_ARTICLE -> {
+                    val parts = link.target.split("|", limit = 2)
+                    if (parts.size == 2) {
+                        context.startActivity(
+                            ZimReaderActivity.createArticleIntent(context, parts[0], parts[1], redFilter),
+                        )
+                    }
+                }
+                SourceLinkKind.DOCUMENT -> {
+                    val activity = context as? AppCompatActivity ?: return
+                    val libraryDir = LibraryStorageManager(context).libraryDir
+                    val file = LibraryFileAccess.resolve(libraryDir, link.target)
+                    LibraryDocumentOpener.open(activity, libraryDir, file, redFilter)
+                }
+                SourceLinkKind.BIBLE -> {
+                    val parts = link.target.split(":")
+                    if (parts.size == 4) {
+                        context.startActivity(
+                            BibleActivity.createRefIntent(
+                                context,
+                                parts[0],
+                                parts[1].toIntOrNull() ?: 43,
+                                parts[2].toIntOrNull() ?: 3,
+                                parts[3].toIntOrNull() ?: 1,
+                                redFilter,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         const val PAYLOAD_TEXT = "text"
@@ -121,33 +253,41 @@ class ChatAdapter(
         }
     }
 
-    private fun bindPhoto(photo: ImageView, message: ChatMessage) {
+    private fun bindPhoto(holder: ViewHolder, message: ChatMessage) {
+        val photo = holder.photo
         val path = message.imagePath
         if (path.isNullOrBlank()) {
+            holder.cardPhoto.visibility = View.GONE
             photo.setTag(null)
             photo.setImageDrawable(null)
-            photo.visibility = View.GONE
+            photo.setOnClickListener(null)
             return
         }
+        // The photo lives in its own bubble above the text bubble.
+        holder.cardPhoto.visibility = View.VISIBLE
+        photo.visibility = View.VISIBLE
         photo.contentDescription = message.text
+        // Tapping the picture opens the article it was retrieved from.
+        photo.setOnClickListener(
+            message.imageLink?.let { link ->
+                View.OnClickListener { openSourceLink(holder.itemView.context, link) }
+            },
+        )
         val cached = photoCache.get(path)
         if (cached != null) {
             photo.setTag(path)
             photo.setImageBitmap(cached)
-            photo.visibility = View.VISIBLE
             return
         }
         // Decode off the UI thread: doing this synchronously in bind() janked scrolling.
         photo.setTag(path)
         photo.setImageDrawable(null)
-        photo.visibility = View.GONE
         photoExecutor.execute {
             val bitmap = PhotoBitmaps.decodeUpright(path, 720)
             if (bitmap != null) photoCache.put(path, bitmap)
             photo.post {
                 if (photo.getTag() == path && bitmap != null) {
                     photo.setImageBitmap(bitmap)
-                    photo.visibility = View.VISIBLE
                 }
             }
         }

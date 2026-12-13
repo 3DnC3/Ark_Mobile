@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.arkmobile.document.extractors.DocxExtractor
 import com.example.arkmobile.document.extractors.EpubExtractor
+import com.example.arkmobile.document.extractors.HtmlExtractor
 import com.example.arkmobile.document.extractors.PdfExtractor
 import com.example.arkmobile.document.extractors.TxtMarkdownExtractor
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ class DocumentExtractionManager(private val context: Context) {
         PdfExtractor(),
         DocxExtractor(),
         EpubExtractor(),
+        HtmlExtractor(),
     )
 
     suspend fun extractDocument(
@@ -81,6 +83,6 @@ class DocumentExtractionManager(private val context: Context) {
         } else {
             "Unsupported or unrecognized document."
         }
-        return "$prefix Tested document formats: TXT, Markdown, PDF, DOCX, and EPUB."
+        return "$prefix Tested document formats: TXT, Markdown, PDF, DOCX, EPUB, HTML, CSV, JSON, XML, and YAML."
     }
 }

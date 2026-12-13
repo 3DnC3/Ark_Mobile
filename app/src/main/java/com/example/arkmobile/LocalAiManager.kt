@@ -3,6 +3,8 @@ package com.example.arkmobile
 import android.content.Context
 import android.os.SystemClock
 import timber.log.Timber
+import com.example.arkmobile.identify.IdentifyResult
+import com.example.arkmobile.identify.IdentifyUseCase
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -346,13 +348,13 @@ class LocalAiManager(context: Context) {
         }
     }
 
-    fun identifyPhoto(path: String): Flow<String> = flow {
-        emit(OfflineIdentify(appContext).identify(path))
+    fun identifyPhoto(path: String): Flow<IdentifyResult> = flow {
+        emit(IdentifyUseCase(appContext).identifyPhoto(path))
     }.flowOn(Dispatchers.IO)
 
     /** Looks up a typed description in the offline library. Does not start the chat model. */
-    fun answerExplanation(text: String): Flow<String> = flow {
-        emit(OfflineIdentify(appContext).answerExplanation(text))
+    fun answerExplanation(text: String): Flow<IdentifyResult> = flow {
+        emit(IdentifyUseCase(appContext).identifyWithText(text))
     }.flowOn(Dispatchers.IO)
 
     private fun worker(): ExecutorService {
@@ -598,6 +600,19 @@ class LocalAiManager(context: Context) {
     }
 
     companion object {
+        @Volatile
+        private var sharedInstance: LocalAiManager? = null
+
+        /**
+         * The one process-wide manager, so the engine can be pre-loaded at
+         * app start (MainActivity) and reused by AI Chat without reloading.
+         * The shared instance is never disposed by screens.
+         */
+        fun shared(context: Context): LocalAiManager =
+            sharedInstance ?: synchronized(this) {
+                sharedInstance ?: LocalAiManager(context.applicationContext).also { sharedInstance = it }
+            }
+
         private const val TAG = "LocalAiManager"
         private const val MAX_NUM_TOKENS = 3072
         private const val THINKING_TOKEN_BUDGET = 256

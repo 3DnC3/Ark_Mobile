@@ -82,6 +82,8 @@ class FileTypeDetector(private val context: Context) {
                 uriInfo.mimeType.contains("wordprocessingml") -> return FileType.DOCX
                 uriInfo.mimeType.contains("msword") -> return FileType.DOC
                 uriInfo.mimeType.contains("markdown") -> return FileType.MARKDOWN
+                uriInfo.mimeType.contains("json") -> return FileType.JSON
+                uriInfo.mimeType.contains("yaml") -> return FileType.YAML
                 uriInfo.mimeType.contains("text/plain") -> return FileType.TXT
                 uriInfo.mimeType.contains("text/html") -> return FileType.HTML
                 uriInfo.mimeType.contains("epub") -> return FileType.EPUB

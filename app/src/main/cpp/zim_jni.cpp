@@ -307,6 +307,31 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_Zim
     return asStrings(env, paths);
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeArticlePaths(JNIEnv* env, jclass, jlong handle, jint limit) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) {
+        return asStrings(env, {});
+    }
+    const int bounded = limit < 1 ? 1 : limit;
+    std::vector<std::string> paths;
+    try {
+        for (auto& entry : archive->iterByPath()) {
+            if (static_cast<int>(paths.size()) >= bounded) {
+                break;
+            }
+            try {
+                zim::Item item = entry.getItem(false);
+                if (isArticleMime(item.getMimetype())) {
+                    paths.push_back(item.getPath());
+                }
+            } catch (const std::exception&) {
+            }
+        }
+    } catch (const std::exception&) {
+    }
+    return asStrings(env, paths);
+}
+
 extern "C" JNIEXPORT jstring JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeFind(JNIEnv* env, jclass, jlong handle, jstring path) {
     zim::Archive* archive = archiveFrom(handle);
     if (archive == nullptr) {

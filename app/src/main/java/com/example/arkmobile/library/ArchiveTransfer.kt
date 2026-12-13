@@ -208,7 +208,12 @@ object ArchiveTransfer {
             } else {
                 "The file does not start with a ZIM header."
             }
-            ".txt", ".md", ".markdown" -> null
+            ".html", ".htm" -> if (text.trimStart().lowercase().let { it.startsWith("<!doctype") || it.startsWith("<html") }) {
+                null
+            } else {
+                "The file does not look like an HTML page."
+            }
+            ".txt", ".md", ".markdown", ".csv", ".json", ".xml", ".yaml", ".yml" -> null
             else -> "This app cannot store that file type."
         }
     }

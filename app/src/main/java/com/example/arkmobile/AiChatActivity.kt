@@ -5,14 +5,24 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.core.graphics.drawable.toDrawable
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -28,16 +38,27 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.example.arkmobile.library.ZimReference
+import com.example.arkmobile.identify.IdentifyCameraActivity
+import com.example.arkmobile.identify.IdentifyScoring
+import com.example.arkmobile.identify.PlantDatabase
+import com.example.arkmobile.identify.PlantVisualSearch
+import com.example.arkmobile.identify.PlantWebDownloader
+import com.example.arkmobile.library.DownloadUi
+import com.example.arkmobile.library.LibraryDownloadService
+import com.example.arkmobile.library.LibraryDownloads
 import com.example.arkmobile.library.ZimText
+import com.example.arkmobile.library.rag.RagRetriever
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -64,17 +85,63 @@ class AiChatActivity : AppCompatActivity() {
         if (granted) launchIdentifyCamera() else showPhotoMissing()
     }
 
-    private val identifyCameraLauncher = registerForActivityResult(
-        IdentifyPreviewContract(),
-    ) { bitmap ->
-        if (bitmap == null) {
-            showPhotoMissing()
+    private var plantImportJob: Job? = null
+    private var plantWebJob: Job? = null
+
+    private var plantPickerFallbackLaunched = false
+
+    // The plant database host rejects non-browser downloads (Cloudflare):
+    // the button first tries the checked URL download, and only when that
+    // is blocked does the picker open (directly in Downloads, where a
+    // browser-downloaded copy would be) so the user can select the .zim;
+    // either way it is imported through the same validation/catalog path.
+    private val plantFilePicker = registerForActivityResult(
+        object : ActivityResultContracts.OpenDocument() {
+            override fun createIntent(context: Context, input: Array<String>): Intent {
+                val intent = super.createIntent(context, input)
+                // Open directly in the Downloads folder (where a browser
+                // download of the .zim would be), not the picker root.
+                runCatching {
+                    DocumentsContract.buildDocumentUri(
+                        "com.android.externalstorage.documents",
+                        "primary:Download",
+                    )
+                }.getOrNull()?.let { downloadsUri ->
+                    intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloadsUri)
+                }
+                return intent
+            }
+        },
+    ) { uri ->
+        if (uri == null) {
+            refreshPlantDatabaseRow()
             return@registerForActivityResult
         }
-        lifecycleScope.launch {
-            val path = withContext(Dispatchers.IO) { saveIdentifyBitmap(bitmap) }
-            if (isDestroyed) return@launch
-            if (path == null) showPhotoMissing() else sendIdentification(path)
+        startPlantImportJob(
+            openStream = { contentResolver.openInputStream(uri) },
+            totalBytes = plantUriSize(uri),
+        )
+    }
+
+    private fun plantUriSize(uri: Uri): Long = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else -1L
+        } ?: -1L
+    }.getOrDefault(-1L)
+
+    // In-app CameraX capture (full-resolution JPEG path returned via the
+    // result intent). The system camera intent proved unreliable on device:
+    // the LG camera silently ignored the EXTRA_OUTPUT FileProvider URI.
+    private val identifyCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val path = result.data?.getStringExtra(IdentifyCameraActivity.EXTRA_PHOTO_PATH)
+        if (result.resultCode == RESULT_OK && !path.isNullOrBlank() &&
+            File(path).let { it.isFile && it.length() > 0L }
+        ) {
+            sendIdentification(path)
+        } else {
+            showPhotoMissing()
         }
     }
 
@@ -82,7 +149,7 @@ class AiChatActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_ai_chat)
 
-        localAiManager = LocalAiManager(this)
+        localAiManager = LocalAiManager.shared(this)
         storageManager = LibraryStorageManager(this)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
         zimExcerpt = intent.getStringExtra(EXTRA_ZIM_EXCERPT)?.takeIf { it.isNotBlank() }
@@ -92,13 +159,27 @@ class AiChatActivity : AppCompatActivity() {
             (!intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()))
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
 
+        loadChatHistory()
         setupUI()
+        if (messages.isNotEmpty()) {
+            findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rv_chat_messages)
+                ?.scrollToPosition(messages.lastIndex)
+        }
         lifecycleScope.launch {
             localAiManager.statuses.collect { status ->
                 if (!isDestroyed) showModelStatus(status)
             }
         }
+        lifecycleScope.launch {
+            LibraryDownloads.ui.collect { ui ->
+                if (!isDestroyed) refreshPlantDatabaseRow(ui)
+            }
+        }
         if (!identifyMode) localAiManager.start()
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback)
+        }
+        updateNetworkIndicator()
         applyThemeColors()
         if (savedInstanceState == null) {
             val photoPath = intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)
@@ -107,6 +188,141 @@ class AiChatActivity : AppCompatActivity() {
             } else if (identifyMode) {
                 launchIdentifyCamera()
             }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveChatHistory()
+    }
+
+    private fun chatHistoryFile(): File = File(filesDir, "chat/history.json")
+
+    private fun loadChatHistory() {
+        val file = chatHistoryFile()
+        if (!file.isFile) return
+        runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val array = if (raw.trimStart().startsWith("{")) {
+                JSONObject(raw).optJSONArray("messages") ?: JSONArray()
+            } else {
+                JSONArray(raw)
+            }
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val sender = runCatching {
+                    MessageSender.valueOf(item.optString("sender"))
+                }.getOrNull() ?: continue
+                val text = item.optString("text")
+                if (text.isBlank() || text == "...") continue
+                val imageLink = item.optJSONObject("imageLink")?.let { linkItem ->
+                    val kind = runCatching {
+                        SourceLinkKind.valueOf(linkItem.optString("kind"))
+                    }.getOrNull()
+                    val label = linkItem.optString("label")
+                    val target = linkItem.optString("target")
+                    if (kind != null && label.isNotBlank() && target.isNotBlank()) {
+                        SourceLink(label, kind, target)
+                    } else {
+                        null
+                    }
+                }
+                val links = mutableListOf<SourceLink>()
+                val linksArray = item.optJSONArray("links")
+                if (linksArray != null) {
+                    for (linkIndex in 0 until linksArray.length()) {
+                        val linkItem = linksArray.optJSONObject(linkIndex) ?: continue
+                        val kind = runCatching {
+                            SourceLinkKind.valueOf(linkItem.optString("kind"))
+                        }.getOrNull() ?: continue
+                        val label = linkItem.optString("label")
+                        val target = linkItem.optString("target")
+                        if (label.isBlank() || target.isBlank()) continue
+                        links += SourceLink(label, kind, target)
+                    }
+                }
+                messages += ChatMessage(
+                    sender = sender,
+                    text = text,
+                    imagePath = item.optString("imagePath").takeIf { it.isNotBlank() && File(it).isFile },
+                    timestamp = item.optString("timestamp"),
+                    sourceLinks = links,
+                    imageLink = imageLink,
+                )
+            }
+        }
+        if (messages.size > MAX_HISTORY_MESSAGES) {
+            val trimmed = messages.takeLast(MAX_HISTORY_MESSAGES)
+            messages.clear()
+            messages.addAll(trimmed)
+        }
+    }
+
+    private fun saveChatHistory() {
+        val snapshot = messages
+            .filter { it.text.isNotBlank() && it.text != "..." }
+            .takeLast(MAX_HISTORY_MESSAGES)
+            .map {
+                ChatMessage(
+                    it.sender,
+                    it.text.take(MAX_HISTORY_TEXT_CHARS),
+                    it.imagePath,
+                    it.timestamp,
+                    it.sourceLinks,
+                    it.imageLink,
+                )
+            }
+        if (snapshot.isEmpty()) {
+            // Nothing to persist (e.g. after Clear chat): remove any older
+            // history file so the cleared state survives an app restart.
+            runCatching {
+                chatHistoryFile().delete()
+                File(filesDir, "chat/history.json.tmp").delete()
+            }
+            return
+        }
+        // Synchronous write: onPause is quickly followed by finish()/kill,
+        // and a detached async write races the process death (links and
+        // cleared state were lost that way). The capped history file is
+        // small enough to write inline.
+        runCatching {
+                val file = chatHistoryFile()
+                file.parentFile?.mkdirs()
+                val array = JSONArray()
+                for (message in snapshot) {
+                    val linksArray = JSONArray()
+                    for (link in message.sourceLinks) {
+                        linksArray.put(
+                            JSONObject()
+                                .put("label", link.label)
+                                .put("kind", link.kind.name)
+                                .put("target", link.target),
+                        )
+                    }
+                    array.put(
+                        JSONObject()
+                            .put("sender", message.sender.name)
+                            .put("text", message.text)
+                            .put("imagePath", message.imagePath ?: "")
+                            .put("timestamp", message.timestamp)
+                            .put("links", linksArray)
+                            .put(
+                                "imageLink",
+                                message.imageLink?.let { link ->
+                                    JSONObject()
+                                        .put("label", link.label)
+                                        .put("kind", link.kind.name)
+                                        .put("target", link.target)
+                                } ?: JSONObject.NULL,
+                            ),
+                    )
+                }
+                val temp = File(file.parentFile, "history.json.tmp")
+                temp.writeText(JSONObject().put("messages", array).toString(), Charsets.UTF_8)
+                if (!temp.renameTo(file)) {
+                    temp.copyTo(file, overwrite = true)
+                    temp.delete()
+                }
         }
     }
 
@@ -120,14 +336,14 @@ class AiChatActivity : AppCompatActivity() {
         val btnBack = findViewById<ImageButton>(R.id.btn_back)
         btnBack.setOnClickListener { finish() }
 
-        val layoutHeaderTitle = findViewById<View>(R.id.layout_header_title)
         val btnAiMenu = findViewById<ImageButton>(R.id.btn_ai_menu)
         val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
         tvHeader.text = getString(if (identifyMode) R.string.menu_identify else R.string.menu_ai_chat)
 
-        val menuClickListener = View.OnClickListener { showAiDropdownMenu(it) }
-        layoutHeaderTitle?.setOnClickListener(menuClickListener)
-        btnAiMenu?.setOnClickListener(menuClickListener)
+        // Single menu affordance: the ⋮ button. The header title previously
+        // opened the identical dropdown; its listener and chevron are gone.
+        findViewById<ImageView>(R.id.iv_header_dropdown)?.visibility = View.GONE
+        btnAiMenu?.setOnClickListener { showAiDropdownMenu(it) }
 
         val layoutCardHeader = findViewById<View>(R.id.layout_card_header)
         layoutCardHeader?.setOnClickListener {
@@ -153,6 +369,9 @@ class AiChatActivity : AppCompatActivity() {
         val btnCamera = findViewById<MaterialButton>(R.id.btn_identify_camera)
         btnCamera.visibility = if (identifyMode) View.VISIBLE else View.GONE
         btnCamera.setOnClickListener { launchIdentifyCamera() }
+        findViewById<MaterialButton>(R.id.btn_download_plant_db)
+            ?.setOnClickListener { startPlantDatabaseDownload() }
+        refreshPlantDatabaseRow()
         if (identifyMode) etInput.hint = getString(R.string.identify_prompt_hint)
 
         btnSend.setOnClickListener {
@@ -261,6 +480,14 @@ class AiChatActivity : AppCompatActivity() {
                     if (!generating && oldSize > 0) {
                         messages.clear()
                         chatAdapter.notifyItemRangeRemoved(0, oldSize)
+                        // Delete the persisted history too, or the cleared
+                        // chat reappears on the next app start.
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching {
+                                chatHistoryFile().delete()
+                                File(filesDir, "chat/history.json.tmp").delete()
+                            }
+                        }
                         Toast.makeText(this, getString(R.string.ai_menu_chat_cleared), Toast.LENGTH_SHORT).show()
                     }
                     true
@@ -289,6 +516,7 @@ class AiChatActivity : AppCompatActivity() {
         // it when returning to chat. start() is a no-op when no model file is present
         // or the engine is already loading/loaded.
         if (!identifyMode) localAiManager.start()
+        refreshPlantDatabaseRow()
     }
 
     private fun toggleModelCardExpansion(forceExpand: Boolean? = null) {
@@ -308,14 +536,38 @@ class AiChatActivity : AppCompatActivity() {
     private fun setupModelDownloadSection() {
         val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
         val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model) ?: return
         val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
 
-        val adapter = ArrayAdapter(
+        val adapter = object : ArrayAdapter<String>(
             this,
             R.layout.item_spinner_selected,
             modelTiers.map { it.levelName },
-        ).apply {
+        ) {
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = super.getDropDownView(position, convertView, parent)
+                val textView = view as? TextView ?: return view
+                val tier = modelTiers.getOrNull(position)
+                val status = localAiManager.getModelStatus()
+                val isActiveTier = tier != null &&
+                    status is AiModelStatus.Ready && status.isLoaded &&
+                    status.modelFile.name == tier.modelFileName
+                val label = tier?.levelName ?: textView.text.toString()
+                val display = if (isActiveTier) "●  $label" else "   $label"
+                val spannable = SpannableString(display)
+                if (isActiveTier) {
+                    spannable.setSpan(
+                        ForegroundColorSpan(
+                            ContextCompat.getColor(this@AiChatActivity, R.color.field_green),
+                        ),
+                        0,
+                        1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                }
+                textView.text = spannable
+                return view
+            }
+        }.apply {
             setDropDownViewResource(R.layout.item_spinner_dropdown)
         }
         spinner.adapter = adapter
@@ -344,80 +596,15 @@ class AiChatActivity : AppCompatActivity() {
             }
         }
 
-        btnDelete.setOnClickListener {
-            val tier = modelTiers.getOrNull(spinner.selectedItemPosition)
-            val target = findModelToDelete(tier) ?: return@setOnClickListener
-            val sizeMB = target.length() / (1024 * 1024)
-            AlertDialog.Builder(this)
-                .setTitle(R.string.ai_delete_confirm_title)
-                .setMessage(getString(R.string.ai_delete_confirm_message, target.name, sizeMB))
-                .setPositiveButton(R.string.ai_delete_confirm) { _, _ ->
-                    deleteModelFile(target)
-                }
-                .setNegativeButton(R.string.ai_delete_cancel, null)
-                .show()
-        }
 
         updateModelControls()
     }
 
-    private fun findModelToDelete(selectedTier: AiModelTier?): File? {
-        val modelsDir = storageManager.modelsDir
-        if (selectedTier != null) {
-            val selectedFile = File(modelsDir, selectedTier.modelFileName)
-            if (selectedFile.isFile && selectedFile.length() > 0L) return selectedFile
-        }
-        return localAiManager.findAvailableModelFile()
-            ?: modelsDir.listFiles()?.firstOrNull {
-                it.isFile && it.length() > 0L && it.extension.equals("litertlm", ignoreCase = true)
-            }
-    }
-
-    private fun deleteModelFile(targetFile: File) {
-        if (generating || modelDownloadJob?.isActive == true) return
-        val activePath = localAiManager.findAvailableModelFile()?.absolutePath
-        val tvProgress = findViewById<TextView>(R.id.tv_download_progress)
-        tvProgress?.visibility = View.GONE
-
-        if (activePath == targetFile.absolutePath) {
-            localAiManager.unloadAndRun {
-                val settings = SettingsManager(this)
-                if (settings.selectedAiModelFilename == targetFile.name) {
-                    settings.selectedAiModelFilename = ""
-                }
-                val deleted = targetFile.delete()
-                runOnUiThread {
-                    if (!isDestroyed) {
-                        val message = if (deleted) {
-                            "Deleted ${targetFile.name}"
-                        } else {
-                            "Could not delete ${targetFile.name}"
-                        }
-                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                        updateModelControls()
-                    }
-                }
-            }
-        } else {
-            lifecycleScope.launch(Dispatchers.IO) {
-                val deleted = targetFile.delete()
-                withContext(Dispatchers.Main) {
-                    if (!isDestroyed) {
-                        if (deleted) {
-                            Toast.makeText(this@AiChatActivity, "Deleted ${targetFile.name}", Toast.LENGTH_SHORT).show()
-                        }
-                        updateModelControls()
-                    }
-                }
-            }
-        }
-    }
-
     private fun updateModelControls() {
+        findViewById<TextView>(R.id.tv_resource_summary)?.text =
+            com.example.arkmobile.ai.resource.AIResourceManager.summaryText(this)
         val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
-        val tvDesc = findViewById<TextView>(R.id.tv_tier_description) ?: return
         val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model) ?: return
 
         val selected = modelTiers.getOrNull(spinner.selectedItemPosition) ?: return
         val modelsDir = storageManager.modelsDir
@@ -432,19 +619,8 @@ class AiChatActivity : AppCompatActivity() {
             status is AiModelStatus.Ready &&
             status.isLoaded
 
-        val stateLabel = when {
-            isSelectedActive -> getString(R.string.ai_state_active)
-            isSelectedDownloaded -> getString(R.string.ai_state_installed)
-            else -> getString(R.string.ai_state_not_downloaded)
-        }
-        tvDesc.text = getString(
-            R.string.ai_tier_description,
-            selected.description, selected.sizeMB, selected.ramRequired, stateLabel,
-        )
-
         val downloading = modelDownloadJob?.isActive == true
         val busy = downloading || generating || status is AiModelStatus.Loading
-        val anyModelInstalled = findModelToDelete(selected) != null
 
         spinner.isEnabled = !busy
         when {
@@ -469,16 +645,7 @@ class AiChatActivity : AppCompatActivity() {
                 )
             }
         }
-
-        btnDelete.isEnabled = !busy && anyModelInstalled
-        btnDelete.alpha = if (btnDelete.isEnabled) 1f else 0.45f
-        btnDelete.text = getString(
-            if (isSelectedDownloaded || !anyModelInstalled) {
-                R.string.btn_delete_model
-            } else {
-                R.string.btn_delete_existing
-            },
-        )
+        (spinner.adapter as? ArrayAdapter<*>)?.notifyDataSetChanged()
     }
 
     private fun startModelDownload(tier: AiModelTier) {
@@ -499,13 +666,10 @@ class AiChatActivity : AppCompatActivity() {
         val progressBar = findViewById<ProgressBar>(R.id.progress_model_download) ?: return
         val tvProgress = findViewById<TextView>(R.id.tv_download_progress) ?: return
         val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-        val btnDelete = findViewById<MaterialButton>(R.id.btn_delete_model)
         val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
 
         btnDownload.isEnabled = false
         btnDownload.text = getString(R.string.btn_downloading_model)
-        btnDelete?.isEnabled = false
-        btnDelete?.alpha = 0.45f
         spinner.isEnabled = false
         progressBar.visibility = View.VISIBLE
         tvProgress.visibility = View.VISIBLE
@@ -668,13 +832,11 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun showModelStatus(status: AiModelStatus) {
-        val tvStatus = findViewById<TextView>(R.id.tv_model_status)
         val dotView = findViewById<View>(R.id.view_model_status_dot)
         val tvLoadState = findViewById<TextView>(R.id.tv_model_load_state)
         val downloadLayout = findViewById<View>(R.id.layout_model_download)
         val toggleIcon = findViewById<ImageView>(R.id.iv_toggle_model_card)
         if (identifyMode) {
-            tvStatus.text = getString(R.string.identify_library_status)
             dotView?.visibility = View.GONE
             tvLoadState?.visibility = View.GONE
             downloadLayout?.visibility = View.GONE
@@ -698,27 +860,6 @@ class AiChatActivity : AppCompatActivity() {
         )
         tvLoadState?.setTextColor(indicatorColor)
 
-        when (status) {
-            is AiModelStatus.NotInstalled -> {
-                tvStatus.text = getString(R.string.ai_no_model_installed)
-            }
-            is AiModelStatus.Ready -> {
-                val modelFile = status.modelFile
-                val sizeMB = modelFile.length() / (1024 * 1024)
-                val prefix = getString(
-                    if (status.isLoaded) R.string.ai_model_active_prefix else R.string.ai_model_installed_prefix,
-                )
-                tvStatus.text = getString(R.string.ai_model_status_format, prefix, modelFile.name, sizeMB)
-            }
-            is AiModelStatus.Loading -> {
-                val file = localAiManager.findAvailableModelFile()
-                val fileName = file?.name ?: AppConstants.AI_MODEL_FILENAME
-                tvStatus.text = getString(R.string.ai_model_loading, fileName)
-            }
-            is AiModelStatus.Error -> {
-                tvStatus.text = getString(R.string.ai_init_error, status.message)
-            }
-        }
         updateModelControls()
     }
 
@@ -744,9 +885,12 @@ class AiChatActivity : AppCompatActivity() {
         setSearching(active = true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
-                localAiManager.identifyPhoto(photoPath).collect { token ->
+                localAiManager.identifyPhoto(photoPath).collect { result ->
                     if (isDestroyed) return@collect
-                    aiMessage.text = token
+                    aiMessage.text = result.message
+                    aiMessage.sourceLinks = result.links
+                    aiMessage.imagePath = result.imagePath
+                    aiMessage.imageLink = result.imageLink
                     // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
@@ -793,6 +937,14 @@ class AiChatActivity : AppCompatActivity() {
         val attached = zimExcerpt
         val useAttached = !attached.isNullOrBlank() && !zimExcerptUsed
         if (useAttached) zimExcerptUsed = true
+        // Pure greetings ("hello", "hi there", "good morning") get a simple
+        // greeting reply. Retrieval would otherwise match passages that
+        // merely contain the word and derail the answer into source talk.
+        if (!useAttached && isGreetingPrompt(prompt)) {
+            aiMessage.text = getString(R.string.ai_greeting_reply)
+            chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+            return
+        }
         setGenerating(true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
@@ -800,14 +952,26 @@ class AiChatActivity : AppCompatActivity() {
                 modelPrompt(prompt, if (useAttached) attached else null)
             }
             if (isDestroyed) return@launch
-            if (prepared.second != null) {
-                messages[userIndex].text = prompt + "\n\n" + prepared.second
-                chatAdapter.notifyItemChanged(userIndex)
+            // The user's bubble keeps exactly what they typed. The source
+            // label (prepared.second) previously got appended into it after
+            // retrieval, showing text the user never entered; sources now
+            // appear only as citations inside the assistant's reply.
+            // A picture from the cited sources (when present) shows in the
+            // answer's own photo bubble above its text.
+            prepared.imageHit?.let { hit ->
+                val imageFile = hit.imagePath
+                if (imageFile != null && File(imageFile).isFile) {
+                    aiMessage.imagePath = imageFile
+                    aiMessage.imageLink = hit.linkKind?.let { kind ->
+                        hit.linkTarget?.let { target -> SourceLink(hit.source, kind, target) }
+                    }
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
             }
             val answer = StringBuilder()
             val channels = linkedMapOf<String, StringBuilder>()
             var lastUiUpdateMs = 0L
-            localAiManager.generateResponseStream(prepared.first).collect { event ->
+            localAiManager.generateResponseStream(prepared.promptText).collect { event ->
                     if (isDestroyed) return@collect
                     when (event) {
                         is AiResponseEvent.Text -> answer.append(event.text)
@@ -848,6 +1012,50 @@ class AiChatActivity : AppCompatActivity() {
                         chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                     }
                 }
+            // Organized page info: append direct quoted sections + linked
+            // sources. The small on-device model often answers in prose;
+            // this guarantees a structured finish. Sections quote ONE page:
+            // the article the displayed picture came from when there is
+            // one, otherwise the top retrieved hit, read in full for ZIMs.
+            // (Pooling several passages leaked unrelated lines into the
+            // sections.) The bottom Sources list leads with that same
+            // image page, so the first/bottom link always opens the page
+            // the picture was retrieved from.
+            if (!isDestroyed && answer.isNotBlank() && prepared.hits.isNotEmpty()) {
+                val terms = RagRetriever.termsOf(prompt)
+                val primaryHit = prepared.imageHit ?: prepared.hits.firstOrNull()
+                val primaryText = primaryHit?.let { hit ->
+                    withContext(Dispatchers.IO) {
+                        RagRetriever.pageText(applicationContext, storageManager.libraryDir, hit)
+                    }
+                } ?: ""
+                val analyzed = IdentifyScoring.analyzeChatPage(primaryText, terms, prompt)
+                val sections = IdentifyScoring.structuredQuoteSections(analyzed)
+                val orderedHits = buildList {
+                    primaryHit?.let { add(it) }
+                    prepared.hits.filter { it !== primaryHit }
+                        .filter { IdentifyScoring.coverageOf(it, terms) > 0.0 }
+                }.take(3)
+                val chatLinks = orderedHits.mapNotNull { hit ->
+                    val kind = hit.linkKind ?: return@mapNotNull null
+                    val target = hit.linkTarget ?: return@mapNotNull null
+                    SourceLink(hit.source, kind, target)
+                }.distinctBy { it.label }
+                if (sections.isNotBlank() || chatLinks.isNotEmpty()) {
+                    aiMessage.text = buildString {
+                        append(aiMessage.text.trimEnd())
+                        if (sections.isNotBlank()) {
+                            append("\n\nFrom the sources:\n").append(sections)
+                        }
+                        if (chatLinks.isNotEmpty()) {
+                            append("\n\nSources: ")
+                            append(chatLinks.joinToString("; ") { it.label })
+                        }
+                    }
+                    aiMessage.sourceLinks = chatLinks
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
+            }
             if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
                 // Safety net: never strand the placeholder if the stream ends empty.
                 aiMessage.text = getString(R.string.ai_empty_response)
@@ -873,9 +1081,12 @@ class AiChatActivity : AppCompatActivity() {
         setSearching(active = true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
-                localAiManager.answerExplanation(prompt).collect { token ->
+                localAiManager.answerExplanation(prompt).collect { result ->
                     if (isDestroyed) return@collect
-                    aiMessage.text = token
+                    aiMessage.text = result.message
+                    aiMessage.sourceLinks = result.links
+                    aiMessage.imagePath = result.imagePath
+                    aiMessage.imageLink = result.imageLink
                     // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
@@ -912,24 +1123,204 @@ class AiChatActivity : AppCompatActivity() {
             return
         }
         try {
-            identifyCameraLauncher.launch(null)
+            identifyCameraLauncher.launch(IdentifyCameraActivity.createIntent(this))
         } catch (_: Exception) {
             Toast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
             showPhotoMissing()
         }
     }
 
-    private fun saveIdentifyBitmap(bitmap: Bitmap): String? {
-        val dir = File(filesDir, "identify").apply { mkdirs() }
-        val photo = File(dir, "capture_${System.currentTimeMillis()}.jpg")
-        val wrote = runCatching {
-            FileOutputStream(photo).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+    /**
+     * Grey plant-database button in identify mode: downloads (or imports a
+     * local copy of) the edible-plant ZIM into the library, where the
+     * identify search picks it up automatically. Greyed/disabled once the
+     * database is installed.
+     */
+    private fun refreshPlantDatabaseRow(ui: DownloadUi? = null) {
+        val layout = findViewById<View>(R.id.layout_plant_database) ?: return
+        // Installed databases make the whole row disappear.
+        if (PlantDatabase.isInstalled(this)) {
+            layout.visibility = View.GONE
+            return
+        }
+        layout.visibility = if (identifyMode) View.VISIBLE else View.GONE
+        if (!identifyMode) return
+        val btn = findViewById<MaterialButton>(R.id.btn_download_plant_db) ?: return
+        val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
+        val status = findViewById<TextView>(R.id.tv_plant_db_status)
+        val importing = plantImportJob?.isActive == true
+        val downloading = (ui?.running == true && ui.title == PlantDatabase.FILE_NAME) ||
+            plantWebJob?.isActive == true
+        when {
+            importing -> {
+                btn.isEnabled = false
+                btn.text = getString(R.string.plant_db_copying)
+                bar?.visibility = View.VISIBLE
+                status?.visibility = View.VISIBLE
             }
-        }.getOrDefault(false)
-        if (wrote && photo.isFile && photo.length() > 0L) return photo.absolutePath
-        photo.delete()
-        return null
+            downloading -> {
+                btn.isEnabled = false
+                btn.text = getString(R.string.plant_db_downloading)
+                bar?.visibility = View.VISIBLE
+                bar?.isIndeterminate = ui == null || ui.total <= 0L
+                if (ui != null && ui.total > 0L) {
+                    bar?.progress = ((ui.written * 100L) / ui.total).toInt().coerceIn(0, 100)
+                }
+                status?.visibility = View.VISIBLE
+            }
+            else -> {
+                btn.isEnabled = true
+                btn.text = getString(R.string.plant_db_download_button)
+                bar?.visibility = View.GONE
+                if (ui?.failed == true && ui.title == PlantDatabase.FILE_NAME) {
+                    status?.visibility = View.VISIBLE
+                    status?.text = getString(R.string.plant_db_blocked_hint)
+                    if (!plantPickerFallbackLaunched) {
+                        plantPickerFallbackLaunched = true
+                        try {
+                            plantFilePicker.launch(arrayOf("*/*"))
+                        } catch (_: Exception) {
+                            status?.text = ui.message.ifBlank { getString(R.string.plant_db_failed) }
+                        }
+                    }
+                } else {
+                    status?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun startPlantDatabaseDownload() {
+        if (plantImportJob?.isActive == true || plantWebJob?.isActive == true ||
+            PlantDatabase.isInstalled(this)
+        ) {
+            return
+        }
+        val alreadyDownloaded = PlantWebDownloader.downloadedFile(this)
+        if (alreadyDownloaded.isFile && alreadyDownloaded.length() == PlantDatabase.EXPECTED_BYTES) {
+            // A previous website download finished but its import was interrupted.
+            startPlantImportJob(
+                openStream = { alreadyDownloaded.inputStream() },
+                totalBytes = alreadyDownloaded.length(),
+            )
+            return
+        }
+        plantPickerFallbackLaunched = false
+        startPlantWebDownload()
+    }
+
+    /**
+     * Primary path: download the .zim directly from the published URL in a
+     * WebView (passes the host's Cloudflare challenge that rejects plain
+     * HTTP clients), then import it through the validated catalog path so
+     * the identify search can use it. Fallbacks, in order: a readable copy
+     * already in Downloads, then the file picker opened in Downloads.
+     */
+    /** Live percentage + byte-size readout under the plant database button. */
+    private fun showPlantProgress(percent: Int, downloadedBytes: Long, totalBytes: Long) {
+        if (isDestroyed) return
+        val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = false
+        bar?.progress = percent
+        val status = findViewById<TextView>(R.id.tv_plant_db_status)
+        status?.visibility = View.VISIBLE
+        status?.text = getString(
+            R.string.plant_db_progress,
+            percent,
+            LibraryDownloadService.formatBytes(downloadedBytes),
+            LibraryDownloadService.formatBytes(totalBytes),
+        )
+    }
+
+    private fun startPlantWebDownload() {
+        val host = findViewById<FrameLayout>(R.id.plant_web_host) ?: return
+        host.visibility = View.VISIBLE
+        val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = true
+        plantWebJob = lifecycleScope.launch {
+            var downloaded: File? = null
+            var installed = false
+            try {
+                downloaded = PlantWebDownloader.downloadViaWebView(this@AiChatActivity, host) { percent, downloadedBytes, totalBytes ->
+                    showPlantProgress(percent, downloadedBytes, totalBytes)
+                }
+                if (downloaded != null) {
+                    installed = PlantDatabase.importLocalCopy(this@AiChatActivity, downloaded) { percent, downloadedBytes, totalBytes ->
+                        lifecycleScope.launch(Dispatchers.Main) {
+                            showPlantProgress(percent, downloadedBytes, totalBytes)
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                installed = false
+            }
+            withContext(Dispatchers.Main) {
+                if (isDestroyed) return@withContext
+                host.visibility = View.GONE
+                bar?.visibility = View.GONE
+                if (installed) {
+                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
+                    refreshPlantDatabaseRow()
+                    return@withContext
+                }
+                val localCopy = PlantDatabase.localDownloadCopy()
+                if (localCopy != null) {
+                    startPlantImportJob(
+                        openStream = { localCopy.inputStream() },
+                        totalBytes = localCopy.length(),
+                    )
+                    return@withContext
+                }
+                val status = findViewById<TextView>(R.id.tv_plant_db_status)
+                status?.visibility = View.VISIBLE
+                status?.text = getString(R.string.plant_db_blocked_hint)
+                if (!plantPickerFallbackLaunched) {
+                    plantPickerFallbackLaunched = true
+                    runCatching { plantFilePicker.launch(arrayOf("*/*")) }
+                }
+                refreshPlantDatabaseRow()
+            }
+        }
+        refreshPlantDatabaseRow()
+    }
+
+    private fun startPlantImportJob(
+        openStream: () -> java.io.InputStream?,
+        totalBytes: Long,
+    ) {
+        if (plantImportJob?.isActive == true) return
+        val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
+        val status = findViewById<TextView>(R.id.tv_plant_db_status)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = true
+        plantImportJob = lifecycleScope.launch {
+            var installed = false
+            try {
+                installed = PlantDatabase.importFromStream(this@AiChatActivity, openStream, totalBytes) { percent, downloadedBytes, total ->
+                    lifecycleScope.launch(Dispatchers.Main) {
+                        showPlantProgress(percent, downloadedBytes, total)
+                    }
+                }
+            } catch (_: CancellationException) {
+                installed = false
+            }
+            withContext(Dispatchers.Main) {
+                if (isDestroyed) return@withContext
+                bar?.visibility = View.GONE
+                if (installed) {
+                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
+                } else {
+                    status?.visibility = View.VISIBLE
+                    status?.text = getString(R.string.plant_db_failed)
+                }
+                refreshPlantDatabaseRow()
+            }
+        }
+        refreshPlantDatabaseRow()
     }
 
     private fun showPhotoMissing() {
@@ -940,27 +1331,42 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<RecyclerView>(R.id.rv_chat_messages).scrollToPosition(index)
     }
 
-    private fun modelPrompt(prompt: String, attached: String?): Pair<String, String?> {
-        val result = try {
-            if (!attached.isNullOrBlank()) {
-                val source = zimSource ?: getString(R.string.library_branch_zim)
-                ZimText.prompt(attached, prompt) to getString(R.string.ai_archive_note, source)
-            } else {
-                val found = ZimReference.excerpt(this, storageManager.libraryDir, prompt)
-                if (found == null) {
-                    prompt to null
-                } else {
-                    ZimText.prompt(found.text, prompt) to getString(R.string.ai_archive_note, found.source)
-                }
-            }
+    private val GREETING_PATTERN =
+        Regex("^(hello|hi|hey|greetings)(\\s+there)?$|^good\\s+(morning|afternoon|evening)$")
+
+    private fun isGreetingPrompt(prompt: String): Boolean {
+        val normalized = prompt.trim().lowercase()
+            .trimEnd('.', '!', '?', ',')
+            .replace(Regex("\\s+"), " ")
+        return GREETING_PATTERN.matches(normalized)
+    }
+
+    private data class PreparedPrompt(
+        val promptText: String,
+        val imageHit: com.example.arkmobile.library.rag.RagHit?,
+        val hits: List<com.example.arkmobile.library.rag.RagHit>,
+    )
+
+    private fun modelPrompt(prompt: String, attached: String?): PreparedPrompt {
+        // Contextual Ask (from a reader): the attached page/chapter excerpt
+        // scopes the answer to that document, as before.
+        if (!attached.isNullOrBlank()) {
+            return PreparedPrompt(ZimText.prompt(attached, prompt), null, emptyList())
+        }
+        // Global Ask Ark:retrieve cited passages from every indexed source
+        // in the library (documents, ZIMs, Bible verses/notes, map
+        // metadata) and let the local model reason over them offline.
+        return try {
+            val hits = RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
+            val (builtPrompt, _) = RagRetriever.buildPrompt(prompt, hits)
+            PreparedPrompt(builtPrompt, hits.firstOrNull { it.imagePath != null }, hits)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            prompt to null
+            PreparedPrompt(prompt, null, emptyList())
         } catch (_: LinkageError) {
-            prompt to null
+            PreparedPrompt(prompt, null, emptyList())
         }
-        return result
     }
 
     private fun renderResponse(
@@ -977,10 +1383,45 @@ class AiChatActivity : AppCompatActivity() {
         return rendered.toString().trimEnd()
     }
 
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = updateNetworkIndicator()
+        override fun onLost(network: Network) = updateNetworkIndicator()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            updateNetworkIndicator()
+    }
+
+    /** Online/offline label next to the model load state in the status card. */
+    private fun updateNetworkIndicator() {
+        lifecycleScope.launch(Dispatchers.Main) {
+            if (isDestroyed) return@launch
+            val manager = getSystemService(ConnectivityManager::class.java)
+            val online = manager?.activeNetwork?.let { network ->
+                manager.getNetworkCapabilities(network)?.let { caps ->
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                }
+            } == true
+            val label = findViewById<TextView>(R.id.tv_network_state) ?: return@launch
+            label.text = getString(if (online) R.string.ai_network_online else R.string.ai_network_offline)
+            label.setTextColor(
+                ContextCompat.getColor(
+                    this@AiChatActivity,
+                    if (online) R.color.field_green else R.color.red_accent,
+                ),
+            )
+        }
+    }
+
     override fun onDestroy() {
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback)
+        }
+        plantWebJob?.cancel()
         modelDownloadJob?.cancel()
         generating = false
-        localAiManager.dispose()
+        // Shared manager: stop any generation but keep the engine loaded
+        // for the next chat visit (MainActivity preloads it at app start).
+        localAiManager.cancelGeneration()
         super.onDestroy()
     }
 
@@ -997,7 +1438,6 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<ImageView>(R.id.iv_header_dropdown)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<ImageView>(R.id.iv_toggle_model_card)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_chat_header).setTextColor(accentColor)
-        findViewById<TextView>(R.id.tv_model_status).setTextColor(accentColor)
 
         val cardStatus = findViewById<MaterialCardView>(R.id.card_model_status)
         cardStatus.setCardBackgroundColor(cardBgColor)
@@ -1071,6 +1511,8 @@ class AiChatActivity : AppCompatActivity() {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
         private const val EXTRA_IDENTIFY_PHOTO = "extra_identify_photo"
         private const val EXTRA_IDENTIFY_MODE = "extra_identify_mode"
+        private const val MAX_HISTORY_MESSAGES = 200
+        private const val MAX_HISTORY_TEXT_CHARS = 20_000
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"

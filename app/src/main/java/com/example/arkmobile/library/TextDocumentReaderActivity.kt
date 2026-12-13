@@ -11,8 +11,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.view.ViewGroup
+import android.text.Html
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.R
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.LibraryStorageManager
@@ -32,7 +35,9 @@ class TextDocumentReaderActivity : AppCompatActivity() {
     private lateinit var body: TextView
     private lateinit var notice: TextView
     private lateinit var openOriginal: Button
+    private lateinit var askButton: Button
     private var extractedDocx = false
+    private var loadedTextFull: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +52,11 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             }
 
         buildScreen()
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                DocumentIndexer.ensureIndexed(applicationContext, libraryDir, sourceFile, deferrable = false)
+            }
+        }
         loadText()
     }
 
@@ -104,6 +114,11 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             setOnClickListener { LibraryDocumentOpener.openExternally(this@TextDocumentReaderActivity, sourceFile) }
         }
         root.addView(openOriginal)
+        askButton = Button(this).apply {
+            text = getString(R.string.library_zim_ask)
+            setOnClickListener { askAboutText() }
+        }
+        root.addView(askButton)
         setContentView(root)
         window.statusBarColor = Color.rgb(18, 23, 21)
         window.navigationBarColor = Color.rgb(18, 23, 21)
@@ -122,7 +137,13 @@ class TextDocumentReaderActivity : AppCompatActivity() {
                 onSuccess = { loaded ->
                     notice.text = loaded.notice.orEmpty()
                     notice.visibility = if (loaded.notice == null) View.GONE else View.VISIBLE
-                    body.text = loaded.text
+                    loadedTextFull = loaded.text
+                    val markdown = sourceFile.extension.lowercase() in setOf("md", "markdown", "mdown")
+                    body.text = if (markdown) {
+                        Html.fromHtml(MarkdownHtml.convert(loaded.text), Html.FROM_HTML_MODE_LEGACY)
+                    } else {
+                        loaded.text
+                    }
                     if (extractedDocx && loaded.text.isBlank()) showOriginalFallback()
                 },
             ) {
@@ -177,6 +198,22 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             text = output.toString(),
             truncated = truncated,
             notice = if (truncated && !extractedDocx) getString(R.string.library_reader_truncated_notice) else null,
+        )
+    }
+
+    private fun askAboutText() {
+        val excerpt = loadedTextFull.take(4000)
+        if (excerpt.isBlank()) {
+            Toast.makeText(this, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
+            return
+        }
+        startActivity(
+            AiChatActivity.createIntent(
+                this,
+                SettingsManager(this).isRedFilterActive,
+                zimExcerpt = excerpt,
+                zimSource = sourceFile.name,
+            ),
         )
     }
 

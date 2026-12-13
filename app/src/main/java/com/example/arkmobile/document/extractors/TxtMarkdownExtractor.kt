@@ -22,7 +22,9 @@ import java.io.SequenceInputStream
 class TxtMarkdownExtractor : DocumentExtractor {
 
     override fun supports(fileType: FileType): Boolean {
-        return fileType == FileType.TXT || fileType == FileType.MARKDOWN
+        return fileType == FileType.TXT || fileType == FileType.MARKDOWN ||
+            fileType == FileType.CSV || fileType == FileType.JSON ||
+            fileType == FileType.XML || fileType == FileType.YAML
     }
 
     override suspend fun extract(

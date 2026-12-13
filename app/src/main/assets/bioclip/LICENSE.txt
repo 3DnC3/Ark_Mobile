@@ -1,0 +1,55 @@
+BioCLIP 2.5 Mobile (FastViT student) - flora_student_fp32.onnx, taxa_table, taxa_labels
+(The fp32 export is shipped instead of fp16: the fp16 build's embeddings
+diverge from desktop ONNX Runtime when run on ARM/Android, measured
+on-device during integration; fp32 matches desktop closely.)
+Author: Nate Hamilton (CrazedCoderNate), https://huggingface.co/crazedcodernate/bioclip-2.5-mobile-fastvit
+Training code: https://github.com/CrazedCoderNate/bioclip-mobile-distill
+Distilled from BioCLIP 2.5 Huge (ViT-H/14) by the Imageomics Institute,
+https://huggingface.co/imageomics/bioclip-2.5-vith14 (MIT).
+Student weights and the taxa lookup table derived from iNaturalist 2021 plant images.
+taxa_table_fp16.bin is taxa_table.npy converted fp32 -> fp16 (row-major, little-endian).
+
+MIT License
+
+Copyright (c) 2026 Nate Hamilton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+THIRD PARTY NOTICES
+
+This project distills a model released by others and trains on a dataset
+released by others. It redistributes neither.
+
+BioCLIP 2.5 (imageomics/bioclip-2.5-vith14)
+  MIT License. Copyright (c) Imageomics Institute.
+  https://huggingface.co/imageomics/bioclip-2.5-vith14
+
+OpenCLIP
+  MIT License. https://github.com/mlfoundations/open_clip
+
+timm (pytorch-image-models)
+  Apache License 2.0. https://github.com/huggingface/pytorch-image-models
+
+iNaturalist 2021 competition dataset
+  Images are individually licensed by their photographers under various
+  Creative Commons licenses or CC0. Photographers retain copyright.
+  Attribution requirements vary per image.
+  https://github.com/visipedia/inat_comp/tree/master/2021

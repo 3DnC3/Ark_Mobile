@@ -52,8 +52,13 @@ object InternetArchive {
     }
 
     /**
-     * Title phrase, then every word in the title, then the description.
-     * Description is not combined with the title, so it cannot outrank a title match.
+     * Title phrase, then every word in the title, then the description
+     * phrase. Description is not combined with the title, so it cannot
+     * outrank a title match. When none of those match (common for the
+     * curated topic searches, whose extra words rarely all appear), fall
+     * back through every-word-in-description, every-word-anywhere, and
+     * progressively shorter leading term groups, so a curated entry never
+     * dead-ends on an empty result.
      */
     fun searchTiers(raw: String): List<String> {
         val terms = searchTerms(raw)
@@ -64,6 +69,17 @@ object InternetArchive {
             tiers += "$TEXT_ITEMS AND title:($allTerms)"
         }
         tiers += "$TEXT_ITEMS AND description:$phrase"
+        if (terms.size > 1) {
+            val allTerms = terms.joinToString(" AND ") { quoteTerm(it) }
+            tiers += "$TEXT_ITEMS AND description:($allTerms)"
+            tiers += "$TEXT_ITEMS AND ($allTerms)"
+            for (keep in terms.size - 1 downTo 2) {
+                val prefix = terms.take(keep).joinToString(" AND ") { quoteTerm(it) }
+                tiers += "$TEXT_ITEMS AND ($prefix)"
+            }
+        } else {
+            tiers += "$TEXT_ITEMS AND $phrase"
+        }
         return tiers
     }
 

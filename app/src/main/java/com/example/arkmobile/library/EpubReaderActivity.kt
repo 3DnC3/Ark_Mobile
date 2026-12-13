@@ -86,6 +86,9 @@ class EpubReaderActivity : AppCompatActivity() {
                 override fun handleOnBackPressed() = goBack()
             },
         )
+        lifecycleScope.launch(Dispatchers.IO) {
+            DocumentIndexer.ensureIndexed(applicationContext, libraryDir, sourceFile, deferrable = false)
+        }
         openBook()
     }
 

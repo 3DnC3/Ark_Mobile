@@ -27,7 +27,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.arkmobile.AiChatActivity
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.R
 import com.example.arkmobile.SettingsManager
@@ -49,6 +52,7 @@ class PdfReaderActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var libraryDir: File
     private lateinit var relativePath: String
+    private lateinit var sourceFile: File
     private lateinit var pages: RecyclerView
     private lateinit var pageLabel: TextView
     private lateinit var zoomLabel: TextView
@@ -73,8 +77,14 @@ class PdfReaderActivity : AppCompatActivity() {
             finish()
             return
         }
+        sourceFile = file
         buildScreen(file.name)
         openRenderer(file)
+        lifecycleScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                DocumentIndexer.ensureIndexed(applicationContext, libraryDir, file, deferrable = false)
+            }
+        }
     }
 
     private fun buildScreen(fileName: String) {
@@ -128,6 +138,12 @@ class PdfReaderActivity : AppCompatActivity() {
             setOnClickListener { changeZoom(ZOOM_STEP) }
         })
         root.addView(toolbar)
+        // Full-width row below the toolbar (the toolbar itself is packed:
+        // Back, title, page picker, zoom out/in) so Ask is never clipped.
+        root.addView(Button(this).apply {
+            text = getString(R.string.library_zim_ask)
+            setOnClickListener { askAboutPage() }
+        })
 
         pages = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@PdfReaderActivity)
@@ -193,6 +209,51 @@ class PdfReaderActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** Ask Ark about the currently visible page, using its extracted text. */
+    private fun askAboutPage() {
+        val firstVisible = (pages.layoutManager as? LinearLayoutManager)
+            ?.findFirstVisibleItemPosition()
+            ?.takeIf { it != RecyclerView.NO_POSITION } ?: 0
+        val pageNumber = firstVisible + 1
+        lifecycleScope.launch {
+            val excerpt = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    DocumentIndexer.ensureIndexed(applicationContext, libraryDir, sourceFile, deferrable = false)
+                    val indexed = DocumentIndexRepository(applicationContext, libraryDir).use { index ->
+                        index.findByPath(relativePath)
+                    } ?: return@runCatching null
+                    if (indexed.extractionStatus != DocumentExtractionStatus.READY) return@runCatching null
+                    val sidecar = LibraryFileAccess.resolve(
+                        libraryDir,
+                        "documents/extracted/by-id/${indexed.sidecarName}",
+                    )
+                    if (!sidecar.isFile) return@runCatching null
+                    val full = sidecar.readText(Charsets.UTF_8)
+                    val marker = "[Page $pageNumber - Page $pageNumber]"
+                    val start = full.indexOf(marker)
+                    if (start >= 0) {
+                        full.substring(start).split("\n\n[", limit = 2)[0].take(4000)
+                    } else {
+                        full.take(4000)
+                    }
+                }.getOrNull()
+            }
+            if (isFinishing || isDestroyed || closing) return@launch
+            if (excerpt.isNullOrBlank()) {
+                Toast.makeText(this@PdfReaderActivity, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            startActivity(
+                AiChatActivity.createIntent(
+                    this@PdfReaderActivity,
+                    SettingsManager(this@PdfReaderActivity).isRedFilterActive,
+                    zimExcerpt = excerpt,
+                    zimSource = "${sourceFile.name} · Page $pageNumber",
+                ),
+            )
         }
     }
 

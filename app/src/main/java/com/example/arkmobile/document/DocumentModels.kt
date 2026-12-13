@@ -17,6 +17,8 @@ enum class FileType(
     DOC("doc", "application/msword", "Legacy Word Document (DOC)"),
     HTML("html", "text/html", "HTML Document"),
     EPUB("epub", "application/epub+zip", "EPUB eBook"),
+    JSON("json", "application/json", "JSON Document"),
+    YAML("yaml", "text/yaml", "YAML Document"),
     RTF("rtf", "application/rtf", "Rich Text Format"),
     CSV("csv", "text/csv", "Comma Separated Values"),
     XML("xml", "text/xml", "XML Document"),
@@ -29,9 +31,10 @@ enum class FileType(
     companion object {
         fun fromExtension(ext: String): FileType {
             val normalized = ext.lowercase().trimStart('.')
-            return values().firstOrNull { 
-                it.extension.equals(normalized, ignoreCase = true) || 
+            return values().firstOrNull {
+                it.extension.equals(normalized, ignoreCase = true) ||
                 (it == MARKDOWN && (normalized == "markdown" || normalized == "mdown")) ||
+                (it == YAML && normalized == "yml") ||
                 (it == HTML && normalized == "htm")
             } ?: UNKNOWN
         }

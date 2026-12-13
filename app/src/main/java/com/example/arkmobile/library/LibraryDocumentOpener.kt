@@ -29,7 +29,13 @@ object LibraryDocumentOpener {
                 )
             }
             extension == "pdf" -> activity.startActivity(PdfReaderActivity.createIntent(activity, relativePath))
-            extension in setOf("txt", "md", "markdown", "mdown", "docx") ->
+            extension == "html" || extension == "htm" -> activity.startActivity(
+                HtmlReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
+            )
+            extension == "csv" -> activity.startActivity(
+                CsvReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
+            )
+            extension in setOf("txt", "md", "markdown", "mdown", "docx", "json", "xml", "yaml", "yml") ->
                 activity.startActivity(
                     TextDocumentReaderActivity.createIntent(activity, relativePath, extractedDocx = extension == "docx"),
                 )

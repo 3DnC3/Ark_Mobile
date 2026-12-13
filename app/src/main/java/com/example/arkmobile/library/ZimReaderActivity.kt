@@ -203,10 +203,12 @@ class ZimReaderActivity : AppCompatActivity() {
             titleView.text = startTitle.ifBlank { sourceFile.name }
             searchButton.isEnabled = true
             askButton.isEnabled = true
-            if (startPath.isBlank()) {
+            val articlePath = intent.getStringExtra(EXTRA_ARTICLE_PATH).orEmpty()
+            val targetPath = articlePath.ifBlank { startPath }
+            if (targetPath.isBlank()) {
                 showMessage(getString(R.string.library_zim_no_main))
             } else {
-                showPath(startPath)
+                showPath(targetPath)
             }
         }
     }
@@ -510,11 +512,23 @@ class ZimReaderActivity : AppCompatActivity() {
         private const val EXTRA_RELATIVE = "extra_relative_path"
         private const val EXTRA_ABSOLUTE = "extra_absolute_path"
         private const val EXTRA_RED_FILTER = "extra_red_filter_active"
+        private const val EXTRA_ARTICLE_PATH = "extra_article_path"
 
         fun createIntent(context: Context, relativePath: String, isRedFilterActive: Boolean): Intent {
             return Intent(context, ZimReaderActivity::class.java)
                 .putExtra(EXTRA_RELATIVE, relativePath)
                 .putExtra(EXTRA_RED_FILTER, isRedFilterActive)
+        }
+
+        /** Opens the archive directly at [articlePath] (citation links). */
+        fun createArticleIntent(
+            context: Context,
+            relativePath: String,
+            articlePath: String,
+            isRedFilterActive: Boolean,
+        ): Intent {
+            return createIntent(context, relativePath, isRedFilterActive)
+                .putExtra(EXTRA_ARTICLE_PATH, articlePath)
         }
 
         fun createAbsoluteIntent(context: Context, absolutePath: String, isRedFilterActive: Boolean): Intent {

@@ -8,10 +8,35 @@
     android:paddingHorizontal="12dp"
     android:paddingVertical="6dp">
 
+    <!-- Photo attachment gets its own bubble above the text bubble. -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_chat_photo"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:padding="6dp"
+        app:cardBackgroundColor="@color/card_bg"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="2dp"
+        app:strokeColor="@color/card_stroke"
+        app:strokeWidth="1dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/iv_message_photo"
+            android:layout_width="220dp"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/identify_user_prompt"
+            android:maxHeight="220dp"
+            android:scaleType="fitCenter" />
+
+    </com.google.android.material.card.MaterialCardView>
+
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/card_chat_bubble"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
         app:cardBackgroundColor="@color/card_bg"
         app:cardCornerRadius="16dp"
         app:cardElevation="2dp"
@@ -34,17 +59,6 @@
                 android:textSize="11sp"
                 android:textStyle="bold"
                 tools:text="ARK CHAT" />
-
-            <ImageView
-                android:id="@+id/iv_message_photo"
-                android:layout_width="220dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:adjustViewBounds="true"
-                android:contentDescription="@string/identify_user_prompt"
-                android:maxHeight="220dp"
-                android:scaleType="fitCenter"
-                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tv_message_text"

@@ -11,6 +11,7 @@ import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
 import android.widget.Toast
+import com.example.arkmobile.AiChatActivity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -96,7 +97,13 @@ class BibleActivity : ComponentActivity() {
         val dbFile = ensureBibleDatabase()
         setContent {
             MaterialTheme(colorScheme = arkDarkColorScheme()) {
-                BibleRoute(dbFile) { finish() }
+                BibleRoute(
+                    dbFile = dbFile,
+                    initialTranslation = intent.getStringExtra(EXTRA_TRANSLATION) ?: "KJV",
+                    initialBookId = intent.getIntExtra(EXTRA_BOOK_ID, 43),
+                    initialChapter = intent.getIntExtra(EXTRA_CHAPTER, 3),
+                    initialVerse = intent.getIntExtra(EXTRA_VERSE, -1).takeIf { it > 0 },
+                ) { finish() }
             }
         }
     }
@@ -117,11 +124,32 @@ class BibleActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
+        private const val EXTRA_TRANSLATION = "extra_translation"
+        private const val EXTRA_BOOK_ID = "extra_book_id"
+        private const val EXTRA_CHAPTER = "extra_chapter"
+        private const val EXTRA_VERSE = "extra_verse"
         private const val DB_ASSET_VERSION = 1
 
         fun createIntent(context: Context, isRedFilterActive: Boolean): Intent {
             return Intent(context, BibleActivity::class.java).apply {
                 putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive)
+            }
+        }
+
+        /** Opens the reader at a specific reference (citation links). */
+        fun createRefIntent(
+            context: Context,
+            translation: String,
+            bookId: Int,
+            chapter: Int,
+            verse: Int,
+            isRedFilterActive: Boolean,
+        ): Intent {
+            return createIntent(context, isRedFilterActive).apply {
+                putExtra(EXTRA_TRANSLATION, translation)
+                putExtra(EXTRA_BOOK_ID, bookId)
+                putExtra(EXTRA_CHAPTER, chapter)
+                putExtra(EXTRA_VERSE, verse)
             }
         }
     }
@@ -169,7 +197,14 @@ private class BibleMarksHelper(context: Context) :
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BibleRoute(dbFile: File, onBack: () -> Unit) {
+private fun BibleRoute(
+    dbFile: File,
+    initialTranslation: String = "KJV",
+    initialBookId: Int = 43,
+    initialChapter: Int = 3,
+    initialVerse: Int? = null,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val db = remember(dbFile) { SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY) }
     DisposableEffect(db) { onDispose { db.close() } }
@@ -177,9 +212,9 @@ private fun BibleRoute(dbFile: File, onBack: () -> Unit) {
     DisposableEffect(marksHelper) { onDispose { marksHelper.close() } }
     val scope = rememberCoroutineScope()
 
-    var translation by rememberSaveable { mutableStateOf("KJV") }
-    var bookId by rememberSaveable { mutableIntStateOf(43) } // John
-    var chapter by rememberSaveable { mutableIntStateOf(3) }
+    var translation by rememberSaveable { mutableStateOf(initialTranslation) }
+    var bookId by rememberSaveable { mutableIntStateOf(initialBookId) } // John by default
+    var chapter by rememberSaveable { mutableIntStateOf(initialChapter) }
     var books by remember { mutableStateOf<List<BookInfo>>(emptyList()) }
     var verses by remember { mutableStateOf<List<Verse>>(emptyList()) }
     var marks by remember { mutableStateOf<Map<Int, VerseMark>>(emptyMap()) }
@@ -192,7 +227,7 @@ private fun BibleRoute(dbFile: File, onBack: () -> Unit) {
     var chapterMenuOpen by remember { mutableStateOf(false) }
     var noteEditing by remember { mutableStateOf(false) }
     var noteText by remember { mutableStateOf("") }
-    var pendingScrollVerse by remember { mutableStateOf<Int?>(null) }
+    var pendingScrollVerse by remember { mutableStateOf(initialVerse) }
     val listState = rememberLazyListState()
 
     val currentBook = books.firstOrNull { it.id == bookId }
@@ -419,6 +454,26 @@ private fun BibleRoute(dbFile: File, onBack: () -> Unit) {
                         noteText = mark.note
                         noteEditing = true
                     }) { Text(if (mark.note.isBlank()) "Note" else "Edit note") }
+                    TextButton(onClick = {
+                        val verse = verses.firstOrNull { it.number == verseNumber }
+                        if (verse != null) {
+                            val contextText = verses
+                                .filter { it.number in (verseNumber - 2)..(verseNumber + 2) }
+                                .joinToString("\n") { "${it.number}. ${it.text}" }
+                            val excerpt = buildString {
+                                append(contextText)
+                                if (mark.note.isNotBlank()) append("\n\nYour note: ").append(mark.note)
+                            }.take(4000)
+                            context.startActivity(
+                                AiChatActivity.createIntent(
+                                    context,
+                                    SettingsManager(context).isRedFilterActive,
+                                    zimExcerpt = excerpt,
+                                    zimSource = "Bible · $reference:$verseNumber ($translation)",
+                                ),
+                            )
+                        }
+                    }) { Text("Ask Ark") }
                 }
             }
 

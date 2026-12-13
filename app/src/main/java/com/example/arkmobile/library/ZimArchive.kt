@@ -52,6 +52,13 @@ class ZimArchive private constructor(private var handle: Long) : AutoCloseable {
         return nativeTextPaths(handle, limit)?.toList().orEmpty()
     }
 
+    /** Every text-article path in the archive (full enumeration for indexing). */
+    @Synchronized
+    fun allArticlePaths(limit: Int = 300_000): List<String> {
+        if (handle == 0L) return emptyList()
+        return nativeArticlePaths(handle, limit)?.toList().orEmpty()
+    }
+
     @Synchronized
     fun get(path: String): ZimItem? {
         if (handle == 0L || path.isEmpty()) return null
@@ -196,6 +203,9 @@ class ZimArchive private constructor(private var handle: Long) : AutoCloseable {
 
         @JvmStatic
         private external fun nativeTextPaths(handle: Long, limit: Int): Array<String>?
+
+        @JvmStatic
+        private external fun nativeArticlePaths(handle: Long, limit: Int): Array<String>?
 
         @JvmStatic
         private external fun nativeFind(handle: Long, path: String): String?

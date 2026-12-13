@@ -380,8 +380,19 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:layout_marginBottom="8dp"
                     android:text="@string/map_heading"
+                    android:textSize="11sp"
+                    app:cornerRadius="8dp"
+                    app:strokeWidth="1dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_map_ask"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/map_ask"
                     android:textSize="11sp"
                     app:cornerRadius="8dp"
                     app:strokeWidth="1dp" />

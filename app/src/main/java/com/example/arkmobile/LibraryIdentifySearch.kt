@@ -8,29 +8,18 @@ data class LabelScore(
     val confidence: Float,
 )
 
-/** A searchable chunk of the offline library. */
-data class LibraryPassage(
-    val sourceName: String,
-    val text: String,
-)
-
-/** A library passage that mentioned one of the photo labels. */
-data class IdentifyHit(
-    val sourceName: String,
-    val excerpt: String,
-    val eatNotes: List<String>,
-    val avoidNotes: List<String>,
-    val score: Int,
-)
-
 /**
- * Matches photo labels or a typed description against offline library text.
- * A result is a quoted passage. No passage means [COULD_NOT_IDENTIFY].
+ * Shared helpers for the Identify flow: which library text files are
+ * searchable (also used by RAG retrieval), how a photo's labels or a typed
+ * description are reduced to search terms, and the could-not-identify
+ * fallback wording. Passage matching/scoring now lives in the identify
+ * package on top of RagRetriever.
  */
 object LibraryIdentifySearch {
 
     const val COULD_NOT_IDENTIFY =
-        "Could not identify. What do you see, or what name do you think it has?"
+        "Could not identify. Is there any additional information you can provide? " +
+            "(color, size, location, markings, or a clearer close-up photo)"
 
     private val genericLabels = setOf(
         "plant", "plants", "flower", "flowers", "petal", "petals",
@@ -55,12 +44,31 @@ object LibraryIdentifySearch {
         "saw", "yes", "yeah", "dont",
     )
 
-    private val avoidPattern = Regex(
-        "(?i)poison|toxic|deadly|venom|inedible|not edible|do not eat|don't eat|cannot be eaten|can't be eaten|unsafe to eat",
+    private val nonPlantVetoLabels = setOf(
+        "pill", "tablet", "capsule", "medicine", "medication", "drug",
+        "person", "man", "woman", "dog", "cat", "bird", "fish", "car",
+        "bottle", "phone", "computer",
     )
-    private val eatPattern = Regex(
-        "(?i)edible|can be eaten|safe to eat|\\beaten\\b|\\beat\\b",
-    )
+
+    /**
+     * True when any confident ML Kit label is plant-like (the generic
+     * vegetation vocabulary above). Used only as one corroborating signal
+     * for accepting BioCLIP plant candidates — never as an identification.
+     */
+    fun hasPlantLikeLabel(labels: List<LabelScore>): Boolean =
+        labels.any {
+            it.confidence >= MAIN_OBJECT_CONFIDENCE && it.name.trim().lowercase() in genericLabels
+        }
+
+    /**
+     * True when any confident ML Kit label says the subject is clearly not
+     * a plant (a pill, animal, person, ...). Vetoes BioCLIP plant naming so
+     * a pill photo can never be given a confident plant identification.
+     */
+    fun hasNonPlantVetoLabel(labels: List<LabelScore>): Boolean =
+        labels.any {
+            it.confidence >= MAIN_OBJECT_CONFIDENCE && it.name.trim().lowercase() in nonPlantVetoLabels
+        }
 
     /** The single highest-confidence specific label. Other guesses are not searched. */
     fun usefulLabels(labels: List<LabelScore>): List<String> {
@@ -109,76 +117,5 @@ object LibraryIdentifySearch {
         return found.distinctBy { it.absolutePath }.take(limit)
     }
 
-    fun search(passages: List<LibraryPassage>, labels: List<String>, maxHits: Int = 2): List<IdentifyHit> {
-        if (labels.isEmpty()) return emptyList()
-        return passages.mapNotNull { passage ->
-            val label = labels
-                .filter { isAbout(passage.sourceName, passage.text, it) }
-                .maxByOrNull { it.length }
-                ?: return@mapNotNull null
-            val sentences = sentencesContaining(passage.text, label).take(3)
-            if (sentences.isEmpty()) return@mapNotNull null
-            val titled = if (wordPattern(label).containsMatchIn(passage.sourceName)) 2 else 0
-            IdentifyHit(
-                sourceName = displayName(passage.sourceName),
-                excerpt = sentences.joinToString(" "),
-                eatNotes = sentences.filter { isEat(it) }.distinct().take(3),
-                avoidNotes = sentences.filter { isAvoid(it) }.distinct().take(3),
-                score = sentences.size + titled,
-            )
-        }.sortedByDescending { it.score }.take(maxHits)
-    }
-
-    /**
-     * A long guide that merely mentions the object is not a match.
-     * The source name, two mentions, or a short passage that is itself about the object, is.
-     */
-    internal fun isAbout(sourceName: String, text: String, label: String): Boolean {
-        val mentioned = sentencesContaining(text, label)
-        val count = mentioned.sumOf { wordPattern(label).findAll(it).count() }
-        if (count == 0) return false
-        if (wordPattern(label).containsMatchIn(sourceName)) return true
-        if (count >= 2) return true
-        return text.length <= 500
-    }
-
-    /** The passages are the whole answer. An empty list is [COULD_NOT_IDENTIFY]. */
-    fun report(hits: List<IdentifyHit>): String {
-        if (hits.isEmpty()) return COULD_NOT_IDENTIFY
-        return buildString {
-            append("Offline library")
-            for (hit in hits) {
-                append("\n\n")
-                append(hit.sourceName)
-                append("\n")
-                append(hit.excerpt)
-            }
-        }
-    }
-
-    private fun wordPattern(label: String): Regex {
-        return Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(label) + "(?![\\p{L}\\p{N}])")
-    }
-
-    private fun sentencesContaining(text: String, label: String): List<String> {
-        val parts = text.split(Regex("(?<=[.!?])\\s+"))
-            .map { it.replace(Regex("\\s+"), " ").trim() }
-            .filter { it.isNotEmpty() }
-        val chunks = if (parts.isEmpty()) listOf(text.trim()) else parts
-        val pattern = wordPattern(label)
-        return chunks.filter { pattern.containsMatchIn(it) }
-    }
-
-    private fun isAvoid(sentence: String): Boolean = avoidPattern.containsMatchIn(sentence)
-
-    private fun isEat(sentence: String): Boolean = !isAvoid(sentence) && eatPattern.containsMatchIn(sentence)
-
     private const val MAIN_OBJECT_CONFIDENCE = 0.70f
-
-    private fun displayName(fileName: String): String {
-        return fileName
-            .removeSuffix(".extracted.txt")
-            .removeSuffix(".txt")
-            .removeSuffix(".md")
-    }
 }
