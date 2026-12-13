@@ -21,6 +21,8 @@ import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.DateFormat
 import java.util.Date
 
@@ -32,6 +34,9 @@ class CommsChatActivity : AppCompatActivity() {
     private var peerNode = 0
     private val messages = mutableListOf<MeshMessage>()
     private lateinit var adapter: MessageAdapter
+    // Serializes reloads launched from onResume, the UI state flow and send,
+    // so an older DB read cannot overwrite a newer list.
+    private val reloadMutex = Mutex()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,19 +65,24 @@ class CommsChatActivity : AppCompatActivity() {
     }
 
     private fun reload() {
-        val state = MeshRadio.ui.value
-        val names = state.nodes.associateBy { it.nodeNum }
-        messages.clear()
-        messages.addAll(
-            MeshRadio.messages(conversationId).map {
-                it.withCurrentNames(names, state.selfLongName, state.selfShortName)
-            },
-        )
-        adapter.submitList(messages)
-        if (messages.isNotEmpty()) {
-            findViewById<RecyclerView>(R.id.rv_messages).scrollToPosition(messages.lastIndex)
+        lifecycleScope.launch {
+            reloadMutex.withLock {
+                val state = MeshRadio.ui.value
+                val names = state.nodes.associateBy { it.nodeNum }
+                val loaded = MeshRadio.messages(conversationId)
+                messages.clear()
+                messages.addAll(
+                    loaded.map {
+                        it.withCurrentNames(names, state.selfLongName, state.selfShortName)
+                    },
+                )
+                adapter.submitList(messages)
+                if (messages.isNotEmpty()) {
+                    findViewById<RecyclerView>(R.id.rv_messages).scrollToPosition(messages.lastIndex)
+                }
+                findViewById<View>(R.id.btn_send).isEnabled = state.canSend
+            }
         }
-        findViewById<View>(R.id.btn_send).isEnabled = state.canSend
     }
 
     private fun send() {

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
 import java.security.MessageDigest
@@ -42,7 +43,7 @@ class LibraryDownloadService : Service() {
                 if (job?.isActive != true) {
                     LibraryDownloads.publish(DownloadUi(message = "Download cancelled.", failed = true))
                     stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    stopSelf(startId)
                 }
                 return START_NOT_STICKY
             }
@@ -51,7 +52,7 @@ class LibraryDownloadService : Service() {
         if (spec == null) {
             startInForeground("Download was not started")
             stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         if (job?.isActive == true) {
@@ -71,14 +72,16 @@ class LibraryDownloadService : Service() {
                 finishFailure(e.message ?: "Download failed.", deletePartial = null)
             } finally {
                 stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                // Only stop for the start this download belongs to; a newer
+                // onStartCommand (e.g. cancel) must keep the service alive.
+                stopSelf(startId)
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        job?.cancel()
+        scope.cancel()
         super.onDestroy()
     }
 

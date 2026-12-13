@@ -54,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +80,13 @@ class AiChatActivity : AppCompatActivity() {
 
     private val messages = mutableListOf<ChatMessage>()
     private lateinit var chatAdapter: ChatAdapter
+
+    /**
+     * Serialized IO scope for history writes: one lane keeps repeated
+     * onPause saves from interleaving writes to the same temp file. Not
+     * cancelled in onDestroy so the final write can complete.
+     */
+    private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -160,12 +168,8 @@ class AiChatActivity : AppCompatActivity() {
             (!intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()))
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
 
-        loadChatHistory()
         setupUI()
-        if (messages.isNotEmpty()) {
-            findViewById<RecyclerView>(R.id.rv_chat_messages)
-                ?.scrollToPosition(messages.lastIndex)
-        }
+        lifecycleScope.launch { loadChatHistoryAsync() }
         lifecycleScope.launch {
             localAiManager.statuses.collect { status ->
                 if (!isDestroyed) showModelStatus(status)
@@ -199,23 +203,31 @@ class AiChatActivity : AppCompatActivity() {
 
     private fun chatHistoryFile(): File = File(filesDir, "chat/history.json")
 
-    private fun loadChatHistory() {
-        val file = chatHistoryFile()
-        if (!file.isFile) return
-        val parsed = runCatching { parseChatHistory(file) }.getOrElse { error ->
-            // Keep the damaged file instead of letting the next onPause save
-            // overwrite it, then continue with an empty in-memory history.
-            Timber.w(error, "Chat history could not be parsed; quarantining %s", file)
-            val quarantine = File(file.parentFile, "history.json.bad")
-            runCatching {
-                quarantine.delete()
-                if (!file.renameTo(quarantine)) file.copyTo(quarantine, overwrite = true)
+    /**
+     * Reads and parses the history off the main thread, then applies it to
+     * the adapter. [parseChatHistory] also stats every referenced image.
+     */
+    private suspend fun loadChatHistoryAsync() {
+        val parsed = withContext(Dispatchers.IO) {
+            val file = chatHistoryFile()
+            if (!file.isFile) return@withContext emptyList<ChatMessage>()
+            runCatching { parseChatHistory(file) }.getOrElse { error ->
+                // Keep the damaged file instead of letting the next onPause save
+                // overwrite it, then continue with an empty in-memory history.
+                Timber.w(error, "Chat history could not be parsed; quarantining %s", file)
+                val quarantine = File(file.parentFile, "history.json.bad")
+                runCatching {
+                    quarantine.delete()
+                    if (!file.renameTo(quarantine)) file.copyTo(quarantine, overwrite = true)
+                }
+                emptyList()
             }
-            return
         }
-        if (parsed.isEmpty()) return
+        if (isDestroyed || parsed.isEmpty()) return
         messages.clear()
         messages.addAll(parsed.takeLast(MAX_HISTORY_MESSAGES))
+        chatAdapter.notifyDataSetChanged()
+        findViewById<RecyclerView>(R.id.rv_chat_messages)?.scrollToPosition(messages.lastIndex)
     }
 
     private fun parseChatHistory(file: File): List<ChatMessage> {
@@ -273,33 +285,43 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun saveChatHistory() {
-        val snapshot = messages
-            .filter { it.text.isNotBlank() && it.text != "..." }
-            .takeLast(MAX_HISTORY_MESSAGES)
-            .map {
-                ChatMessage(
-                    it.sender,
-                    it.text.take(MAX_HISTORY_TEXT_CHARS),
-                    it.imagePath,
-                    it.timestamp,
-                    it.sourceLinks,
-                    it.imageLink,
-                )
-            }
+        // Snapshot on the caller thread, then serialize and write on IO.
+        // Unbounded text is capped by total characters, not just by message
+        // count, so a few huge messages cannot bloat the file.
+        var budget = MAX_HISTORY_FILE_CHARS
+        val snapshot = ArrayList<ChatMessage>()
+        for (message in messages.asReversed()) {
+            if (snapshot.size >= MAX_HISTORY_MESSAGES) break
+            if (message.text.isBlank() || message.text == "...") continue
+            if (message.text.length > budget) break
+            budget -= message.text.length
+            snapshot += ChatMessage(
+                message.sender,
+                message.text.take(MAX_HISTORY_TEXT_CHARS),
+                message.imagePath,
+                message.timestamp,
+                message.sourceLinks,
+                message.imageLink,
+            )
+        }
+        snapshot.reverse()
         if (snapshot.isEmpty()) {
             // Nothing to persist (e.g. after Clear chat): remove any older
             // history file so the cleared state survives an app restart.
-            runCatching {
-                chatHistoryFile().delete()
-                File(filesDir, "chat/history.json.tmp").delete()
+            historyScope.launch {
+                runCatching {
+                    chatHistoryFile().delete()
+                    File(filesDir, "chat/history.json.tmp").delete()
+                }
             }
             return
         }
-        // Synchronous write: onPause is quickly followed by finish()/kill,
-        // and a detached async write races the process death (links and
-        // cleared state were lost that way). The capped history file is
-        // small enough to write inline.
-        runCatching {
+        // Serialized IO scope: onPause used to serialize and write up to
+        // 200 x 20k chars on the main thread. The scope is deliberately not
+        // lifecycle-bound so the write survives an immediately finishing
+        // Activity.
+        historyScope.launch {
+            runCatching {
                 val file = chatHistoryFile()
                 file.parentFile?.mkdirs()
                 val array = JSONArray()
@@ -337,6 +359,7 @@ class AiChatActivity : AppCompatActivity() {
                     temp.copyTo(file, overwrite = true)
                     temp.delete()
                 }
+            }.onFailure { Timber.w(it, "Chat history could not be saved") }
         }
     }
 
@@ -1530,6 +1553,7 @@ class AiChatActivity : AppCompatActivity() {
         private const val EXTRA_IDENTIFY_MODE = "extra_identify_mode"
         private const val MAX_HISTORY_MESSAGES = 200
         private const val MAX_HISTORY_TEXT_CHARS = 20_000
+        private const val MAX_HISTORY_FILE_CHARS = 1_000_000
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"

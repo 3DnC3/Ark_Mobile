@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.meshtastic.proto.Channel
 import org.meshtastic.proto.MeshPacket
 import org.meshtastic.proto.NodeInfo
@@ -120,9 +121,15 @@ object MeshRadio {
         }
     }
 
-    fun messages(conversationId: String): List<MeshMessage> = store?.messages(conversationId).orEmpty()
+    suspend fun messages(conversationId: String): List<MeshMessage> =
+        withContext(Dispatchers.IO) { store?.messages(conversationId).orEmpty() }
 
-    fun send(channelIndex: Int?, peerNode: Int?, text: String): String? {
+    /**
+     * Sends a text and records it locally. Returns an error message, or null
+     * on success. SQLite reads/writes and the prune DELETE run on IO, not on
+     * the caller (UI) thread.
+     */
+    suspend fun send(channelIndex: Int?, peerNode: Int?, text: String): String? {
         val body = text.trim()
         if (body.isEmpty()) return null
         if (MeshThreads.textTooLong(body)) return "That message is longer than 233 bytes."
@@ -132,40 +139,42 @@ object MeshRadio {
         val destination = if (channelIndex != null) NodeId.BROADCAST.raw else {
             peerNode ?: return "Choose a person to message."
         }
-        return try {
-            val handle = client.sendText(body, NodeId(destination), ChannelIndex(channel), 0)
-            val conversationId = MeshThreads.conversationId(selfNode, destination, channel, selfNode)
-            val names = nodeNames[selfNode]
-            store?.insert(
-                MeshMessage(
-                    localId = 0,
-                    packetId = handle.id.raw,
-                    conversationId = conversationId,
-                    fromNode = selfNode,
-                    toNode = destination,
-                    senderLongName = selfLong.ifBlank { names?.longName ?: "You" },
-                    senderShortName = selfShort.ifBlank { names?.shortName.orEmpty() },
-                    body = body,
-                    sentAt = System.currentTimeMillis(),
-                    outgoing = true,
-                    status = "sending",
-                ),
-            )
-            publish()
-            scope.launch {
-                val status = when (handle.await()) {
-                    SendOutcome.Success -> "sent"
-                    is SendOutcome.Failure -> "failed"
-                }
-                val saved = store?.messages(conversationId)?.lastOrNull { it.packetId == handle.id.raw }
-                saved?.let { store?.updateStatus(it.localId, status) }
+        return withContext(Dispatchers.IO) {
+            try {
+                val handle = client.sendText(body, NodeId(destination), ChannelIndex(channel), 0)
+                val conversationId = MeshThreads.conversationId(selfNode, destination, channel, selfNode)
+                val names = nodeNames[selfNode]
+                store?.insert(
+                    MeshMessage(
+                        localId = 0,
+                        packetId = handle.id.raw,
+                        conversationId = conversationId,
+                        fromNode = selfNode,
+                        toNode = destination,
+                        senderLongName = selfLong.ifBlank { names?.longName ?: "You" },
+                        senderShortName = selfShort.ifBlank { names?.shortName.orEmpty() },
+                        body = body,
+                        sentAt = System.currentTimeMillis(),
+                        outgoing = true,
+                        status = "sending",
+                    ),
+                )
                 publish()
+                scope.launch {
+                    val status = when (handle.await()) {
+                        SendOutcome.Success -> "sent"
+                        is SendOutcome.Failure -> "failed"
+                    }
+                    val saved = store?.messages(conversationId)?.lastOrNull { it.packetId == handle.id.raw }
+                    saved?.let { store?.updateStatus(it.localId, status) }
+                    publish()
+                }
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message ?: "The message was not sent."
             }
-            null
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            e.message ?: "The message was not sent."
         }
     }
 
