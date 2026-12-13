@@ -103,6 +103,8 @@ class DownloadCenterActivity : AppCompatActivity() {
     private var curatedResolved: List<ResolvedCurated> = emptyList()
     private var curatedCards: List<CuratedCard> = emptyList()
     private var selectedCurated: CuratedZim? = null
+    // Multi-select for the curated ZIM list: each checked entry is downloaded.
+    private val curatedSelection = LinkedHashSet<CuratedZim>()
     private var curatedLoaded = false
     private var curatedJob: Job? = null
 
@@ -263,7 +265,19 @@ class DownloadCenterActivity : AppCompatActivity() {
         }
         applyWindow()
         lifecycleScope.launch {
-            LibraryDownloads.ui.collect { renderProgress(it) }
+            LibraryDownloads.ui.collect { ui ->
+                renderProgress(ui)
+                if (ui.running) {
+                    curatedBatchWaiting = false
+                } else if (pendingCurated.isNotEmpty() &&
+                    (!curatedBatchWaiting || ui.failed || ui.succeeded)
+                ) {
+                    // Previous transfer finished (or failed): start the next
+                    // selected ZIM so the whole batch downloads one by one.
+                    curatedBatchWaiting = false
+                    startNextCurated()
+                }
+            }
         }
         lifecycleScope.launch {
             WikipediaDownloadQueue.records.collect {
@@ -344,6 +358,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         archiveItem = null
         selectedFile = null
         selectedCurated = null
+        curatedSelection.clear()
         fileRows = emptyList()
         iaBulkPending.clear()
         iaBulkActive = false
@@ -549,8 +564,9 @@ class DownloadCenterActivity : AppCompatActivity() {
         curatedCards = cards
         // Keep the selection while the list is still curating; clear it only
         // when the entry disappeared from the catalog.
+        curatedSelection.retainAll { entry -> cards.any { it.entry == entry } }
         if (selectedCurated != null && cards.none { it.entry == selectedCurated }) {
-            selectedCurated = null
+            selectedCurated = curatedSelection.lastOrNull()
         }
         rows.removeAllViews()
         for (card in cards) {
@@ -604,7 +620,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         val selectable = card.state != WikipediaTierState.ALREADY_INSTALLED &&
             card.state != WikipediaTierState.DOWNLOADING
         val stateLabel = getString(wikiStateLabelRes(card.state)).replace("%%", "%")
-        state.text = if (selectedCurated == card.entry && selectable) {
+        state.text = if (card.entry in curatedSelection && selectable) {
             "$stateLabel · ${getString(R.string.wiki_state_selected)}"
         } else {
             stateLabel
@@ -626,12 +642,12 @@ class DownloadCenterActivity : AppCompatActivity() {
             ),
         )
         checkbox.setOnCheckedChangeListener(null)
-        checkbox.isChecked = selectedCurated == card.entry
+        checkbox.isChecked = card.entry in curatedSelection
         checkbox.isEnabled = selectable
         checkbox.setOnCheckedChangeListener { _, checked -> onCuratedChecked(card.entry, checked) }
         row.isEnabled = selectable
         row.setOnClickListener {
-            if (selectable) onCuratedChecked(card.entry, selectedCurated != card.entry)
+            if (selectable) onCuratedChecked(card.entry, card.entry !in curatedSelection)
         }
         return row
     }
@@ -639,12 +655,13 @@ class DownloadCenterActivity : AppCompatActivity() {
     private fun onCuratedChecked(entry: CuratedZim, checked: Boolean) {
         beginExpansionScrollLock()
         if (checked) {
-            selectedCurated = entry
+            curatedSelection += entry
             selectedTier = null
             renderSelection()
-        } else if (selectedCurated == entry) {
-            selectedCurated = null
+        } else {
+            curatedSelection -= entry
         }
+        selectedCurated = curatedSelection.lastOrNull()
         renderCuratedCatalog()
         renderWikipediaTiers()
         endExpansionScrollLock()
@@ -652,6 +669,48 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun selectedCuratedCard(): CuratedCard? =
         selectedCurated?.let { entry -> curatedCards.firstOrNull { it.entry == entry } }
+
+    /** One queued curated download in the current multi-select batch. */
+    private data class CuratedSpec(
+        val entry: CuratedZim,
+        val fileName: String,
+        val url: String,
+        val sizeBytes: Long,
+        val sha256Url: String,
+        val category: String,
+    )
+
+    private val pendingCurated = ArrayDeque<CuratedSpec>()
+    private var curatedBatchWaiting = false
+
+    /** Starts the next selected ZIM; the download ui collector chains the rest. */
+    private fun startNextCurated() {
+        val spec = pendingCurated.removeFirstOrNull() ?: return
+        curatedBatchWaiting = true
+        WikipediaDownloadQueue.enqueue(
+            WikipediaDownloadQueue.Record(
+                tierKey = "curated:${spec.entry.prefix}",
+                catalogId = spec.entry.prefix.removeSuffix("_"),
+                fileName = spec.fileName,
+                url = spec.url,
+                expectedBytes = spec.sizeBytes,
+                sha256Url = spec.sha256Url,
+            ),
+        )
+        LibraryDownloadService.start(
+            context = this,
+            identifier = spec.entry.prefix.removeSuffix("_"),
+            fileName = spec.fileName,
+            extension = "zim",
+            category = spec.category,
+            url = spec.url,
+            expectedBytes = spec.sizeBytes,
+            sha256Url = spec.sha256Url,
+            queueTier = "curated:${spec.entry.prefix}",
+            replacePrefix = spec.entry.prefix,
+            validateZim = true,
+        )
+    }
 
     private fun renderIaCuratedList() {
         val rows = findViewById<LinearLayout>(R.id.ia_curated_rows) ?: return
@@ -1875,63 +1934,47 @@ class DownloadCenterActivity : AppCompatActivity() {
                 renderWikipediaTiers()
                 return
             }
-            val curatedEntry = selectedCurated
-            if (curatedEntry == null) {
+            val curatedEntries = curatedSelection.ifEmpty { setOfNotNull(selectedCurated) }
+            if (curatedEntries.isEmpty()) {
                 setStatus("Nothing selected.", failed = true, succeeded = false)
                 return
             }
             // The list is assumed accurate: download even if the background
-            // size/SHA check has not resolved this row yet. The service does
-            // the final HEAD, size and libzim validation.
-            val resolved = curatedResolved.firstOrNull { it.entry == curatedEntry }
-            val fileName = resolved?.resolvedFileName ?: curatedEntry.fileName
-            val url = resolved?.resolvedUrl ?: curatedEntry.url
-            val sizeBytes = resolved?.sizeBytes ?: 0L
-            val sha256Url = resolved?.sha256Url.orEmpty()
-            // Same pre-download checking as tiers when the size is known:
-            // fresh reserve re-check now; HEAD size, SHA-256 and libzim
-            // validation in the service.
+            // size/SHA check has not resolved a row yet. The service does the
+            // final HEAD, size and libzim validation.
+            val category = selectedCategory()
+            val specs = mutableListOf<CuratedSpec>()
+            var totalRequired = 0L
+            for (curatedEntry in curatedEntries) {
+                val resolved = curatedResolved.firstOrNull { it.entry == curatedEntry }
+                val fileName = resolved?.resolvedFileName ?: curatedEntry.fileName
+                val url = resolved?.resolvedUrl ?: curatedEntry.url
+                val sizeBytes = resolved?.sizeBytes ?: 0L
+                val sha256Url = resolved?.sha256Url.orEmpty()
+                if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
+                    setStatus("That file name cannot be saved.", failed = true, succeeded = false)
+                    return
+                }
+                totalRequired += StorageCapacity.requiredNow(
+                    sizeBytes,
+                    partialBytesForTierFile(fileName),
+                )
+                specs += CuratedSpec(curatedEntry, fileName, url, sizeBytes, sha256Url, category)
+            }
             val capacity = StorageCapacity.forDirectory(storage.libraryDir)
-            val requiredNow = StorageCapacity.requiredNow(
-                sizeBytes,
-                partialBytesForTierFile(fileName),
-            )
-            if (sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+            if (specs.any { it.sizeBytes > 0L } && (capacity == null || !capacity.canFit(totalRequired))) {
                 renderCuratedCatalog()
                 setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
-                return
-            }
-            val category = selectedCategory()
-            if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
-                setStatus("That file name cannot be saved.", failed = true, succeeded = false)
                 return
             }
             WikipediaDownloadQueue.init(
                 java.io.File(storage.libraryDir, "04_CATALOG/wikipedia_downloads.json"),
             )
-            WikipediaDownloadQueue.enqueue(
-                WikipediaDownloadQueue.Record(
-                    tierKey = "curated:${curatedEntry.prefix}",
-                    catalogId = curatedEntry.prefix.removeSuffix("_"),
-                    fileName = fileName,
-                    url = url,
-                    expectedBytes = sizeBytes,
-                    sha256Url = sha256Url,
-                ),
-            )
-            LibraryDownloadService.start(
-                context = this,
-                identifier = curatedEntry.prefix.removeSuffix("_"),
-                fileName = fileName,
-                extension = "zim",
-                category = category,
-                url = url,
-                expectedBytes = sizeBytes,
-                sha256Url = sha256Url,
-                queueTier = "curated:${curatedEntry.prefix}",
-                replacePrefix = curatedEntry.prefix,
-                validateZim = true,
-            )
+            // Queue the whole selection; each transfer starts when the
+            // previous one finishes (see the download ui collector).
+            pendingCurated.clear()
+            pendingCurated.addAll(specs)
+            startNextCurated()
             renderCuratedCatalog()
             return
         }
