@@ -1096,8 +1096,8 @@ class AiChatActivity : AppCompatActivity() {
                         RagRetriever.pageText(applicationContext, storageManager.libraryDir, hit)
                     }
                 } ?: ""
-                val analyzed = IdentifyScoring.analyzeChatPage(primaryText, terms, prompt)
-                val sections = IdentifyScoring.structuredQuoteSections(analyzed)
+                val quotes = IdentifyScoring.chatSourceQuotes(primaryText, terms)
+                val sections = quotes.joinToString("\n") { "\"$it\"" }
                 val orderedHits = buildList {
                     primaryHit?.let { add(it) }
                     prepared.hits.filter { it !== primaryHit }
@@ -1423,7 +1423,10 @@ class AiChatActivity : AppCompatActivity() {
         // in the library (documents, ZIMs, Bible verses/notes, map
         // metadata) and let the local model reason over them offline.
         return try {
-            val hits = RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
+            val hits = RagRetriever.rankForChat(
+                RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt),
+                prompt,
+            )
             // Budget retrieved context from the context-token policy so the
             // RAG block, history and answer fit the KV window together.
             val (builtPrompt, _) = RagRetriever.buildPrompt(

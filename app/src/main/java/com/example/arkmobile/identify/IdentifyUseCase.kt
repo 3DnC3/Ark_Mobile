@@ -209,22 +209,6 @@ object IdentifyScoring {
         ConfidenceTier.LOW -> 1
     }
 
-    /** Renders analyzed quotes under headings; blank when nothing qualifies. */
-    fun structuredQuoteSections(info: AnalyzedInfo): String = buildString {
-        fun section(title: String, quotes: List<String>) {
-            if (quotes.isEmpty()) return
-            if (isNotEmpty()) append("\n\n")
-            append(title)
-            for (quote in quotes) {
-                append("\n\"").append(quote).append('"')
-            }
-        }
-        section("Description", info.description)
-        section("Edible / cooking", info.edible)
-        section("Poisonous", info.poison)
-        section("Medicinal value / preparation", info.medicinal)
-    }.trim()
-
     fun sentencesOf(text: String): List<String> {
         val cleaned = text.replace('\n', ' ')
         val sentences = cleaned
@@ -306,6 +290,36 @@ object IdentifyScoring {
      * prompts); nothing qualifies to an empty description section rather
      * than quoting a random snippet opener.
      */
+    /**
+     * Neutral "From the sources" quotes for general chat: sentences of
+     * [pageText] that overlap the question's distinctive terms, ranked and
+     * capped. Unlike [analyzeChatPage] nothing is forced into plant/food/
+     * medicine categories.
+     */
+    fun chatSourceQuotes(
+        pageText: String,
+        promptTerms: List<String>,
+        cap: Int = 3,
+    ): List<String> {
+        val terms = distinctiveTerms(promptTerms)
+            .filter { it.lowercase() !in QUESTION_FILLER }
+        if (terms.isEmpty()) return emptyList()
+        return sentencesOf(pageText)
+            .filter { sentence ->
+                val lower = sentence.lowercase()
+                PAGE_NOISE.none { it in lower }
+            }
+            .distinct()
+            .mapNotNull { sentence ->
+                val lower = sentence.lowercase()
+                val score = terms.count { it in lower }
+                if (score > 0) sentence to score else null
+            }
+            .sortedByDescending { it.second }
+            .take(cap)
+            .map { it.first }
+    }
+
     fun analyzeChatPage(pageText: String, promptTerms: List<String>, prompt: String): AnalyzedInfo {
         val sentences = sentencesOf(pageText)
             .filter { sentence ->

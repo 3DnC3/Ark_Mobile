@@ -24,6 +24,21 @@ class RagPromptTest {
     }
 
     @Test
+    fun rankForChatPrefersTitleMatchesOverRawBm25() {
+        val hits = listOf(
+            RagHit(
+                "edibleplantdb.zim · Bauhinia forficata",
+                "Bauhinia forficata",
+                "An infusion of the leaves is used as a general tonic and blood purifier; soak the seeds in water.",
+                99.0,
+            ),
+            RagHit("wikipedia.zim · Purified water", "Purified water", "Water treatment removes impurities.", 1.0),
+        )
+        val ranked = RagRetriever.rankForChat(hits, "how do I purify water")
+        assertEquals("wikipedia.zim · Purified water", ranked.first().source)
+    }
+
+    @Test
     fun noHitsPassesQuestionThrough() {
         val (prompt, label) = RagRetriever.buildPrompt("hello", emptyList())
         assertEquals("hello", prompt)
