@@ -7,6 +7,11 @@ import java.io.File
 /**
  * Finds a short article excerpt in the library for the local chat model.
  * Uses the same [ZimArchive] the reader uses.
+ *
+ * Opening a ZIM archive is expensive (libzim maps the whole file), and chat
+ * retrieval asks several questions in a row. A small LRU keeps the most
+ * recently used handles open so a follow-up question does not reopen the
+ * same archives; a cached handle is discarded when the file changes.
  */
 object ZimReference {
     data class Excerpt(val source: String, val text: String)
@@ -24,33 +29,39 @@ object ZimReference {
     fun excerpt(context: Context, libraryDir: File, question: String): Excerpt? {
         val query = question.trim()
         if (query.length < 3 || !libraryDir.isDirectory) return null
-        val files = libraryDir.walkTopDown()
+        val files = archiveFiles(libraryDir)
+        if (files.isEmpty()) return null
+        return synchronized(archiveLock) {
+            ZimArchive.ensureLoaded(context.applicationContext)
+            for (file in files) {
+                val archive = openCached(context, file) ?: continue
+                try {
+                    val hit = archive.search(query, 1)?.firstOrNull() ?: continue
+                    val item = archive.get(hit.path) ?: continue
+                    if (item.tooLarge) continue
+                    val plain = ZimText.plain(item.mime, item.bytes).take(700)
+                    if (plain.isBlank()) continue
+                    val title = hit.title.ifBlank { item.title }.ifBlank { file.nameWithoutExtension }
+                    return@synchronized Excerpt("${file.name} · $title", plain)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    continue
+                }
+            }
+            null
+        }
+    }
+
+    /** Newest ZIM archives, bounded so a single question never fans out over the whole library. */
+    fun archiveFiles(libraryDir: File, limit: Int = MAX_SEARCH_ARCHIVES): List<File> {
+        if (!libraryDir.isDirectory || limit <= 0) return emptyList()
+        return libraryDir.walkTopDown()
             .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
             .filter { it.isFile && it.extension.equals("zim", ignoreCase = true) }
-            .toList()
             .sortedByDescending { it.lastModified() }
-            .take(8)
-        if (files.isEmpty()) return null
-        ZimArchive.ensureLoaded(context.applicationContext)
-        for (file in files) {
-            val archive = try {
-                ZimArchive.open(context, file)
-            } catch (_: Exception) {
-                continue
-            }
-            try {
-                val hit = archive.search(query, 1)?.firstOrNull() ?: continue
-                val item = archive.get(hit.path) ?: continue
-                if (item.tooLarge) continue
-                val plain = ZimText.plain(item.mime, item.bytes).take(700)
-                if (plain.isBlank()) continue
-                val title = hit.title.ifBlank { item.title }.ifBlank { file.nameWithoutExtension }
-                return Excerpt("${file.name} · $title", plain)
-            } finally {
-                archive.close()
-            }
-        }
-        return null
+            .take(limit)
+            .toList()
     }
 
     /**
@@ -62,16 +73,17 @@ object ZimReference {
         libraryDir: File,
         terms: List<String>,
         limit: Int = 3,
+    ): List<ZimPassage> = passages(context, archiveFiles(libraryDir), terms, limit)
+
+    /** Same as [passages], but with archives already discovered by the caller. */
+    fun passages(
+        context: Context,
+        archives: List<File>,
+        terms: List<String>,
+        limit: Int = 3,
     ): List<ZimPassage> {
         val queries = terms.map { it.trim() }.filter { it.length >= 3 }.distinct().take(5)
-        if (queries.isEmpty() || !libraryDir.isDirectory || limit <= 0) return emptyList()
-        val files = libraryDir.walkTopDown()
-            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
-            .filter { it.isFile && it.extension.equals("zim", ignoreCase = true) }
-            .toList()
-            .sortedByDescending { it.lastModified() }
-            .take(8)
-        if (files.isEmpty()) return emptyList()
+        if (queries.isEmpty() || archives.isEmpty() || limit <= 0) return emptyList()
         try {
             ZimArchive.ensureLoaded(context.applicationContext)
         } catch (e: CancellationException) {
@@ -82,20 +94,16 @@ object ZimReference {
             return emptyList()
         }
         val found = mutableListOf<ZimPassage>()
-        for (file in files) {
-            if (found.size >= limit) break
-            val archive = try {
-                ZimArchive.open(context, file)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                continue
-            } catch (_: LinkageError) {
-                return found
-            }
-            try {
+        var searches = 0
+        synchronized(archiveLock) {
+            for (file in archives) {
+                if (found.size >= limit) break
+                val archive = openCached(context, file) ?: continue
+                // Stop after the first useful article per archive: additional
+                // queries mostly re-rank the same index and widen fan-out.
                 for (query in queries) {
-                    if (found.size >= limit) break
+                    if (found.size >= limit || searches >= MAX_SEARCHES) break
+                    searches += 1
                     val hit = try {
                         archive.search(query, 1)?.firstOrNull()
                     } catch (e: CancellationException) {
@@ -110,12 +118,63 @@ object ZimReference {
                     val title = hit.title.ifBlank { item.title }.ifBlank { file.nameWithoutExtension }
                     val images = articleImageFiles(context, archive, hit.path, item.bytes)
                     found += ZimPassage("${file.name} · $title", plain, file, hit.path, images)
+                    break
                 }
-            } finally {
-                archive.close()
             }
         }
         return found
+    }
+
+    // ------------------------------------------------------------------
+    // Open-handle LRU. All access is serialized: the archive methods are
+    // synchronized individually, but eviction must not close an archive
+    // while another thread is searching it.
+    // ------------------------------------------------------------------
+
+    private data class CachedArchive(
+        val archive: ZimArchive,
+        val length: Long,
+        val lastModified: Long,
+    )
+
+    private val archiveLock = Any()
+
+    private val archiveCache = object : LinkedHashMap<String, CachedArchive>(
+        MAX_OPEN_ARCHIVES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedArchive>): Boolean {
+            if (size <= MAX_OPEN_ARCHIVES) return false
+            runCatching { eldest.value.archive.close() }
+            return true
+        }
+    }
+
+    /** Caller must hold [archiveLock]. Returns null when the file cannot be opened. */
+    private fun openCached(context: Context, file: File): ZimArchive? {
+        val key = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        val length = file.length()
+        val lastModified = file.lastModified()
+        val cached = archiveCache[key]
+        if (cached != null && cached.length == length && cached.lastModified == lastModified) {
+            return cached.archive
+        }
+        if (cached != null) {
+            runCatching { cached.archive.close() }
+            archiveCache.remove(key)
+        }
+        val opened = try {
+            ZimArchive.open(context, file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        } catch (_: LinkageError) {
+            return null
+        }
+        archiveCache[key] = CachedArchive(opened, length, lastModified)
+        return opened
     }
 
     /**
@@ -162,4 +221,7 @@ object ZimReference {
     }
 
     private const val MAX_IMAGE_BYTES = 2_000_000
+    private const val MAX_OPEN_ARCHIVES = 3
+    private const val MAX_SEARCH_ARCHIVES = 4
+    private const val MAX_SEARCHES = 16
 }

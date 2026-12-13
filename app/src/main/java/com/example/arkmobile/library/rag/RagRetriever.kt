@@ -2,7 +2,6 @@ package com.example.arkmobile.library.rag
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import com.example.arkmobile.LibraryIdentifySearch
 import com.example.arkmobile.SourceLinkKind
 import com.example.arkmobile.bible.BibleDatabaseInstaller
 import com.example.arkmobile.document.extractors.EpubBookParser
@@ -56,6 +55,12 @@ object RagRetriever {
     private const val MAX_CHUNKS = 4000
     private const val MAX_DOC_HITS_PER_FILE = 2
     private const val MAX_PROMPT_CHARS = 6000
+    private const val MAX_TEXT_FILES = 80
+    private const val MAX_ZIM_ARCHIVES = 4
+    private const val MAX_MAP_FILES = 20
+
+    /** Whole-file parse results kept between questions; entries are re-read when the file changes. */
+    private const val MAX_CACHED_FILES = 24
 
     private val stopwords = setOf(
         "the", "and", "for", "are", "but", "not", "you", "your", "this", "that",
@@ -68,11 +73,14 @@ object RagRetriever {
     fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int = 6): List<RagHit> {
         val terms = termsOf(question)
         if (terms.isEmpty()) return emptyList()
+        // One library walk feeds every source. Previously documents, ZIM and
+        // maps each walked the whole tree once per question.
+        val inventory = libraryInventory(libraryDir)
         val hits = mutableListOf<RagHit>()
-        hits += documentHits(context, libraryDir, terms)
-        hits += zimHits(context, libraryDir, terms)
+        hits += documentHits(context, libraryDir, inventory.documents, terms)
+        hits += zimHits(context, libraryDir, inventory.zimArchives, terms)
         hits += bibleHits(context, terms)
-        hits += mapHits(libraryDir, terms)
+        hits += mapHits(inventory.mapFiles, terms)
         return hits
             .sortedByDescending { it.score }
             .distinctBy { it.source to it.locator }
@@ -147,28 +155,124 @@ object RagRetriever {
     // Documents (extracted sidecars + loose text files), chunk-scored.
     // ------------------------------------------------------------------
 
-    private data class Chunk(
+    private class LibraryInventory(
+        val documents: List<File>,
+        val zimArchives: List<File>,
+        val mapFiles: List<File>,
+    )
+
+    /** One walk of the library tree, partitioned by what each source needs. */
+    private fun libraryInventory(libraryDir: File): LibraryInventory {
+        if (!libraryDir.isDirectory) {
+            return LibraryInventory(emptyList(), emptyList(), emptyList())
+        }
+        val documents = mutableListOf<File>()
+        fun addDocument(file: File) {
+            if (!file.isFile || file.length() == 0L || file.name.endsWith(".partial")) return
+            documents += file
+        }
+        val extracted = File(libraryDir, "documents/extracted")
+        File(extracted, "by-id").listFiles()
+            ?.filter { it.extension.equals("txt", true) }
+            ?.sortedBy { it.name }
+            ?.forEach(::addDocument)
+        extracted.listFiles()
+            ?.sortedBy { it.name }
+            ?.filter { it.name.endsWith(".extracted.txt") }
+            ?.forEach(::addDocument)
+
+        val zims = mutableListOf<File>()
+        val maps = mutableListOf<File>()
+        libraryDir.walkTopDown()
+            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
+            .forEach { file ->
+                if (!file.isFile) return@forEach
+                when (file.extension.lowercase()) {
+                    "zim" -> zims += file
+                    "mbtiles", "gpx", "kml" -> maps += file
+                    "txt", "md", "markdown" -> if (documents.size < MAX_TEXT_FILES) addDocument(file)
+                }
+            }
+        return LibraryInventory(
+            documents = documents.distinctBy { it.absolutePath }.take(MAX_TEXT_FILES),
+            zimArchives = zims.sortedByDescending { it.lastModified() }.take(MAX_ZIM_ARCHIVES),
+            mapFiles = maps.sortedByDescending { it.lastModified() }.take(MAX_MAP_FILES),
+        )
+    }
+
+    private class Chunk(
         val source: String,
         val locator: String,
         val text: String,
+        val lower: String,
         val linkTarget: String? = null,
     )
 
-    private fun documentHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
-        val files = LibraryIdentifySearch.textFiles(libraryDir, 80)
+    private class CachedChunk(
+        val text: String,
+        val lower: String,
+        val section: String?,
+    )
+
+    private class CachedFile(
+        val size: Long,
+        val lastModified: Long,
+        val chunks: List<CachedChunk>,
+    )
+
+    private val chunkCacheLock = Any()
+    private val chunkCache = object : LinkedHashMap<String, CachedFile>(MAX_CACHED_FILES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFile>): Boolean =
+            size > MAX_CACHED_FILES
+    }
+
+    /**
+     * Splits a file into lowercased chunks once per (path, size, mtime).
+     * Questions repeat the same corpus, so re-reading, chunking and
+     * lowercasing every file on every question was wasted work.
+     */
+    private fun cachedChunks(file: File, kind: String, load: () -> String): List<CachedChunk> {
+        val key = "$kind:${file.absolutePath}"
+        val size = file.length()
+        val modified = file.lastModified()
+        synchronized(chunkCacheLock) {
+            val cached = chunkCache[key]
+            if (cached != null && cached.size == size && cached.lastModified == modified) {
+                return cached.chunks
+            }
+            val text = load()
+            val chunks = if (text.isBlank()) {
+                emptyList()
+            } else {
+                chunkWindows(text).map { chunk ->
+                    CachedChunk(chunk, chunk.lowercase(), sectionOf(chunk))
+                }
+            }
+            chunkCache[key] = CachedFile(size, modified, chunks)
+            return chunks
+        }
+    }
+
+    private fun documentHits(
+        context: Context,
+        libraryDir: File,
+        files: List<File>,
+        terms: List<String>,
+    ): List<RagHit> {
         if (files.isEmpty()) return emptyList()
         val records = sidecarRecords(context, libraryDir, files)
         val chunks = mutableListOf<Chunk>()
         for (file in files) {
             if (chunks.size >= MAX_CHUNKS) break
-            val text = readLimited(file, MAX_FILE_CHARS)
-            if (text.isBlank()) continue
+            val cached = cachedChunks(file, "doc") { readLimited(file, MAX_FILE_CHARS) }
+            if (cached.isEmpty()) continue
             val record = records[file.nameWithoutExtension]
             val source = record?.displayName ?: displaySourceName(file)
             val linkTarget = record?.relativePath ?: relativePathOf(libraryDir, file)
-            for (chunkText in chunkWindows(text)) {
+            for (cachedChunk in cached) {
                 if (chunks.size >= MAX_CHUNKS) break
-                chunks += Chunk(source, locatorFor(source, chunkText), chunkText, linkTarget)
+                val locator = cachedChunk.section?.let { "$source · $it" } ?: source
+                chunks += Chunk(source, locator, cachedChunk.text, cachedChunk.lower, linkTarget)
             }
         }
         return scoreTopChunks(chunks, terms, maxPerSource = MAX_DOC_HITS_PER_FILE)
@@ -202,11 +306,9 @@ object RagRetriever {
     private fun displaySourceName(file: File): String =
         file.name.removeSuffix(".extracted.txt").removeSuffix(".txt")
 
-    private fun locatorFor(source: String, chunkText: String): String {
-        val section = Regex("""\[([^\]]{1,80})]""").find(chunkText.trimStart())
-            ?.groupValues?.get(1)?.trim()
-        return if (section.isNullOrBlank()) source else "$source · $section"
-    }
+    private fun sectionOf(chunkText: String): String? =
+        Regex("""\[([^\]]{1,80})]""").find(chunkText.trimStart())
+            ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
 
     private fun chunkWindows(text: String): List<String> {
         if (text.length <= CHUNK_CHARS) return listOf(text)
@@ -227,20 +329,20 @@ object RagRetriever {
         maxPerSource: Int,
     ): List<RagHit> {
         if (chunks.isEmpty()) return emptyList()
-        val lowerTexts = chunks.map { it.text.lowercase() }
         val docFreq = terms.associateWith { term ->
-            lowerTexts.count { it.contains(term) }
+            chunks.count { it.lower.contains(term) }
         }
         val scored = chunks.mapIndexed { index, chunk ->
-            val lower = lowerTexts[index]
+            val sourceLower = chunk.source.lowercase()
+            val locatorLower = chunk.locator.lowercase()
             var score = 0.0
             for (term in terms) {
-                val tf = countOccurrences(lower, term).toDouble()
+                val tf = countOccurrences(chunk.lower, term).toDouble()
                 if (tf <= 0) continue
                 val idf = ln(1.0 + chunks.size.toDouble() / (1 + (docFreq[term] ?: 0)))
                 score += (tf / (1.0 + ln(1.0 + chunk.text.length / 500.0))) * idf
-                if (chunk.source.lowercase().contains(term)) score += 3.0
-                if (chunk.locator.lowercase().contains(term)) score += 1.5
+                if (sourceLower.contains(term)) score += 3.0
+                if (locatorLower.contains(term)) score += 1.5
             }
             Triple(chunk, score, index)
         }.filter { it.second > 0.0 }
@@ -280,9 +382,15 @@ object RagRetriever {
     // ZIM archives via libzim search (existing ZimReference passages).
     // ------------------------------------------------------------------
 
-    private fun zimHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
+    private fun zimHits(
+        context: Context,
+        libraryDir: File,
+        archives: List<File>,
+        terms: List<String>,
+    ): List<RagHit> {
+        if (archives.isEmpty()) return emptyList()
         return runCatching {
-            ZimReference.passages(context, libraryDir, terms, limit = 3).mapIndexed { index, passage ->
+            ZimReference.passages(context, archives, terms, limit = 3).mapIndexed { index, passage ->
                 RagHit(
                     passage.source,
                     passage.source,
@@ -418,21 +526,15 @@ object RagRetriever {
     // Map metadata (MBTiles metadata table, GPX/KML text).
     // ------------------------------------------------------------------
 
-    private fun mapHits(libraryDir: File, terms: List<String>): List<RagHit> {
-        if (!libraryDir.isDirectory) return emptyList()
-        val files = libraryDir.walkTopDown()
-            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
-            .filter { it.isFile && it.extension.lowercase() in setOf("mbtiles", "gpx", "kml") }
-            .sortedByDescending { it.lastModified() }
-            .take(20)
-            .toList()
+    private fun mapHits(files: List<File>, terms: List<String>): List<RagHit> {
+        if (files.isEmpty()) return emptyList()
         val chunks = mutableListOf<Chunk>()
         for (file in files) {
-            val text = mapFileText(file)
-            if (text.isBlank()) continue
-            for (chunkText in chunkWindows(text)) {
-                chunks += Chunk(file.name, file.name, chunkText)
+            if (chunks.size >= MAX_CHUNKS) break
+            val cached = cachedChunks(file, "map") { mapFileText(file) }
+            for (cachedChunk in cached) {
                 if (chunks.size >= MAX_CHUNKS) break
+                chunks += Chunk(file.name, file.name, cachedChunk.text, cachedChunk.lower)
             }
         }
         return scoreTopChunks(chunks, terms, maxPerSource = 1)

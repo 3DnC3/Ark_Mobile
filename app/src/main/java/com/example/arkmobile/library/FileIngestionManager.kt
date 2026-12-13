@@ -58,13 +58,17 @@ object FileIngestionManager {
             .take(MAX_SCAN_FILES)
             .toList()
         var indexed = 0
-        for (file in candidates) {
-            try {
-                if (DocumentIndexer.ensureIndexed(appContext, libraryDir, file)) indexed += 1
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (throwable: Throwable) {
-                Timber.tag(TAG).w(throwable, "scan indexing failed for %s", file.name)
+        DocumentIndexRepository(appContext, libraryDir).use { repository ->
+            // One batch reset per scan instead of one per file.
+            runCatching { repository.resetInterruptedExtractions() }
+            for (file in candidates) {
+                try {
+                    if (DocumentIndexer.ensureIndexed(repository, appContext, libraryDir, file)) indexed += 1
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (throwable: Throwable) {
+                    Timber.tag(TAG).w(throwable, "scan indexing failed for %s", file.name)
+                }
             }
         }
         if (candidates.isNotEmpty()) {

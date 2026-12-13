@@ -36,6 +36,28 @@ object DocumentIndexer {
         libraryDir: File,
         file: File,
         deferrable: Boolean = true,
+    ): Boolean {
+        if (!isIndexable(file)) return false
+        return DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
+            // Standalone call (reader open, download): recover work left
+            // EXTRACTING by a process that died before finishing.
+            runCatching { repository.resetInterruptedExtractions() }
+            ensureIndexed(repository, context, libraryDir, file, deferrable)
+        }
+    }
+
+    /**
+     * Indexes [file] with an already-open [repository]. A library scan creates
+     * one repository for the whole batch and resets interrupted extractions
+     * once, instead of constructing a helper (and running a global UPDATE) per
+     * file.
+     */
+    internal suspend fun ensureIndexed(
+        repository: DocumentIndexRepository,
+        context: Context,
+        libraryDir: File,
+        file: File,
+        deferrable: Boolean = true,
     ): Boolean =
         withContext(Dispatchers.IO) {
             if (!isIndexable(file)) return@withContext false
@@ -50,63 +72,60 @@ object DocumentIndexer {
                 LibraryFileAccess.relativePath(libraryDir, file)
             }.getOrNull() ?: return@withContext false
             val storage = LibraryStorageManager(context.applicationContext)
-            DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
-                val existing = runCatching { repository.findByPath(relativePath) }.getOrNull()
-                if (existing != null && existing.extractionStatus == DocumentExtractionStatus.READY) {
-                    val sidecar = storage.extractedSidecarFile(existing.documentId)
-                    if (sidecar.isFile && sidecar.length() == existing.extractedSizeBytes && sidecar.length() > 0L) {
-                        return@withContext true
-                    }
+            val existing = runCatching { repository.findByPath(relativePath) }.getOrNull()
+            if (existing != null && existing.extractionStatus == DocumentExtractionStatus.READY) {
+                val sidecar = storage.extractedSidecarFile(existing.documentId)
+                if (sidecar.isFile && sidecar.length() == existing.extractedSizeBytes && sidecar.length() > 0L) {
+                    return@withContext true
                 }
-                runCatching { repository.resetInterruptedExtractions() }
-                val document = existing ?: repository.registerDocument(file)
-                if (!repository.markExtractionStarted(document.documentId)) {
-                    // Another extraction is already running (or it just became READY).
-                    return@withContext runCatching { repository.findById(document.documentId) }
-                        .getOrNull()?.extractionStatus == DocumentExtractionStatus.READY
-                }
-                val finalSidecar = storage.extractedSidecarFile(document.documentId)
-                finalSidecar.parentFile?.mkdirs()
-                val tempSidecar = File(finalSidecar.parentFile, document.documentId + ".txt.partial")
-                tempSidecar.delete()
-                try {
-                    val extracted = DocumentExtractionManager(context.applicationContext)
-                        .extractDocument(Uri.fromFile(file), tempSidecar)
-                    extracted.exceptionOrNull()?.let { error ->
-                        repository.markExtractionFailed(
-                            document.documentId,
-                            error.message ?: "Text extraction failed.",
-                        )
-                        tempSidecar.delete()
-                        return@withContext false
-                    }
-                    if (!tempSidecar.isFile || tempSidecar.length() <= 0L) {
-                        repository.markExtractionFailed(document.documentId, "Extracted text is empty.")
-                        tempSidecar.delete()
-                        return@withContext false
-                    }
-                    if (finalSidecar.exists()) finalSidecar.delete()
-                    val moved = tempSidecar.renameTo(finalSidecar) || run {
-                        tempSidecar.copyTo(finalSidecar, overwrite = true)
-                        tempSidecar.delete()
-                        true
-                    }
-                    if (!moved) {
-                        repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
-                        return@withContext false
-                    }
-                    val ready = repository.markExtractionReady(document.documentId, finalSidecar.length())
-                    if (!ready) {
-                        repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
-                    }
-                    ready
-                } catch (e: Exception) {
-                    runCatching {
-                        repository.markExtractionFailed(document.documentId, e.message)
-                    }
+            }
+            val document = existing ?: repository.registerDocument(file)
+            if (!repository.markExtractionStarted(document.documentId)) {
+                // Another extraction is already running (or it just became READY).
+                return@withContext runCatching { repository.findById(document.documentId) }
+                    .getOrNull()?.extractionStatus == DocumentExtractionStatus.READY
+            }
+            val finalSidecar = storage.extractedSidecarFile(document.documentId)
+            finalSidecar.parentFile?.mkdirs()
+            val tempSidecar = File(finalSidecar.parentFile, document.documentId + ".txt.partial")
+            tempSidecar.delete()
+            try {
+                val extracted = DocumentExtractionManager(context.applicationContext)
+                    .extractDocument(Uri.fromFile(file), tempSidecar)
+                extracted.exceptionOrNull()?.let { error ->
+                    repository.markExtractionFailed(
+                        document.documentId,
+                        error.message ?: "Text extraction failed.",
+                    )
                     tempSidecar.delete()
-                    false
+                    return@withContext false
                 }
+                if (!tempSidecar.isFile || tempSidecar.length() <= 0L) {
+                    repository.markExtractionFailed(document.documentId, "Extracted text is empty.")
+                    tempSidecar.delete()
+                    return@withContext false
+                }
+                if (finalSidecar.exists()) finalSidecar.delete()
+                val moved = tempSidecar.renameTo(finalSidecar) || run {
+                    tempSidecar.copyTo(finalSidecar, overwrite = true)
+                    tempSidecar.delete()
+                    true
+                }
+                if (!moved) {
+                    repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
+                    return@withContext false
+                }
+                val ready = repository.markExtractionReady(document.documentId, finalSidecar.length())
+                if (!ready) {
+                    repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
+                }
+                ready
+            } catch (e: Exception) {
+                runCatching {
+                    repository.markExtractionFailed(document.documentId, e.message)
+                }
+                tempSidecar.delete()
+                false
             }
         }
 }

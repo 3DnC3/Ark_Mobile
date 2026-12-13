@@ -26,26 +26,50 @@ object PhotoBitmaps {
             path,
             BitmapFactory.Options().apply { inSampleSize = sample },
         ) ?: return null
-        val degrees = rotationDegrees(path)
-        if (degrees == 0) return sampled
-        val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(sampled, 0, 0, sampled.width, sampled.height, matrix, true)
-        if (rotated != sampled) sampled.recycle()
-        return rotated
+        val transform = exifTransform(orientationOf(path))
+        if (transform.isIdentity) return sampled
+        val matrix = Matrix().apply {
+            postRotate(transform.rotateDegrees.toFloat())
+            if (transform.flipHorizontal) postScale(-1f, 1f)
+            if (transform.flipVertical) postScale(1f, -1f)
+        }
+        val oriented = Bitmap.createBitmap(sampled, 0, 0, sampled.width, sampled.height, matrix, true)
+        if (oriented != sampled) sampled.recycle()
+        return oriented
     }
 
-    private fun rotationDegrees(path: String): Int {
-        val orientation = ExifInterface(path).getAttributeInt(
+    private fun orientationOf(path: String): Int = runCatching {
+        ExifInterface(path).getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL,
         )
-        return when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270
-            else -> 0
-        }
-    }
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+}
+
+/**
+ * The transform needed to display a decoded JPEG upright. Rotation alone is
+ * not enough: front cameras and some editors store a mirror/flip flag
+ * (selfies otherwise come out mirrored), and transpose/transverse combine a
+ * rotation with a horizontal flip. Kept platform-free so it is unit tested.
+ */
+internal data class ExifTransform(
+    val rotateDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+) {
+    val isIdentity: Boolean
+        get() = rotateDegrees == 0 && !flipHorizontal && !flipVertical
+}
+
+internal fun exifTransform(orientation: Int): ExifTransform = when (orientation) {
+    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> ExifTransform(flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_180 -> ExifTransform(rotateDegrees = 180)
+    ExifInterface.ORIENTATION_FLIP_VERTICAL -> ExifTransform(flipVertical = true)
+    ExifInterface.ORIENTATION_TRANSPOSE -> ExifTransform(rotateDegrees = 90, flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_90 -> ExifTransform(rotateDegrees = 90)
+    ExifInterface.ORIENTATION_TRANSVERSE -> ExifTransform(rotateDegrees = 270, flipHorizontal = true)
+    ExifInterface.ORIENTATION_ROTATE_270 -> ExifTransform(rotateDegrees = 270)
+    else -> ExifTransform()
 }
 
 /** On-device photo labels. The model is packaged with the app and does not use the network. */
