@@ -42,6 +42,7 @@ import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
 import com.example.arkmobile.identify.IdentifyScoring
 import com.example.arkmobile.identify.PlantDatabase
+import com.example.arkmobile.identify.PlantIntent
 import com.example.arkmobile.identify.PlantVisualSearch
 import com.example.arkmobile.identify.PlantWebDownloader
 import com.example.arkmobile.library.DownloadUi
@@ -1423,8 +1424,13 @@ class AiChatActivity : AppCompatActivity() {
         // in the library (documents, ZIMs, Bible verses/notes, map
         // metadata) and let the local model reason over them offline.
         return try {
+            // The "agent decides which tool to use" step: the plant database
+            // is only searched for plant/food/medicine questions; everything
+            // else searches the rest of the library. Identify always uses it.
+            val plantIntent = PlantIntent.isPlantQuestion(prompt)
             val hits = RagRetriever.rankForChat(
-                RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt),
+                RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
+                    .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
                 prompt,
             ).let { RagRetriever.limitPerSource(it, MAX_CHAT_HITS_PER_SOURCE) }
             // Budget retrieved context from the context-token policy so the
