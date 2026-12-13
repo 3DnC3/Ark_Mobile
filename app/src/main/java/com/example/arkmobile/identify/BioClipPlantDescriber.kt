@@ -150,6 +150,42 @@ class BioClipPlantDescriber(context: Context) {
         }
     }
 
+    /** Embeds one bitmap with the shared session; used by the visual index. */
+    internal fun embedBitmap(source: Bitmap): FloatArray? = embed(source)
+
+    /**
+     * Test-time augmentation for the query photo: averages the embeddings of
+     * centered views at 100%, 75% and 50% of the short side, then
+     * renormalizes. More robust to framing than a single center view.
+     */
+    internal fun embedMultiCrop(source: Bitmap): FloatArray? {
+        val shortest = minOf(source.width, source.height)
+        val sides = listOf(1.0f, 0.75f, 0.5f)
+            .map { (shortest * it).toInt().coerceAtLeast(1) }
+            .distinct()
+        val sum = FloatArray(IdentifyConfig.BIOCLIP_EMBEDDING_DIM)
+        var count = 0
+        for (side in sides) {
+            val x = (source.width - side) / 2
+            val y = (source.height - side) / 2
+            val crop = if (side == source.width && side == source.height) {
+                source
+            } else {
+                Bitmap.createBitmap(source, x, y, side, side)
+            }
+            val vector = try {
+                embed(crop)
+            } finally {
+                if (crop !== source) crop.recycle()
+            } ?: continue
+            if (vector.size != sum.size) continue
+            for (i in sum.indices) sum[i] += vector[i]
+            count++
+        }
+        if (count == 0) return null
+        return normalize(sum)
+    }
+
     private fun sessionFor(modelFile: File): OrtSession? {
         synchronized(cacheLock) {
             val cached = cachedSession

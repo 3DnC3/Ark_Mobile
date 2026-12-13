@@ -6,10 +6,6 @@ import com.example.arkmobile.PhotoBitmaps
 import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.library.ZimArchive
 import com.example.arkmobile.library.ZimImageParsing
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,43 +47,81 @@ object VisualMath {
         if (normA == 0.0 || normB == 0.0) return 0.0
         return dot / (sqrt(normA) * sqrt(normB))
     }
+
+    /** Genus token of an article title ("Tradescantia virginiana - Spiderwort" → "tradescantia"). */
+    fun genusOf(title: String): String =
+        title.trim().substringBefore(' ').trim().lowercase()
+
+    /**
+     * Ranks candidates by genus: the best species similarity decides where
+     * a genus places, and at most two species per genus are returned, so a
+     * correct genus with a wrong species cannot crowd out better genera.
+     */
+    fun rankByGenus(candidates: List<VisualCandidate>, topK: Int): List<VisualCandidate> {
+        if (candidates.isEmpty() || topK <= 0) return emptyList()
+        val byGenus = LinkedHashMap<String, MutableList<VisualCandidate>>()
+        for (candidate in candidates.sortedByDescending { it.similarity }) {
+            byGenus.getOrPut(genusOf(candidate.title)) { mutableListOf() } += candidate
+        }
+        val out = ArrayList<VisualCandidate>(topK)
+        for (group in byGenus.values.sortedByDescending { it.first().similarity }) {
+            for (candidate in group.take(2)) {
+                out += candidate
+                if (out.size >= topK) return out
+            }
+        }
+        return out
+    }
 }
 
 /**
  * Visual similarity search over the plant database's own photos.
  *
  * A one-time background index embeds the first displayable photo of every
- * plant article with the bundled MediaPipe MobileNetV3 embedder (10.9 MB
- * asset, Apache-2.0, no Play Services needed). The index is an append
- * stream of (articlePath, title, dim, floats) records in internal files.
- * Builds are written to `plant-image-index.bin.tmp` and renamed into place
- * only after the last record is on disk, so an interrupted build can resume
- * from its temp file without ever leaving a torn live index. Queries embed
- * the user's photo the same way and scan the index by cosine similarity —
- * sequential dot products over ~15k×1024 floats, no big RAM.
+ * plant article with the same BioCLIP 2.5 Mobile encoder the identifier
+ * uses, so article-photo and user-photo similarities live in one space.
+ * The index is an append stream of (articlePath, title, dim, floats) records
+ * in internal files. Builds are written to `plant-image-index-v2.bin.tmp`
+ * and renamed into place only after the last record is on disk, so an
+ * interrupted build can resume from its temp file without ever leaving a
+ * torn live index. Queries embed the user's photo the same way (averaged
+ * over centered crops) and scan the index by cosine similarity.
  */
 object PlantVisualSearch {
 
     private const val TAG = "ArkIdentify"
-    private const val INDEX_FILE = "plant-image-index.bin"
-    private const val DONE_MARKER = "plant-image-index.done"
-    private const val MODEL_ASSET = "mobilenet_v3_large.tflite"
+    private const val INDEX_FILE = "plant-image-index-v2.bin"
+    private const val DONE_MARKER = "plant-image-index-v2.done"
     private const val MAX_ARTICLE_BYTES = 2_000_000
     private const val MAX_IMAGE_BYTES = 2_000_000
 
-    // Single-flight build guard + one shared embedder. MediaPipe's native
-    // createFromOptions crashed (tombstone) when an identify search ran
-    // while a background build was starting its own embedder, and two
-    // concurrent builds could interleave appends into the index file.
-    // Builds are now single-flight, and build/search share one embedder
-    // whose creation and embed() calls are serialized on [embedderLock].
+    // Single-flight build guard + one shared BioCLIP embedder. Two
+    // concurrent builds could interleave appends into the index file, and
+    // the identifier and the index must use the same encoder. Builds are
+    // single-flight, and build/search share one embedder whose embed()
+    // calls are serialized on [embedderLock] inside the ONNX session.
     private val building = java.util.concurrent.atomic.AtomicBoolean(false)
     private val embedderLock = Any()
 
     @Volatile
-    private var sharedEmbedder: ImageEmbedder? = null
+    private var sharedEmbedder: BioClipPlantDescriber? = null
 
     fun indexFile(context: Context): File = File(context.applicationContext.filesDir, INDEX_FILE)
+
+    /**
+     * Deletes the pre-BioCLIP (MediaPipe MobileNet) index, its resumable temp
+     * file and marker. Vectors from two different encoders must never mix,
+     * and the stale temp file can be hundreds of MB.
+     */
+    private fun deleteLegacyIndex(context: Context) {
+        val dir = context.applicationContext.filesDir
+        listOf(
+            "plant-image-index.bin",
+            "plant-image-index.bin.tmp",
+            "plant-image-index.bin.tmp.meta",
+            "plant-image-index.done",
+        ).forEach { name -> runCatching { File(dir, name).delete() } }
+    }
 
     private fun doneMarker(context: Context): File =
         File(context.applicationContext.filesDir, DONE_MARKER)
@@ -111,6 +145,7 @@ object PlantVisualSearch {
     /** Launches a background build if the plant DB exists and the index is stale. */
     fun maybeBuildAsync(context: Context) {
         val appContext = context.applicationContext
+        deleteLegacyIndex(appContext)
         val zimFile = PlantDatabase.destination(appContext) ?: return
         if (!zimFile.isFile) return
         if (isIndexComplete(appContext, zimFile)) return
@@ -135,7 +170,7 @@ object PlantVisualSearch {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
     ): Int = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        val embedder = sharedEmbedder(appContext) ?: return@withContext 0
+        val embedder = sharedEmbedder(appContext)
         val index = indexFile(appContext)
         val buildFile = File(index.parentFile, "$INDEX_FILE.tmp")
         val buildMeta = File(index.parentFile, "$INDEX_FILE.tmp.meta")
@@ -232,11 +267,11 @@ object PlantVisualSearch {
         val appContext = context.applicationContext
         val index = indexFile(appContext)
         if (!index.isFile || index.length() == 0L) return@withContext emptyList()
-        val embedder = sharedEmbedder(appContext) ?: return@withContext emptyList()
+        val embedder = sharedEmbedder(appContext)
         run {
             val bitmap = PhotoBitmaps.decodeUpright(photoPath, 512) ?: return@withContext emptyList()
             val query = try {
-                embedBitmap(embedder, bitmap)
+                embedder.embedMultiCrop(bitmap)
             } finally {
                 bitmap.recycle()
             } ?: return@withContext emptyList()
@@ -248,7 +283,7 @@ object PlantVisualSearch {
                     scored += VisualCandidate(entry.articlePath, entry.title, similarity)
                 }
             }
-            scored.sortedByDescending { it.similarity }.take(topK)
+            VisualMath.rankByGenus(scored, topK)
         }
     }
 
@@ -269,7 +304,7 @@ object PlantVisualSearch {
 
     private fun embedArticleImage(
         context: Context,
-        embedder: ImageEmbedder,
+        embedder: BioClipPlantDescriber,
         archive: ZimArchive,
         articlePath: String,
     ): Pair<String, FloatArray>? {
@@ -282,7 +317,7 @@ object PlantVisualSearch {
             if (!ZimImageParsing.isDisplayableImageMime(image.mime)) continue
             val bitmap = BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size) ?: continue
             val vector = try {
-                embedBitmap(embedder, bitmap)
+                embedder.embedBitmap(bitmap)
             } finally {
                 bitmap.recycle()
             }
@@ -291,43 +326,14 @@ object PlantVisualSearch {
         return null
     }
 
-    /** The one process-wide embedder (created once, under lock; never
-     *  closed — build and search share it for the process lifetime). */
-    private fun sharedEmbedder(context: Context): ImageEmbedder? {
+    /** The one process-wide BioCLIP embedder (created once, never closed). */
+    private fun sharedEmbedder(context: Context): BioClipPlantDescriber {
         sharedEmbedder?.let { return it }
         return synchronized(embedderLock) {
-            sharedEmbedder ?: createEmbedder(context).also { sharedEmbedder = it }
+            sharedEmbedder ?: BioClipPlantDescriber(context.applicationContext)
+                .also { sharedEmbedder = it }
         }
     }
-
-    private fun createEmbedder(context: Context): ImageEmbedder? = runCatching {
-        val baseOptions = BaseOptions.builder()
-            .setModelAssetPath(MODEL_ASSET)
-            .build()
-        val options = ImageEmbedder.ImageEmbedderOptions.builder()
-            .setBaseOptions(baseOptions)
-            .setRunningMode(RunningMode.IMAGE)
-            .setL2Normalize(true)
-            .setQuantize(false)
-            .build()
-        ImageEmbedder.createFromOptions(context, options)
-    }.getOrElse { error ->
-        Timber.tag(TAG).w(error, "image embedder unavailable")
-        IdentifyLog.write(context, "embedder unavailable ${error.javaClass.simpleName}: ${error.message}")
-        null
-    }
-
-    private fun embedBitmap(embedder: ImageEmbedder, bitmap: android.graphics.Bitmap): FloatArray? =
-        runCatching {
-            // Serialize native embed() calls on the shared instance so a
-            // background build and a user search never enter MediaPipe
-            // concurrently.
-            synchronized(embedderLock) {
-                val image = BitmapImageBuilder(bitmap).build()
-                val result = embedder.embed(image)
-                result.embeddingResult().embeddings().firstOrNull()?.floatEmbedding()
-            }
-        }.getOrNull()
 
     private fun readIndexPaths(index: File): Pair<MutableSet<String>, Long> {
         val paths = mutableSetOf<String>()

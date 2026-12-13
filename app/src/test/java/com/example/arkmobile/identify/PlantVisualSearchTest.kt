@@ -78,6 +78,31 @@ class PlantVisualSearchTest {
     }
 
     @Test
+    fun rankByGenusPrefersBestGenusAndCapsSpeciesPerGenus() {
+        val candidates = listOf(
+            VisualCandidate("a", "Tradescantia virginiana", 0.61),
+            VisualCandidate("b", "Tradescantia spathacea", 0.60),
+            VisualCandidate("c", "Tradescantia pallida", 0.59),
+            VisualCandidate("d", "Phaenocoma prolifera", 0.58),
+            VisualCandidate("e", "Phaenocoma ciliata", 0.57),
+        )
+        val ranked = VisualMath.rankByGenus(candidates, topK = 3)
+        assertEquals(
+            listOf("Tradescantia virginiana", "Tradescantia spathacea", "Phaenocoma prolifera"),
+            ranked.map { it.title },
+        )
+        assertEquals("tradescantia", VisualMath.genusOf(ranked.first().title))
+    }
+
+    @Test
+    fun rankByGenusRejectsEmptyInput() {
+        assertTrue(VisualMath.rankByGenus(emptyList(), topK = 5).isEmpty())
+        assertTrue(
+            VisualMath.rankByGenus(listOf(VisualCandidate("a", "Dandelion", 0.9)), topK = 0).isEmpty(),
+        )
+    }
+
+    @Test
     fun readEntriesReportsByteOffsetOfLastCompleteRecord() {
         val good = java.io.ByteArrayOutputStream()
         DataOutputStream(good).use { out ->

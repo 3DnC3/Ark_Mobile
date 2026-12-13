@@ -143,6 +143,10 @@ object PlantDatabase {
             return@withContext false
         }
         Timber.tag(TAG).i("plant database imported from local copy (%s bytes)", total)
+        // Derived data: start the visual index right after the database
+        // lands so the first identify query already has plant-photo
+        // candidates instead of waiting for a manual trigger.
+        PlantVisualSearch.maybeBuildAsync(appContext)
         true
     }
 

@@ -67,7 +67,6 @@ dependencies {
     implementation(libs.litertlm.android)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mlkit.image.labeling)
-    implementation(libs.mediapipe.tasks.vision)
     implementation(libs.onnxruntime.android)
     implementation(platform(libs.meshtastic.sdk.bom))
     implementation(libs.meshtastic.sdk.core)
