@@ -1426,7 +1426,7 @@ class AiChatActivity : AppCompatActivity() {
             val hits = RagRetriever.rankForChat(
                 RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt),
                 prompt,
-            )
+            ).let { RagRetriever.limitPerSource(it, MAX_CHAT_HITS_PER_SOURCE) }
             // Budget retrieved context from the context-token policy so the
             // RAG block, history and answer fit the KV window together.
             val (builtPrompt, _) = RagRetriever.buildPrompt(
@@ -1603,6 +1603,8 @@ class AiChatActivity : AppCompatActivity() {
         private const val MAX_HISTORY_MESSAGES = 200
         private const val MAX_HISTORY_TEXT_CHARS = 20_000
         private const val MAX_HISTORY_FILE_CHARS = 1_000_000
+        // General chat keeps a broad source mix: no archive may fill the prompt.
+        private const val MAX_CHAT_HITS_PER_SOURCE = 4
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"

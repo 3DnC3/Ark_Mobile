@@ -39,6 +39,21 @@ class RagPromptTest {
     }
 
     @Test
+    fun limitPerSourceKeepsTheSourceMixBroad() {
+        val hits = listOf(
+            RagHit("plant.zim · A", "A", "", 10.0),
+            RagHit("plant.zim · B", "B", "", 9.0),
+            RagHit("plant.zim · C", "C", "", 8.0),
+            RagHit("wiki.zim · Water", "Water", "", 7.0),
+        )
+        val limited = RagRetriever.limitPerSource(hits, perSource = 2)
+        assertEquals(
+            listOf("plant.zim · A", "plant.zim · B", "wiki.zim · Water"),
+            limited.map { it.source },
+        )
+    }
+
+    @Test
     fun noHitsPassesQuestionThrough() {
         val (prompt, label) = RagRetriever.buildPrompt("hello", emptyList())
         assertEquals("hello", prompt)

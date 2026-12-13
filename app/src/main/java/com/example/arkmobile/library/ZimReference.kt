@@ -160,7 +160,7 @@ object ZimReference {
                     if (found.size >= limit || searches >= MAX_SEARCHES) break
                     searches += 1
                     val hits = try {
-                        archive.search(query, 8)
+                        archive.search(query, 32)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

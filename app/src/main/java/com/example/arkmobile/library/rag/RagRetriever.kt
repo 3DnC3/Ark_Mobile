@@ -150,6 +150,26 @@ object RagRetriever {
     }
 
     /**
+     * Keeps at most [perSource] hits per archive (the source prefix before
+     * " · "), preserving order. For general chat this stops one huge archive
+     * from filling the whole prompt with its own passages.
+     */
+    fun limitPerSource(hits: List<RagHit>, perSource: Int): List<RagHit> {
+        if (perSource <= 0) return hits
+        val counts = HashMap<String, Int>()
+        return hits.filter { hit ->
+            val key = hit.source.substringBefore(" · ")
+            val seen = counts[key] ?: 0
+            if (seen >= perSource) {
+                false
+            } else {
+                counts[key] = seen + 1
+                true
+            }
+        }
+    }
+
+    /**
      * Full text of the page a hit came from, for the structured
      * "From the sources" finish of a chat answer. ZIM hits carry only a
      * capped snippet in [RagHit.text], so the whole article is re-read
