@@ -604,9 +604,10 @@ class DownloadCenterActivity : AppCompatActivity() {
             resolved?.resolvedFileName ?: card.entry.fileName,
             card.reason,
         ).joinToString("\n")
-        val selectable = card.state == WikipediaTierState.AVAILABLE ||
-            card.state == WikipediaTierState.UPDATE_AVAILABLE ||
-            card.state == WikipediaTierState.FAILED
+        // The curated list is trusted: a row is selectable as soon as it is
+        // shown, even while the background size/SHA check is still running.
+        val selectable = card.state != WikipediaTierState.ALREADY_INSTALLED &&
+            card.state != WikipediaTierState.DOWNLOADING
         val stateLabel = getString(wikiStateLabelRes(card.state)).replace("%%", "%")
         state.text = if (selectedCurated == card.entry && selectable) {
             "$stateLabel · ${getString(R.string.wiki_state_selected)}"
@@ -1884,25 +1885,29 @@ class DownloadCenterActivity : AppCompatActivity() {
                 setStatus("Nothing selected.", failed = true, succeeded = false)
                 return
             }
+            // The list is assumed accurate: download even if the background
+            // size/SHA check has not resolved this row yet. The service does
+            // the final HEAD, size and libzim validation.
             val resolved = curatedResolved.firstOrNull { it.entry == curatedEntry }
-            if (resolved == null) {
-                setStatus(getString(R.string.wiki_state_not_in_catalog), failed = true, succeeded = false)
-                return
-            }
-            // Same pre-download checking as tiers: fresh reserve re-check
-            // now; HEAD size, SHA-256 and libzim validation in the service.
+            val fileName = resolved?.resolvedFileName ?: curatedEntry.fileName
+            val url = resolved?.resolvedUrl ?: curatedEntry.url
+            val sizeBytes = resolved?.sizeBytes ?: 0L
+            val sha256Url = resolved?.sha256Url.orEmpty()
+            // Same pre-download checking as tiers when the size is known:
+            // fresh reserve re-check now; HEAD size, SHA-256 and libzim
+            // validation in the service.
             val capacity = StorageCapacity.forDirectory(storage.libraryDir)
             val requiredNow = StorageCapacity.requiredNow(
-                resolved.sizeBytes,
-                partialBytesForTierFile(resolved.resolvedFileName),
+                sizeBytes,
+                partialBytesForTierFile(fileName),
             )
-            if (resolved.sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
+            if (sizeBytes > 0L && (capacity == null || !capacity.canFit(requiredNow))) {
                 renderCuratedCatalog()
                 setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
                 return
             }
             val category = selectedCategory()
-            if (LibraryPaths.place(storage.libraryDir, category, resolved.resolvedFileName, "zim") == null) {
+            if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
                 setStatus("That file name cannot be saved.", failed = true, succeeded = false)
                 return
             }
@@ -1913,21 +1918,21 @@ class DownloadCenterActivity : AppCompatActivity() {
                 WikipediaDownloadQueue.Record(
                     tierKey = "curated:${curatedEntry.prefix}",
                     catalogId = curatedEntry.prefix.removeSuffix("_"),
-                    fileName = resolved.resolvedFileName,
-                    url = resolved.resolvedUrl,
-                    expectedBytes = resolved.sizeBytes,
-                    sha256Url = resolved.sha256Url,
+                    fileName = fileName,
+                    url = url,
+                    expectedBytes = sizeBytes,
+                    sha256Url = sha256Url,
                 ),
             )
             LibraryDownloadService.start(
                 context = this,
                 identifier = curatedEntry.prefix.removeSuffix("_"),
-                fileName = resolved.resolvedFileName,
+                fileName = fileName,
                 extension = "zim",
                 category = category,
-                url = resolved.resolvedUrl,
-                expectedBytes = resolved.sizeBytes,
-                sha256Url = resolved.sha256Url,
+                url = url,
+                expectedBytes = sizeBytes,
+                sha256Url = sha256Url,
                 queueTier = "curated:${curatedEntry.prefix}",
                 replacePrefix = curatedEntry.prefix,
                 validateZim = true,
