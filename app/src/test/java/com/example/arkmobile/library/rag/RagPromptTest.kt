@@ -54,6 +54,16 @@ class RagPromptTest {
     }
 
     @Test
+    fun bestEffortRelevantDropsSingleWordMatches() {
+        val hits = listOf(
+            RagHit("plant.zim · Bauhinia", "Bauhinia", "A blood purifier used for fevers.", 10.0),
+            RagHit("wiki.zim · Purified water", "Purified water", "Water purification methods.", 5.0),
+        )
+        val kept = RagRetriever.bestEffortRelevant(hits, "how do I purify water")
+        assertEquals(listOf("wiki.zim · Purified water"), kept.map { it.source })
+    }
+
+    @Test
     fun noHitsPassesQuestionThrough() {
         val (prompt, label) = RagRetriever.buildPrompt("hello", emptyList())
         assertEquals("hello", prompt)

@@ -641,9 +641,11 @@ class LocalAiManager(context: Context) {
     private fun conversationConfig(): ConversationConfig {
         return ConversationConfig(
             systemInstruction = Contents.of(
-                "Answer the user's question directly and truthfully. Retrieved library sources may " +
-                    "be unrelated to the question: use only what is relevant, and never force plant, " +
-                    "edible or medicinal categories unless the question is about plants, food or medicine.",
+                "Answer the user's question directly and truthfully. Give the single best answer, " +
+                    "not a catalogue: do not enumerate every possibility or add unrelated material. " +
+                    "Retrieved library sources may be unrelated to the question: use only what is " +
+                    "relevant, and never force plant, edible or medicinal categories unless the " +
+                    "question is about plants, food or medicine.",
             ),
             thinkingConfig = ThinkingConfig(
                 enableThinking = false,

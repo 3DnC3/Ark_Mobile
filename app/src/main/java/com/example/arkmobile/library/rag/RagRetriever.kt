@@ -150,6 +150,32 @@ object RagRetriever {
     }
 
     /**
+     * Keeps passages that cover at least [min(2, terms)] of the question's
+     * distinct terms, so a single shared word ("purify" in a plant article)
+     * cannot pull in an unrelated source. Falls back to [hits] when nothing
+     * qualifies, so a question is never left without any sources.
+     */
+    fun bestEffortRelevant(hits: List<RagHit>, question: String): List<RagHit> {
+        val terms = termsOf(question)
+        if (terms.size < 2) return hits
+        val required = minOf(2, terms.size)
+        fun matched(hit: RagHit): Int {
+            val haystack = "${hit.source} ${hit.locator} ${hit.text}".lowercase()
+            return terms.count { term -> haystack.contains(termPrefix(term)) }
+        }
+        val filtered = hits.filter { matched(it) >= required }
+        return filtered.ifEmpty { hits }
+    }
+
+    /**
+     * Prefix compared instead of the whole word so "purify" also matches
+     * "purifier"/"purification"; five characters is enough to keep distinct
+     * English words apart in this corpus.
+     */
+    private fun termPrefix(term: String): String =
+        if (term.length >= 5) term.take(5) else term
+
+    /**
      * Keeps at most [perSource] hits per archive (the source prefix before
      * " · "), preserving order. For general chat this stops one huge archive
      * from filling the whole prompt with its own passages.

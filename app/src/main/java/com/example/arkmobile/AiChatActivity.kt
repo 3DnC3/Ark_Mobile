@@ -1429,8 +1429,11 @@ class AiChatActivity : AppCompatActivity() {
             // else searches the rest of the library. Identify always uses it.
             val plantIntent = PlantIntent.isPlantQuestion(prompt)
             val hits = RagRetriever.rankForChat(
-                RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
-                    .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
+                RagRetriever.bestEffortRelevant(
+                    RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
+                        .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
+                    prompt,
+                ),
                 prompt,
             ).let { RagRetriever.limitPerSource(it, MAX_CHAT_HITS_PER_SOURCE) }
             // Budget retrieved context from the context-token policy so the

@@ -304,6 +304,7 @@ object IdentifyScoring {
         val terms = distinctiveTerms(promptTerms)
             .filter { it.lowercase() !in QUESTION_FILLER }
         if (terms.isEmpty()) return emptyList()
+        val required = minOf(2, terms.size)
         return sentencesOf(pageText)
             .filter { sentence ->
                 val lower = sentence.lowercase()
@@ -313,7 +314,7 @@ object IdentifyScoring {
             .mapNotNull { sentence ->
                 val lower = sentence.lowercase()
                 val score = terms.count { it in lower }
-                if (score > 0) sentence to score else null
+                if (score >= required) sentence to score else null
             }
             .sortedByDescending { it.second }
             .take(cap)
