@@ -44,7 +44,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         FIELD_MANUAL_VAULT,
     }
 
-    private var currentMode = ProviderMode.INTERNET_ARCHIVE
+    private var currentMode = ProviderMode.KIWIX_CATALOG
     private var redFilterActive = false
 
     // Internet Archive state
@@ -282,9 +282,9 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun setupProviderSpinner() {
         val providers = listOf(
-            getString(R.string.download_provider_archive),
             getString(R.string.download_provider_kiwix),
             getString(R.string.download_provider_vault),
+            getString(R.string.download_provider_archive),
         )
         val adapter = ArrayAdapter(this, R.layout.item_category_spinner, R.id.tv_category_name, providers)
         adapter.setDropDownViewResource(R.layout.item_category_dropdown)
@@ -293,8 +293,8 @@ class DownloadCenterActivity : AppCompatActivity() {
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 val newMode = when (position) {
-                    1 -> ProviderMode.KIWIX_CATALOG
-                    2 -> ProviderMode.FIELD_MANUAL_VAULT
+                    0 -> ProviderMode.KIWIX_CATALOG
+                    1 -> ProviderMode.FIELD_MANUAL_VAULT
                     else -> ProviderMode.INTERNET_ARCHIVE
                 }
                 if (newMode != currentMode) {
