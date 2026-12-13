@@ -62,6 +62,18 @@ object IdentifyScoring {
     }
 
     /**
+     * True when the hit's source/locator mentions [taxon]'s genus as a whole
+     * word. A shared epithet alone ("Phaenocoma prolifera" vs "Ampelopteris
+     * prolifera") must never establish a species.
+     */
+    fun taxonomicMatch(hit: RagHit, taxon: String): Boolean {
+        val genus = taxon.lowercase().trim().substringBefore(' ')
+        if (genus.isBlank()) return true
+        val haystack = "${hit.source} ${hit.locator}".lowercase()
+        return Regex("\\b${Regex.escape(genus)}\\b").containsMatchIn(haystack)
+    }
+
+    /**
      * Distinctive name/imprint tokens worth matching: the tentative name
      * plus alphanumeric codes (e.g. a pill imprint) from the markings.
      */
@@ -381,6 +393,23 @@ class IdentifyUseCase(context: Context) {
     private val labelDescriber = LabelFallbackDescriber()
     private val photoLabeler = PhotoLabeler()
 
+    /**
+     * Outcome of the photo-description chain. BioCLIP names are kept even
+     * when the acceptance gate rejects them so retrieval can still search
+     * them taxonomically instead of dropping the only plant evidence.
+     */
+    private data class PhotoDescription(
+        val description: VisionDescription?,
+        val bioClipCandidates: List<BioClipCandidate>,
+    )
+
+    /** One deepening round: query, the name it may establish, and the taxon a hit must mention. */
+    private data class FollowUp(
+        val query: String,
+        val candidateName: String?,
+        val requiredTaxon: String? = null,
+    )
+
     suspend fun identifyPhoto(photoPath: String): IdentifyResult {
         // Visual similarity against the plant database's own photos narrows
         // candidates independently of the vision model's naming. The index
@@ -399,9 +428,9 @@ class IdentifyUseCase(context: Context) {
                 "visual candidates=" + visualCandidates.joinToString { "${it.title}@${"%.2f".format(it.similarity)}" },
             )
         }
-        val description = describePhoto(photoPath, visualCandidates)
-        val query = description?.searchText().orEmpty()
-        return searchAndRender(query, description, visualCandidates)
+        val described = describePhoto(photoPath, visualCandidates)
+        val query = described.description?.searchText().orEmpty()
+        return searchAndRender(query, described.description, visualCandidates, described.bioClipCandidates)
     }
 
     suspend fun identifyWithText(text: String): IdentifyResult {
@@ -430,7 +459,7 @@ class IdentifyUseCase(context: Context) {
     private suspend fun describePhoto(
         photoPath: String,
         visualCandidates: List<VisualCandidate>,
-    ): VisionDescription? {
+    ): PhotoDescription {
         val bioCandidates = try {
             // Staged budget: the visual stage is bounded separately from the
             // vision-LLM fallback so a slow ONNX load cannot eat the whole
@@ -465,11 +494,14 @@ class IdentifyUseCase(context: Context) {
                     labels.joinToString { "${it.name}@${"%.2f".format(it.confidence)}" },
             )
             if (accepted) {
-                return VisionDescription(
-                    kind = SubjectKind.PLANT,
-                    name = bioCandidates[0].label,
-                    source = DescriberSource.BIOCLIP,
-                    alternates = bioCandidates.drop(1).map { it.label },
+                return PhotoDescription(
+                    description = VisionDescription(
+                        kind = SubjectKind.PLANT,
+                        name = bioCandidates[0].label,
+                        source = DescriberSource.BIOCLIP,
+                        alternates = bioCandidates.drop(1).map { it.label },
+                    ),
+                    bioClipCandidates = bioCandidates,
                 )
             }
         }
@@ -482,7 +514,7 @@ class IdentifyUseCase(context: Context) {
         } catch (_: Exception) {
             null
         }
-        if (labels != null && !labels.isBlank()) return labels
+        if (labels != null && !labels.isBlank()) return PhotoDescription(labels, bioCandidates)
         // Expensive fallback only when the cheap evidence was inconclusive.
         val vision = try {
             visionDescriber.describe(photoPath)
@@ -491,18 +523,20 @@ class IdentifyUseCase(context: Context) {
         } catch (_: Exception) {
             null
         }
-        return vision ?: labels
+        return PhotoDescription(vision ?: labels, bioCandidates)
     }
 
     private suspend fun searchAndRender(
         query: String,
         description: VisionDescription?,
         visualCandidates: List<VisualCandidate> = emptyList(),
+        bioClipCandidates: List<BioClipCandidate> = emptyList(),
     ): IdentifyResult {
         suspend fun evaluate(
             roundQuery: String,
             roundDescription: VisionDescription?,
             requireNameForHigh: Boolean,
+            requiredTaxon: String? = null,
         ): Triple<ConfidenceTier, List<ScoredHit>, List<String>> {
             val roundTerms = RagRetriever.termsOf(roundQuery)
             val roundHits = if (roundTerms.isEmpty()) {
@@ -514,6 +548,7 @@ class IdentifyUseCase(context: Context) {
             }
             val roundScored = roundHits
                 .map { ScoredHit(it, IdentifyScoring.coverageOf(it, roundTerms)) }
+                .filter { requiredTaxon == null || IdentifyScoring.taxonomicMatch(it.hit, requiredTaxon) }
                 .sortedByDescending { it.coverage }
             val roundTier = IdentifyScoring.tierFor(
                 roundTerms, roundScored, roundDescription, requireNameForHigh,
@@ -521,7 +556,13 @@ class IdentifyUseCase(context: Context) {
             return Triple(roundTier, roundScored, roundTerms)
         }
 
-        var (tier, scored, terms) = evaluate(query, description, requireNameForHigh = false)
+        // A BioCLIP name is matched taxonomically even in the first round:
+        // otherwise "Phaenocoma prolifera" accepts "Ampelopteris prolifera"
+        // on the shared epithet alone.
+        val initialTaxon = description?.takeIf { it.source == DescriberSource.BIOCLIP }?.name
+        var (tier, scored, terms) = evaluate(
+            query, description, requireNameForHigh = false, requiredTaxon = initialTaxon,
+        )
         // The description whose candidate name produced the best tier so
         // far; deepening rounds replace its name when they improve the
         // tier, so the rendered "Identification:" follows the winner
@@ -546,12 +587,30 @@ class IdentifyUseCase(context: Context) {
             val bioFollowUps = description?.alternates.orEmpty().map { alternate ->
                 alternate to alternate
             }
-            val followUps = (visualFollowUps + bioFollowUps + IdentifyScoring.followUpQueries(
-                description,
-                scored.firstOrNull()?.hit?.source,
-                query,
-            )).distinctBy { it.first.lowercase() }
-            for ((followQuery, candidateName) in followUps) {
+            // BioCLIP names are searched even when the acceptance gate said
+            // no: each becomes a strict taxonomic round (full binomial, then
+            // genus) so a shared epithet can never establish a species.
+            val taxonomicFollowUps = bioClipCandidates.take(5).flatMap { candidate ->
+                val binomial = candidate.label.trim()
+                val genus = binomial.substringBefore(' ')
+                listOf(
+                    FollowUp(binomial, binomial, requiredTaxon = binomial),
+                    FollowUp("$genus sp.", "$genus sp.", requiredTaxon = genus),
+                )
+            }
+            val followUps = (
+                visualFollowUps.map { FollowUp(it.first, it.second) } +
+                    bioFollowUps.map { FollowUp(it.first, it.second, requiredTaxon = it.second) } +
+                    taxonomicFollowUps +
+                    IdentifyScoring.followUpQueries(
+                        description,
+                        scored.firstOrNull()?.hit?.source,
+                        query,
+                    ).map { FollowUp(it.first, it.second) }
+                ).distinctBy { it.query.lowercase() }
+            for (followUp in followUps) {
+                val followQuery = followUp.query
+                val candidateName = followUp.candidateName
                 val roundDescription = if (
                     candidateName.isNullOrBlank() || candidateName == description?.name
                 ) {
@@ -561,6 +620,7 @@ class IdentifyUseCase(context: Context) {
                 }
                 val (roundTier, roundScored, roundTerms) = evaluate(
                     followQuery, roundDescription, requireNameForHigh = true,
+                    requiredTaxon = followUp.requiredTaxon,
                 )
                 IdentifyLog.write(
                     appContext,
@@ -591,6 +651,10 @@ class IdentifyUseCase(context: Context) {
                 IdentifyLog.write(appContext, "visual corroboration -> HIGH (${visualTop.title} @${visualTop.similarity})")
             }
         }
+        // Nothing matched even the BioCLIP genus: say so instead of showing
+        // an unrelated species that merely shares a word.
+        val notInLibrary = bioClipCandidates.firstOrNull()?.label
+            ?.takeIf { tier == ConfidenceTier.LOW }
         val hitsSummary = scored.take(3)
             .joinToString { "${it.hit.source}@${"%.2f".format(it.coverage)}" }
         IdentifyLog.write(
@@ -625,7 +689,7 @@ class IdentifyUseCase(context: Context) {
             description = bestDescription,
             hits = scored,
             queryTerms = terms,
-            message = render(tier, bestDescription, shown, analyzed),
+            message = render(tier, bestDescription, shown, analyzed, notInLibrary),
             links = links,
             imagePath = shown.firstOrNull { it.hit.imagePath != null }?.hit?.imagePath,
             imageLink = shown.firstOrNull { it.hit.imagePath != null }?.hit?.let { hit ->
@@ -641,6 +705,7 @@ class IdentifyUseCase(context: Context) {
         description: VisionDescription?,
         shown: List<ScoredHit>,
         analyzed: IdentifyScoring.AnalyzedInfo,
+        notInLibrary: String? = null,
     ): String {
         val lines = mutableListOf<String>()
 
@@ -665,6 +730,10 @@ class IdentifyUseCase(context: Context) {
             }
             ConfidenceTier.LOW -> {
                 lines += LibraryIdentifySearch.COULD_NOT_IDENTIFY
+                if (notInLibrary != null) {
+                    lines += ""
+                    lines += "Closest on-device guess: $notInLibrary. I could not find this species in your library."
+                }
                 lines += ""
                 lines += "Tip: send a clearer close-up photo, or add color, size, location, markings, or a name you suspect, and I will search again."
             }
