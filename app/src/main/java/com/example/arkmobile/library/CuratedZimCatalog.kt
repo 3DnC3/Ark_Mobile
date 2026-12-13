@@ -158,6 +158,12 @@ object CuratedZimCatalog {
         downloadStateForFile: (String) -> WikipediaTierState?,
     ): CuratedCard {
         if (resolved == null) {
+            // A file downloaded in the past is already on disk: show it as
+            // installed even before the catalog curation resolves this entry.
+            val installed = installedFor(entry.prefix, installedFileNames)
+            if (installed != null) {
+                return CuratedCard(entry, null, WikipediaTierState.ALREADY_INSTALLED, 0L, "Installed.")
+            }
             return CuratedCard(entry, null, WikipediaTierState.NOT_IN_CATALOG, 0L, "Not available on the server right now.")
         }
         val downloadState = downloadStateForFile(resolved.resolvedFileName)
