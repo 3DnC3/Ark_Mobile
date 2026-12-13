@@ -88,6 +88,7 @@ class AiChatActivity : AppCompatActivity() {
      * cancelled in onDestroy so the final write can complete.
      */
     private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private var historyLoadJob: Job? = null
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -170,7 +171,19 @@ class AiChatActivity : AppCompatActivity() {
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
 
         setupUI()
-        lifecycleScope.launch { loadChatHistoryAsync() }
+        // Load history before any photo identification starts: identification
+        // results update adapter indices that a later history insert would shift.
+        lifecycleScope.launch {
+            loadChatHistoryNow()
+            if (savedInstanceState == null) {
+                val photoPath = intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)
+                if (!photoPath.isNullOrBlank()) {
+                    sendIdentification(photoPath)
+                } else if (identifyMode) {
+                    launchIdentifyCamera()
+                }
+            }
+        }
         lifecycleScope.launch {
             localAiManager.statuses.collect { status ->
                 if (!isDestroyed) showModelStatus(status)
@@ -187,14 +200,6 @@ class AiChatActivity : AppCompatActivity() {
         }
         updateNetworkIndicator()
         applyThemeColors()
-        if (savedInstanceState == null) {
-            val photoPath = intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)
-            if (!photoPath.isNullOrBlank()) {
-                sendIdentification(photoPath)
-            } else if (identifyMode) {
-                launchIdentifyCamera()
-            }
-        }
     }
 
     override fun onPause() {
@@ -202,33 +207,45 @@ class AiChatActivity : AppCompatActivity() {
         saveChatHistory()
     }
 
-    private fun chatHistoryFile(): File = File(filesDir, "chat/history.json")
+    private fun chatHistoryFile(): File =
+        File(filesDir, if (identifyMode) "chat/identify-history.json" else "chat/history.json")
 
     /**
      * Reads and parses the history off the main thread, then applies it to
      * the adapter. [parseChatHistory] also stats every referenced image.
      */
-    private suspend fun loadChatHistoryAsync() {
-        val parsed = withContext(Dispatchers.IO) {
-            val file = chatHistoryFile()
-            if (!file.isFile) return@withContext emptyList<ChatMessage>()
-            runCatching { parseChatHistory(file) }.getOrElse { error ->
-                // Keep the damaged file instead of letting the next onPause save
-                // overwrite it, then continue with an empty in-memory history.
-                Timber.w(error, "Chat history could not be parsed; quarantining %s", file)
-                val quarantine = File(file.parentFile, "history.json.bad")
-                runCatching {
-                    quarantine.delete()
-                    if (!file.renameTo(quarantine)) file.copyTo(quarantine, overwrite = true)
-                }
-                emptyList()
-            }
-        }
-        if (isDestroyed || parsed.isEmpty()) return
-        messages.clear()
-        messages.addAll(parsed.takeLast(MAX_HISTORY_MESSAGES))
+    private fun loadChatHistoryAsync() {
+        historyLoadJob?.cancel()
+        historyLoadJob = lifecycleScope.launch { loadChatHistoryNow() }
+    }
+
+    private suspend fun loadChatHistoryNow() {
+        // Resolve the mode-specific file on the caller thread: identifyMode
+        // may change before the IO read runs.
+        val file = chatHistoryFile()
+        val modeAtStart = identifyMode
+        val parsed = withContext(Dispatchers.IO) { readChatHistory(file) }
+        if (isDestroyed || modeAtStart != identifyMode || parsed.isEmpty()) return
+        // Insert in front: a photo identification may already have added
+        // messages before the disk read finished.
+        messages.addAll(0, parsed)
         chatAdapter.notifyDataSetChanged()
         findViewById<RecyclerView>(R.id.rv_chat_messages)?.scrollToPosition(messages.lastIndex)
+    }
+
+    private fun readChatHistory(file: File): List<ChatMessage> {
+        if (!file.isFile) return emptyList()
+        return runCatching { parseChatHistory(file) }.getOrElse { error ->
+            // Keep the damaged file instead of letting the next onPause save
+            // overwrite it, then continue with an empty in-memory history.
+            Timber.w(error, "Chat history could not be parsed; quarantining %s", file)
+            val quarantine = File(file.parentFile, "${file.name}.bad")
+            runCatching {
+                quarantine.delete()
+                if (!file.renameTo(quarantine)) file.copyTo(quarantine, overwrite = true)
+            }
+            emptyList()
+        }.takeLast(MAX_HISTORY_MESSAGES)
     }
 
     private fun parseChatHistory(file: File): List<ChatMessage> {
@@ -306,13 +323,16 @@ class AiChatActivity : AppCompatActivity() {
             )
         }
         snapshot.reverse()
+        // Resolve the mode-specific path on the caller thread: identifyMode
+        // can change before the queued IO write runs.
+        val file = chatHistoryFile()
         if (snapshot.isEmpty()) {
             // Nothing to persist (e.g. after Clear chat): remove any older
             // history file so the cleared state survives an app restart.
             historyScope.launch {
                 runCatching {
-                    chatHistoryFile().delete()
-                    File(filesDir, "chat/history.json.tmp").delete()
+                    file.delete()
+                    File(file.parentFile, "${file.name}.tmp").delete()
                 }
             }
             return
@@ -323,7 +343,6 @@ class AiChatActivity : AppCompatActivity() {
         // Activity.
         historyScope.launch {
             runCatching {
-                val file = chatHistoryFile()
                 file.parentFile?.mkdirs()
                 val array = JSONArray()
                 for (message in snapshot) {
@@ -354,7 +373,7 @@ class AiChatActivity : AppCompatActivity() {
                             ),
                     )
                 }
-                val temp = File(file.parentFile, "history.json.tmp")
+                val temp = File(file.parentFile, "${file.name}.tmp")
                 temp.writeText(JSONObject().put("messages", array).toString(), Charsets.UTF_8)
                 if (!temp.renameTo(file)) {
                     temp.copyTo(file, overwrite = true)
@@ -520,10 +539,11 @@ class AiChatActivity : AppCompatActivity() {
                         chatAdapter.notifyItemRangeRemoved(0, oldSize)
                         // Delete the persisted history too, or the cleared
                         // chat reappears on the next app start.
+                        val historyFile = chatHistoryFile()
                         historyScope.launch {
                             runCatching {
-                                chatHistoryFile().delete()
-                                File(filesDir, "chat/history.json.tmp").delete()
+                                historyFile.delete()
+                                File(historyFile.parentFile, "${historyFile.name}.tmp").delete()
                             }
                         }
                         Toast.makeText(this, getString(R.string.ai_menu_chat_cleared), Toast.LENGTH_SHORT).show()
@@ -538,6 +558,13 @@ class AiChatActivity : AppCompatActivity() {
 
     private fun switchMode(newIdentifyMode: Boolean) {
         if (generating) return
+        if (newIdentifyMode == identifyMode) return
+        // Each mode keeps its own transcript: plant identifications must not
+        // leak into the general chat (and vice versa). Save the current one
+        // before the flag flips, then load the other.
+        saveChatHistory()
+        messages.clear()
+        chatAdapter.notifyDataSetChanged()
         identifyMode = newIdentifyMode
         val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
         val etInput = findViewById<EditText>(R.id.et_prompt_input)
@@ -555,6 +582,7 @@ class AiChatActivity : AppCompatActivity() {
         // or the engine is already loading/loaded.
         if (!identifyMode) localAiManager.start()
         refreshPlantDatabaseRow()
+        loadChatHistoryAsync()
     }
 
     private fun toggleModelCardExpansion(forceExpand: Boolean? = null) {
