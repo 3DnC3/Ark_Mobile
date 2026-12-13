@@ -547,14 +547,9 @@ class DownloadCenterActivity : AppCompatActivity() {
             )
         }
         curatedCards = cards
-        if (selectedCurated != null && cards.firstOrNull { it.entry == selectedCurated }
-                ?.state !in listOf(
-                    WikipediaTierState.AVAILABLE,
-                    WikipediaTierState.UPDATE_AVAILABLE,
-                    WikipediaTierState.FAILED,
-                    WikipediaTierState.DOWNLOADING,
-                )
-        ) {
+        // Keep the selection while the list is still curating; clear it only
+        // when the entry disappeared from the catalog.
+        if (selectedCurated != null && cards.none { it.entry == selectedCurated }) {
             selectedCurated = null
         }
         rows.removeAllViews()
