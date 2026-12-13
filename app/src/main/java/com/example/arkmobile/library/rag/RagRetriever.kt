@@ -112,8 +112,7 @@ object RagRetriever {
         }
         val prompt = "Answer using the library sources below when they are relevant, and cite them by number or name like [1].\n" +
             "Give a direct answer first, then organized details drawn from the sources themselves: " +
-            "use short headings for distinct aspects the question touches (for plants, foods and medicines: " +
-            "Description, Edible / cooking, Warnings, Medicinal uses / preparation). " +
+            "use short headings for distinct aspects the question touches. " +
             "Quote or closely paraphrase source lines for the details; do not invent facts beyond the sources.\n\n$contextText\n\nQuestion: $question"
         val label = included.map { it.source }.distinct().joinToString("; ").take(140)
         return prompt to label
