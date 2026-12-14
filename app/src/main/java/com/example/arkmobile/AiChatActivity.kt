@@ -1124,6 +1124,17 @@ class AiChatActivity : AppCompatActivity() {
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             }
+            // Nothing in the library covered the question: mark the answer as
+            // general model knowledge instead of implying it came from the
+            // user's downloaded documents.
+            if (!isDestroyed && answer.isNotBlank() && prepared.hits.isEmpty() && !useAttached) {
+                aiMessage.text = buildString {
+                    append(aiMessage.text.trimEnd())
+                    append("\n\n")
+                    append(getString(R.string.chat_no_library_match))
+                }
+                chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+            }
             if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
                 // Safety net: never strand the placeholder if the stream ends empty.
                 aiMessage.text = getString(R.string.ai_empty_response)
@@ -1428,14 +1439,17 @@ class AiChatActivity : AppCompatActivity() {
             // is only searched for plant/food/medicine questions; everything
             // else searches the rest of the library. Identify always uses it.
             val plantIntent = PlantIntent.isPlantQuestion(prompt)
-            val hits = RagRetriever.rankForChat(
-                RagRetriever.bestEffortRelevant(
-                    RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
-                        .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
+            val hits = RagRetriever.limitPerSource(
+                RagRetriever.rankForChat(
+                    RagRetriever.relevantOnly(
+                        RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
+                            .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
+                        prompt,
+                    ),
                     prompt,
                 ),
-                prompt,
-            ).let { RagRetriever.limitPerSource(it, MAX_CHAT_HITS_PER_SOURCE) }
+                MAX_CHAT_HITS_PER_SOURCE,
+            )
             // Budget retrieved context from the context-token policy so the
             // RAG block, history and answer fit the KV window together.
             val (builtPrompt, _) = RagRetriever.buildPrompt(

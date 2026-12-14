@@ -60,6 +60,31 @@ object RagRetriever {
     private const val MAX_ZIM_ARCHIVES = 4
     private const val MAX_MAP_FILES = 20
 
+    /**
+     * Minimum share of the question's rarity-weighted terms a passage must
+     * cover to be used at all. Unrelated material is worse than none: the
+     * model cites whatever it is given, so a strict floor beats recall.
+     */
+    private const val MIN_WEIGHTED_COVERAGE = 0.55
+
+    /**
+     * Coverage that admits a passage even when its title/section does not
+     * name a question term (body-only matches inside generically titled files).
+     */
+    private const val TITLE_FREE_COVERAGE = 0.75
+
+    /** Extra weight when the source name or section heading names the term. */
+    private const val HEADING_WEIGHT = 0.5
+
+    /**
+     * Sent to the model when the library has nothing relevant, so a general
+     * answer is never presented as if it came from the user's documents.
+     */
+    private const val NO_LIBRARY_MATCH_INSTRUCTION =
+        "No relevant passages were found in the user's downloaded library for this question. " +
+            "Answer from your own general knowledge, and state clearly that the answer " +
+            "does not come from the library."
+
     /** Whole-file parse results kept between questions; entries are re-read when the file changes. */
     private const val MAX_CACHED_FILES = 24
 
@@ -88,10 +113,13 @@ object RagRetriever {
         hits += bibleHits(context, terms)
         hits += mapHits(inventory.mapFiles, terms)
         val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
-        return hits
-            .sortedByDescending { it.score }
-            .distinctBy { it.source to it.locator }
-            .take(limit.coerceAtLeast(1))
+        // One relevance scale for every source: a ZIM passage, a Bible verse
+        // and a document chunk are compared by how much of the question they
+        // actually cover, not by the score each source happens to emit.
+        return rankByRelevance(
+            hits.distinctBy { it.source to it.locator },
+            question,
+        ).take(limit.coerceAtLeast(1))
     }
 
     /** Prompt + short source label for the user bubble, or (question, null) when nothing matched. */
@@ -100,7 +128,11 @@ object RagRetriever {
         hits: List<RagHit>,
         maxPromptChars: Int = MAX_PROMPT_CHARS,
     ): Pair<String, String?> {
-        if (hits.isEmpty()) return question to null
+        if (hits.isEmpty()) {
+            // No relevant library material: say so explicitly instead of
+            // letting a general answer look library-backed.
+            return "$NO_LIBRARY_MATCH_INSTRUCTION\n\nQuestion: $question" to null
+        }
         val contextText = StringBuilder()
         val included = mutableListOf<RagHit>()
         for (hit in hits) {
@@ -150,21 +182,95 @@ object RagRetriever {
     }
 
     /**
-     * Keeps passages that cover at least [min(2, terms)] of the question's
-     * distinct terms, so a single shared word ("purify" in a plant article)
-     * cannot pull in an unrelated source. Falls back to [hits] when nothing
-     * qualifies, so a question is never left without any sources.
+     * Strict relevance gate: keeps only passages that genuinely cover the
+     * question, weighted by how rare each term is in the candidate set, so a
+     * common word ("red", "water") cannot carry an unrelated passage.
+     *
+     * There is deliberately no "return everything" fallback. An unrelated
+     * passage is worse than none, because the model will cite it as if it
+     * answered the question.
      */
-    fun bestEffortRelevant(hits: List<RagHit>, question: String): List<RagHit> {
+    fun relevantOnly(hits: List<RagHit>, question: String): List<RagHit> {
         val terms = termsOf(question)
-        if (terms.size < 2) return hits
+        if (terms.isEmpty() || hits.isEmpty()) return emptyList()
+        val weights = termWeights(terms, hits)
+        val total = weights.values.sum()
+        if (total <= 0.0) return emptyList()
         val required = minOf(2, terms.size)
-        fun matched(hit: RagHit): Int {
-            val haystack = "${hit.source} ${hit.locator} ${hit.text}".lowercase()
-            return terms.count { term -> haystack.contains(termPrefix(term)) }
+        return hits.filter { hit ->
+            val body = haystackOf(hit)
+            val heading = headingOf(hit)
+            val matched = terms.filter { body.contains(termPrefix(it)) }
+            if (matched.size < required) return@filter false
+            val coverage = matched.sumOf { weights[it] ?: 0.0 } / total
+            if (coverage < MIN_WEIGHTED_COVERAGE) return@filter false
+            // A passage must be about the question, not merely mention a
+            // word from it: its title/section has to name a matched term, or
+            // its body has to cover most of the question.
+            val headingMatch = matched.any { heading.contains(termPrefix(it)) }
+            headingMatch || coverage >= TITLE_FREE_COVERAGE
+        }.sortedByDescending { relevanceOf(it, terms, weights, total) }
+    }
+
+    /**
+     * Rewrites [RagHit.score] to a common 0..1 relevance scale and sorts by
+     * it. Raw per-source scores are not comparable: ZIM passages used to be
+     * hard-coded at 80 and always outranked BM25 documents regardless of how
+     * well they matched. BM25 now only breaks ties between equal coverage.
+     */
+    fun rankByRelevance(hits: List<RagHit>, question: String): List<RagHit> {
+        val terms = termsOf(question)
+        if (terms.isEmpty() || hits.isEmpty()) return hits
+        val weights = termWeights(terms, hits)
+        val total = weights.values.sum()
+        if (total <= 0.0) return hits
+        return hits
+            .map { hit -> hit to relevanceOf(hit, terms, weights, total) }
+            .sortedWith(
+                compareByDescending<Pair<RagHit, Double>> { it.second }
+                    .thenByDescending { it.first.score },
+            )
+            .map { (hit, relevance) -> hit.copy(score = relevance) }
+    }
+
+    /**
+     * Rarity weight per term, computed over the candidate passages only.
+     * A term present in most candidates is weak evidence; a term present in
+     * one or two is strong evidence.
+     */
+    private fun termWeights(terms: List<String>, hits: List<RagHit>): Map<String, Double> {
+        val haystacks = hits.map(::haystackOf)
+        return terms.associateWith { term ->
+            val prefix = termPrefix(term)
+            val documentFrequency = haystacks.count { it.contains(prefix) }
+            ln(1.0 + hits.size.toDouble() / (1 + documentFrequency))
         }
-        val filtered = hits.filter { matched(it) >= required }
-        return filtered.ifEmpty { hits }
+    }
+
+    private fun haystackOf(hit: RagHit): String =
+        "${hit.source} ${hit.locator} ${hit.text}".lowercase()
+
+    private fun headingOf(hit: RagHit): String =
+        "${hit.source} ${hit.locator}".lowercase()
+
+    private fun relevanceOf(
+        hit: RagHit,
+        terms: List<String>,
+        weights: Map<String, Double>,
+        total: Double,
+    ): Double {
+        if (total <= 0.0) return 0.0
+        val body = haystackOf(hit)
+        val heading = headingOf(hit)
+        var score = 0.0
+        for (term in terms) {
+            val prefix = termPrefix(term)
+            if (!body.contains(prefix)) continue
+            val weight = weights[term] ?: 0.0
+            score += weight
+            if (heading.contains(prefix)) score += weight * HEADING_WEIGHT
+        }
+        return score / (total * (1.0 + HEADING_WEIGHT))
     }
 
     /**

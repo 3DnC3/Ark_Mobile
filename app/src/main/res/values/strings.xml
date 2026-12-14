@@ -84,6 +84,7 @@
     <string name="btn_stop">STOP</string>
     <string name="ai_response_stopped">Response stopped.</string>
     <string name="ai_empty_response">The model returned no response. Please try again.</string>
+    <string name="chat_no_library_match">Not from your library — no downloaded source covered this question, so this answer is general model knowledge.</string>
     <string name="quick_water">Water Purification</string>
     <string name="quick_first_aid">First Aid</string>
     <string name="quick_shelter">Emergency Shelter</string>

@@ -54,19 +54,118 @@ class RagPromptTest {
     }
 
     @Test
-    fun bestEffortRelevantDropsSingleWordMatches() {
+    fun relevantOnlyDropsSingleTermMatches() {
         val hits = listOf(
             RagHit("plant.zim · Bauhinia", "Bauhinia", "A blood purifier used for fevers.", 10.0),
             RagHit("wiki.zim · Purified water", "Purified water", "Water purification methods.", 5.0),
         )
-        val kept = RagRetriever.bestEffortRelevant(hits, "how do I purify water")
+        val kept = RagRetriever.relevantOnly(hits, "how do I purify water")
         assertEquals(listOf("wiki.zim · Purified water"), kept.map { it.source })
     }
 
     @Test
-    fun noHitsPassesQuestionThrough() {
+    fun relevantOnlyReturnsNothingWhenNoPassageQualifies() {
+        val hits = listOf(
+            RagHit(
+                "woodworking.zim · Red cedar storage box",
+                "Red cedar storage box",
+                "Sand it properly and attach the lid with brass screws.",
+                80.0,
+            ),
+        )
+        // One weak adjective ("red") plus a generic adverb must not admit a
+        // woodworking passage for a cooking question.
+        assertTrue(RagRetriever.relevantOnly(hits, "How do I properly cook red meat?").isEmpty())
+    }
+
+    @Test
+    fun relevantOnlyKeepsCookingMaterialForCookingQuestion() {
+        val hits = listOf(
+            RagHit(
+                "woodworking.zim · Red cedar storage box",
+                "Red cedar storage box",
+                "Sand it properly and attach the lid with brass screws.",
+                80.0,
+            ),
+            RagHit(
+                "cooking.zim · Roasting red meat",
+                "Roasting red meat",
+                "Cook red meat properly: use a thermometer and let it rest.",
+                3.0,
+            ),
+        )
+        val kept = RagRetriever.relevantOnly(hits, "How do I properly cook red meat?")
+        assertEquals(listOf("cooking.zim · Roasting red meat"), kept.map { it.source })
+    }
+
+    @Test
+    fun relevantOnlyKeepsWoodworkingMaterialForWoodworkingQuestion() {
+        val hits = listOf(
+            RagHit(
+                "cooking.zim · Food storage and lunch box ideas",
+                "Food storage and lunch box ideas",
+                "Cook the meat first, then store it in a sealed box.",
+                80.0,
+            ),
+            RagHit(
+                "woodworking.zim · Build a storage box",
+                "Build a storage box",
+                "Construct a wooden storage box from these plans.",
+                2.0,
+            ),
+        )
+        val kept = RagRetriever.relevantOnly(hits, "How do I construct a wooden storage box?")
+        assertEquals(listOf("woodworking.zim · Build a storage box"), kept.map { it.source })
+    }
+
+    @Test
+    fun relevantOnlyIgnoresTermsTheLibraryCannotMatch() {
+        val hits = listOf(
+            RagHit(
+                "woodworking.zim · Red cedar box",
+                "Red cedar box",
+                "Use red cedar and brass screws.",
+                80.0,
+            ),
+            RagHit(
+                "cooking.zim · Roasting red meat",
+                "Roasting red meat",
+                "Cook red meat until the centre reaches a safe temperature.",
+                3.0,
+            ),
+        )
+        // "properly" appears in no passage; it must not dilute the coverage of
+        // the terms the library can match.
+        val kept = RagRetriever.relevantOnly(hits, "How do I cook red meat properly?")
+        assertEquals(listOf("cooking.zim · Roasting red meat"), kept.map { it.source })
+    }
+
+    @Test
+    fun rankByRelevanceStopsZimFromOutrankingABetterDocument() {
+        val zim = RagHit(
+            "survival.zim · Red Cross first aid",
+            "Red Cross first aid",
+            "Boil water for one minute before drinking.",
+            80.0, // the old hard-coded ZIM score
+        )
+        val document = RagHit(
+            "Water Treatment Manual",
+            "Water Treatment Manual · Page 4",
+            "Purify water by boiling or filtering it.",
+            2.0, // a modest BM25 score
+        )
+        val ranked = RagRetriever.rankByRelevance(listOf(zim, document), "how do I purify water")
+        assertEquals("Water Treatment Manual", ranked.first().source)
+        assertTrue(ranked.first().score > ranked.last().score)
+        assertTrue(ranked.all { it.score in 0.0..1.0 })
+    }
+
+    @Test
+    fun noHitsTellsTheModelTheLibraryHasNothing() {
         val (prompt, label) = RagRetriever.buildPrompt("hello", emptyList())
-        assertEquals("hello", prompt)
         assertNull(label)
+        assertTrue(prompt.contains("No relevant passages were found"))
+        assertTrue(prompt.contains("does not come from the library"))
+        assertTrue(prompt.contains("Question: hello"))
     }
 }

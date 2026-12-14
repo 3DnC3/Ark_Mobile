@@ -220,6 +220,16 @@ class LocalAiManager(context: Context) {
                 producer.close()
                 return@execute
             }
+            // Every question starts from a fresh conversation: a reused one
+            // keeps the previous turns in its KV cache, which can steer a new
+            // question toward the previous question's sources.
+            if (!recreateConversation() || disposed.get()) {
+                if (!disposed.get()) {
+                    emitEvent(AiResponseEvent.Failed(errorMessage ?: "The local model could not start."))
+                }
+                producer.close()
+                return@execute
+            }
             val liveConversation = conversation
             if (liveConversation == null || !liveConversation.isAlive) {
                 if (!disposed.get()) {
@@ -516,6 +526,9 @@ class LocalAiManager(context: Context) {
             noteFailure("The local model is not initialized.")
             return false
         }
+        // Drop the previous conversation before allocating the new one so two
+        // KV caches never coexist on a memory-tight device.
+        closeConversationOnce()
         return try {
             conversation = liveEngine.createConversation(conversationConfig())
             phase = Phase.Ready
