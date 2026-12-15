@@ -5,10 +5,12 @@ import android.graphics.Rect
 import android.os.BatteryManager
 import android.os.Bundle
 import android.view.View
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -16,6 +18,10 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.cards.EmergencyCard
+import com.example.arkmobile.cards.EmergencyCardActivity
+import com.example.arkmobile.cards.EmergencyCardMatcher
+import com.example.arkmobile.cards.EmergencyCardRepository
 import com.example.arkmobile.comms.CommsActivity
 import com.example.arkmobile.library.DownloadCenterActivity
 import com.example.arkmobile.comms.MeshConnectionService
@@ -30,6 +36,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: DashboardAdapter
     private val tileSpacing = TileSpacing()
     private var lastHomeSize: HomeSizeInputs? = null
+    private var emergencyCards: List<EmergencyCard> = emptyList()
+    private var emergencySynonyms: Map<String, List<String>> = emptyMap()
 
     private val settingsLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -128,6 +136,9 @@ class MainActivity : AppCompatActivity() {
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             sizeHome()
         }
+        findViewById<View>(R.id.card_index).addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) sizeHome()
+        }
 
         updateBattery()
         if (MeshPermissions.bluetoothGranted(this)) {
@@ -150,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         // Library ingestion and the plant index build are deferred to
         // WorkManager (charging, not low battery) instead of running at launch.
         LibraryMaintenanceWorker.enqueue(this)
+        bindCardIndex()
     }
 
     override fun onResume() {
@@ -178,8 +190,17 @@ class MainActivity : AppCompatActivity() {
         val recycler = findViewById<RecyclerView>(R.id.rv_dashboard_grid)
         val footer = findViewById<View>(R.id.footer_bar)
         val divider = findViewById<View>(R.id.home_divider)
+        val cardIndex = findViewById<View>(R.id.card_index)
         val availW = root.width - root.paddingLeft - root.paddingRight
-        val availH = root.height - root.paddingTop - root.paddingBottom
+        // The root is measured taller than the window's visible frame and
+        // placed below the status bar, so its bottom sits off the screen.
+        val visibleFrame = Rect()
+        root.getWindowVisibleDisplayFrame(visibleFrame)
+        val rootOnScreen = IntArray(2)
+        root.getLocationOnScreen(rootOnScreen)
+        val rootTop = rootOnScreen[1].coerceAtLeast(visibleFrame.top)
+        val rootBottom = (rootOnScreen[1] + root.height).coerceAtMost(visibleFrame.bottom)
+        val availH = rootBottom - rootTop - root.paddingTop - root.paddingBottom
         if ((availW <= 0) || (availH <= 0)) return
 
         val density = resources.displayMetrics.density
@@ -192,6 +213,7 @@ class MainActivity : AppCompatActivity() {
             itemCount = adapter.itemCount,
             footerHeight = footer.height,
             dividerHeight = divider.height,
+            cardIndexHeight = cardIndex.height,
             density = density,
         )
         if (inputs == lastHomeSize) return
@@ -199,7 +221,8 @@ class MainActivity : AppCompatActivity() {
         val topGap = (4 * density).roundToInt()
         val midGap = (8 * density).roundToInt()
         val chrome = footer.height.coerceAtLeast((40 * density).roundToInt()) +
-            divider.height.coerceAtLeast((1 * density).roundToInt())
+            divider.height.coerceAtLeast((1 * density).roundToInt()) +
+            cardIndex.height
 
         fun metrics(width: Int): HomeMetrics {
             val bannerH = ((width * BANNER_H) / BANNER_W).roundToInt().coerceAtLeast(1)
@@ -215,9 +238,15 @@ class MainActivity : AppCompatActivity() {
 
         var contentW = availW
         var sized = metrics(contentW)
-        if (sized.total > availH) {
-            contentW = (availW * (availH.toFloat() / sized.total)).roundToInt().coerceAtLeast(1)
+        var shrinks = 0
+        while (sized.total > availH && contentW > 1 && shrinks < 6) {
+            val next = (contentW * (availH.toFloat() / sized.total))
+                .roundToInt()
+                .coerceAtMost(contentW - 1)
+                .coerceAtLeast(1)
+            contentW = next
             sized = metrics(contentW)
+            shrinks++
         }
 
         val bannerLp = banner.layoutParams as LinearLayout.LayoutParams
@@ -260,6 +289,49 @@ class MainActivity : AppCompatActivity() {
             recycler.invalidateItemDecorations()
         }
         adapter.setTileHeight(sized.cardH)
+    }
+
+    private fun bindCardIndex() {
+        val loaded = EmergencyCardRepository.load(this)
+        emergencyCards = loaded.cards
+        emergencySynonyms = loaded.synonyms
+        val index = findViewById<View>(R.id.card_index)
+        if (emergencyCards.isEmpty()) {
+            index.visibility = View.GONE
+            return
+        }
+        index.visibility = View.VISIBLE
+        val query = findViewById<EditText>(R.id.card_query)
+        query.doAfterTextChanged { refreshCardChips(it?.toString().orEmpty()) }
+        refreshCardChips(query.text?.toString().orEmpty())
+        index.post { sizeHome() }
+    }
+
+    private fun refreshCardChips(query: String) {
+        val row = findViewById<LinearLayout>(R.id.card_chip_row)
+        row.removeAllViews()
+        val hits = EmergencyCardMatcher.match(query, emergencyCards, emergencySynonyms)
+        for (card in hits) {
+            val chip = TextView(this)
+            chip.text = card.title
+            chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+            chip.textSize = 14f
+            chip.setBackgroundColor(ContextCompat.getColor(this, R.color.card_bg))
+            val density = resources.displayMetrics.density
+            val padH = (12 * density).roundToInt()
+            val padV = (8 * density).roundToInt()
+            chip.setPadding(padH, padV, padH, padV)
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            params.marginEnd = (8 * density).roundToInt()
+            chip.layoutParams = params
+            chip.setOnClickListener {
+                startActivity(EmergencyCardActivity.createIntent(this, card.id, isRedFilterActive))
+            }
+            row.addView(chip)
+        }
     }
 
     private fun updateBattery() {
@@ -334,6 +406,7 @@ class MainActivity : AppCompatActivity() {
         val itemCount: Int,
         val footerHeight: Int,
         val dividerHeight: Int,
+        val cardIndexHeight: Int,
         val density: Float,
     )
 

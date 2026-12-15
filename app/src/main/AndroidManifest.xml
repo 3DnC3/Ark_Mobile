@@ -86,6 +86,10 @@
         android:theme="@style/Theme.ArkMobile">
 
         <activity
+            android:name=".cards.EmergencyCardActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
 

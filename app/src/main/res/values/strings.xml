@@ -4,6 +4,15 @@
     <string name="status_battery">BATTERY %1$d%%</string>
     <string name="logo_content_description">Ark Mobile Logo</string>
     <string name="btn_back_description">Back</string>
+    <string name="emergency_cards_heading">Cards</string>
+    <string name="emergency_cards_find">Find a card</string>
+    <string name="emergency_card_placeholder_banner">PLACEHOLDER. This is not real guidance.</string>
+    <string name="emergency_card_missing">This card is not available.</string>
+    <string name="emergency_card_urgency">Urgency: %1$s</string>
+    <string name="emergency_card_reviewed">Reviewed: %1$s</string>
+    <string name="emergency_card_source">Source: %1$s (%2$s)</string>
+    <string name="emergency_card_steps">Steps</string>
+    <string name="emergency_card_warnings">Warnings</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>

@@ -56,6 +56,39 @@ android {
     }
 }
 
+// Placeholder cards live in src/debug/assets. A release build fails if one
+// is copied into the assets that ship to users. The action closes over File
+// paths only, so the configuration cache does not keep the build script.
+val checkNoPlaceholderCards = tasks.register("checkNoPlaceholderCards") {
+    val roots = listOf("src/main/assets", "src/release/assets").map { relative ->
+        layout.projectDirectory.dir(relative).asFile
+    }
+    inputs.files(roots).optional().withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
+    doLast {
+        val marker = Regex(""""placeholder"\s*:\s*true""")
+        val offenders = mutableListOf<String>()
+        for (root in roots) {
+            if (!root.isDirectory) continue
+            root.walkTopDown().filter { it.isFile }.forEach { candidate ->
+                if (marker.containsMatchIn(candidate.readText())) {
+                    offenders.add(candidate.path)
+                }
+            }
+        }
+        if (offenders.isNotEmpty()) {
+            throw org.gradle.api.GradleException(
+                "Release cannot ship placeholder cards:\n" + offenders.joinToString("\n"),
+            )
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "mergeReleaseAssets" || name == "assembleRelease" || name == "lintVitalRelease") {
+        dependsOn(checkNoPlaceholderCards)
+    }
+}
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }

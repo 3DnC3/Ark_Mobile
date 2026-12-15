@@ -1,0 +1,40 @@
+{
+  "cards": [
+    {
+      "id": "placeholder-alpha",
+      "title": "PLACEHOLDER Alpha",
+      "urgency": "low",
+      "steps": ["Sample step A. This is not a real procedure."],
+      "warnings": ["PLACEHOLDER. Do not use this card for a real situation."],
+      "sourceName": "Placeholder source",
+      "source": "placeholder://alpha",
+      "reviewDate": "2026-01-01",
+      "placeholder": true,
+      "phrases": ["placeholder alpha", "alpha card"]
+    },
+    {
+      "id": "placeholder-bravo",
+      "title": "PLACEHOLDER Bravo",
+      "urgency": "medium",
+      "steps": ["Sample step B. This is not a real procedure."],
+      "warnings": ["PLACEHOLDER. Do not use this card for a real situation."],
+      "sourceName": "Placeholder source",
+      "source": "placeholder://bravo",
+      "reviewDate": "2026-01-01",
+      "placeholder": true,
+      "phrases": ["placeholder bravo", "bravo card"]
+    },
+    {
+      "id": "placeholder-charlie",
+      "title": "PLACEHOLDER Charlie",
+      "urgency": "high",
+      "steps": ["Sample step C. This is not a real procedure."],
+      "warnings": ["PLACEHOLDER. Do not use this card for a real situation."],
+      "sourceName": "Placeholder source",
+      "source": "placeholder://charlie",
+      "reviewDate": "2026-01-01",
+      "placeholder": true,
+      "phrases": ["placeholder charlie", "charlie card"]
+    }
+  ]
+}

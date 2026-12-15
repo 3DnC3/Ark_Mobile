@@ -1,0 +1,7 @@
+{
+  "expansions": [
+    {"phrase": "placeholder alpha", "also": ["sample alpha", "alpha drill"]},
+    {"phrase": "placeholder bravo", "also": ["sample bravo", "shared sample"]},
+    {"phrase": "placeholder charlie", "also": ["sample charlie", "shared sample"]}
+  ]
+}
