@@ -11,5 +11,4 @@
     <exclude domain="file" path="mesh-sdk/" />
     <exclude domain="file" path="mesh/" />
     <exclude domain="external" path="." />
-    <exclude domain="cache" path="." />
 </full-backup-content>

@@ -218,7 +218,7 @@ class ChatAdapter(
                     val activity = context as? AppCompatActivity ?: return
                     val libraryDir = LibraryStorageManager(context).libraryDir
                     val file = LibraryFileAccess.resolve(libraryDir, link.target)
-                    LibraryDocumentOpener.open(activity, libraryDir, file, redFilter)
+                    LibraryDocumentOpener.open(activity, libraryDir, file, redFilter, link.page)
                 }
                 SourceLinkKind.BIBLE -> {
                     val parts = link.target.split(":")

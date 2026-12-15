@@ -249,6 +249,26 @@ class AiChatActivity : AppCompatActivity() {
         }.takeLast(MAX_HISTORY_MESSAGES)
     }
 
+    private fun sourceLinkJson(link: SourceLink): JSONObject {
+        val item = JSONObject()
+            .put("label", link.label)
+            .put("kind", link.kind.name)
+            .put("target", link.target)
+        if (link.page != null) item.put("page", link.page)
+        return item
+    }
+
+    private fun parseSourceLink(linkItem: JSONObject): SourceLink? {
+        val kind = runCatching {
+            SourceLinkKind.valueOf(linkItem.optString("kind"))
+        }.getOrNull() ?: return null
+        val label = linkItem.optString("label")
+        val target = linkItem.optString("target")
+        if (label.isBlank() || target.isBlank()) return null
+        val page = if (linkItem.has("page")) linkItem.optInt("page").takeIf { it > 0 } else null
+        return SourceLink(label, kind, target, page)
+    }
+
     private fun parseChatHistory(file: File): List<ChatMessage> {
         val raw = file.readText(Charsets.UTF_8)
         val array = if (raw.trimStart().startsWith("{")) {
@@ -266,29 +286,14 @@ class AiChatActivity : AppCompatActivity() {
             val text = item.optString("text")
             if (text.isBlank() || text == "...") continue
             val imageLink = item.optJSONObject("imageLink")?.let { linkItem ->
-                val kind = runCatching {
-                    SourceLinkKind.valueOf(linkItem.optString("kind"))
-                }.getOrNull()
-                val label = linkItem.optString("label")
-                val target = linkItem.optString("target")
-                if (kind != null && label.isNotBlank() && target.isNotBlank()) {
-                    SourceLink(label, kind, target)
-                } else {
-                    null
-                }
+                parseSourceLink(linkItem)
             }
             val links = mutableListOf<SourceLink>()
             val linksArray = item.optJSONArray("links")
             if (linksArray != null) {
                 for (linkIndex in 0 until linksArray.length()) {
                     val linkItem = linksArray.optJSONObject(linkIndex) ?: continue
-                    val kind = runCatching {
-                        SourceLinkKind.valueOf(linkItem.optString("kind"))
-                    }.getOrNull() ?: continue
-                    val label = linkItem.optString("label")
-                    val target = linkItem.optString("target")
-                    if (label.isBlank() || target.isBlank()) continue
-                    links += SourceLink(label, kind, target)
+                    parseSourceLink(linkItem)?.let { links += it }
                 }
             }
             loaded += ChatMessage(
@@ -349,12 +354,7 @@ class AiChatActivity : AppCompatActivity() {
                 for (message in snapshot) {
                     val linksArray = JSONArray()
                     for (link in message.sourceLinks) {
-                        linksArray.put(
-                            JSONObject()
-                                .put("label", link.label)
-                                .put("kind", link.kind.name)
-                                .put("target", link.target),
-                        )
+                        linksArray.put(sourceLinkJson(link))
                     }
                     array.put(
                         JSONObject()
@@ -365,12 +365,7 @@ class AiChatActivity : AppCompatActivity() {
                             .put("links", linksArray)
                             .put(
                                 "imageLink",
-                                message.imageLink?.let { link ->
-                                    JSONObject()
-                                        .put("label", link.label)
-                                        .put("kind", link.kind.name)
-                                        .put("target", link.target)
-                                } ?: JSONObject.NULL,
+                                message.imageLink?.let { sourceLinkJson(it) } ?: JSONObject.NULL,
                             ),
                     )
                 }
@@ -1030,9 +1025,7 @@ class AiChatActivity : AppCompatActivity() {
                 val imageFile = hit.imagePath
                 if (imageFile != null && File(imageFile).isFile) {
                     aiMessage.imagePath = imageFile
-                    aiMessage.imageLink = hit.linkKind?.let { kind ->
-                        hit.linkTarget?.let { target -> SourceLink(hit.source, kind, target) }
-                    }
+                    aiMessage.imageLink = RagRetriever.sourceCitations(listOf(hit)).firstOrNull()
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             }
@@ -1080,15 +1073,10 @@ class AiChatActivity : AppCompatActivity() {
                         chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                     }
                 }
-            // Organized page info: append direct quoted sections + linked
-            // sources. The small on-device model often answers in prose;
-            // this guarantees a structured finish. Sections quote ONE page:
-            // the article the displayed picture came from when there is
-            // one, otherwise the top retrieved hit, read in full for ZIMs.
-            // (Pooling several passages leaked unrelated lines into the
-            // sections.) The bottom Sources list leads with that same
-            // image page, so the first/bottom link always opens the page
-            // the picture was retrieved from.
+            // Quotes stay on one page so lines from other passages are not
+            // mixed in. The Sources line lists every passage used in the
+            // answer, with its file name and page, and each label is tappable.
+            // A PDF opens on that page. The picture's source stays first.
             if (!isDestroyed && answer.isNotBlank() && prepared.hits.isNotEmpty()) {
                 val terms = RagRetriever.termsOf(prompt)
                 val primaryHit = prepared.imageHit ?: prepared.hits.firstOrNull()
@@ -1101,23 +1089,18 @@ class AiChatActivity : AppCompatActivity() {
                 val sections = quotes.joinToString("\n") { "\"$it\"" }
                 val orderedHits = buildList {
                     primaryHit?.let { add(it) }
-                    prepared.hits.filter { it !== primaryHit }
-                        .filter { IdentifyScoring.coverageOf(it, terms) > 0.0 }
-                }.take(3)
-                val chatLinks = orderedHits.mapNotNull { hit ->
-                    val kind = hit.linkKind ?: return@mapNotNull null
-                    val target = hit.linkTarget ?: return@mapNotNull null
-                    SourceLink(hit.source, kind, target)
-                }.distinctBy { it.label }
-                if (sections.isNotBlank() || chatLinks.isNotEmpty()) {
+                    prepared.hits.filter { it !== primaryHit }.forEach { add(it) }
+                }
+                val chatLinks = RagRetriever.sourceCitations(orderedHits)
+                val sourceLine = RagRetriever.sourceLine(chatLinks)
+                if (sections.isNotBlank() || sourceLine.isNotEmpty()) {
                     aiMessage.text = buildString {
                         append(aiMessage.text.trimEnd())
                         if (sections.isNotBlank()) {
                             append("\n\nFrom the sources:\n").append(sections)
                         }
-                        if (chatLinks.isNotEmpty()) {
-                            append("\n\nSources: ")
-                            append(chatLinks.joinToString("; ") { it.label })
+                        if (sourceLine.isNotEmpty()) {
+                            append("\n\n").append(sourceLine)
                         }
                     }
                     aiMessage.sourceLinks = chatLinks
@@ -1425,6 +1408,25 @@ class AiChatActivity : AppCompatActivity() {
         val hits: List<com.example.arkmobile.library.rag.RagHit>,
     )
 
+    /**
+     * The user question before the one just sent, and the answer that followed
+     * it. The current question and the empty assistant placeholder are skipped.
+     */
+    private fun earlierExchange(): Pair<String, String>? {
+        val prior = messages.dropLastWhile { it.sender == MessageSender.AI && it.text == "..." }
+        if (prior.lastOrNull()?.sender != MessageSender.USER) return null
+        val beforeCurrent = prior.dropLast(1)
+        val answer = beforeCurrent.lastOrNull()?.takeIf { it.sender == MessageSender.AI }?.text?.trim().orEmpty()
+        val question = beforeCurrent.dropLastWhile { it.sender == MessageSender.AI }
+            .lastOrNull()
+            ?.takeIf { it.sender == MessageSender.USER }
+            ?.text
+            ?.trim()
+            .orEmpty()
+        if (question.isEmpty()) return null
+        return question to answer
+    }
+
     private fun modelPrompt(prompt: String, attached: String?): PreparedPrompt {
         // Contextual Ask (from a reader): the attached page/chapter excerpt
         // scopes the answer to that document, as before.
@@ -1438,24 +1440,38 @@ class AiChatActivity : AppCompatActivity() {
             // The "agent decides which tool to use" step: the plant database
             // is only searched for plant/food/medicine questions; everything
             // else searches the rest of the library. Identify always uses it.
-            val plantIntent = PlantIntent.isPlantQuestion(prompt)
-            val hits = RagRetriever.limitPerSource(
-                RagRetriever.rankForChat(
-                    RagRetriever.relevantOnly(
-                        RagRetriever.retrieve(applicationContext, storageManager.libraryDir, prompt)
-                            .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
-                        prompt,
-                    ),
-                    prompt,
-                ),
-                MAX_CHAT_HITS_PER_SOURCE,
+            val earlier = earlierExchange()
+            val retrievalQuestion = RagRetriever.retrievalQuestion(
+                prompt,
+                earlier?.first,
+                earlier?.second,
             )
-            // Budget retrieved context from the context-token policy so the
-            // RAG block, history and answer fit the KV window together.
+            val plantIntent = PlantIntent.isPlantQuestion(retrievalQuestion)
+            val prior = if (retrievalQuestion == prompt || earlier == null) {
+                null
+            } else {
+                buildString {
+                    append("Earlier question: ").append(earlier.first.take(240))
+                    if (earlier.second.isNotBlank()) {
+                        append("\nEarlier answer: ").append(earlier.second.take(280))
+                    }
+                }
+            }
+            // One rank across documents, ZIM, and the Bible. Weak passages
+            // stay out, duplicates collapse, and the list fits the context budget.
+            val promptBudget = com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this)
+            val hits = RagRetriever.mergeSources(
+                RagRetriever.retrieve(applicationContext, storageManager.libraryDir, retrievalQuestion)
+                    .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
+                retrievalQuestion,
+                maxPromptChars = promptBudget,
+                priorExchange = prior,
+            )
             val (builtPrompt, _) = RagRetriever.buildPrompt(
                 prompt,
                 hits,
-                com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this),
+                promptBudget,
+                prior,
             )
             PreparedPrompt(builtPrompt, hits.firstOrNull { it.imagePath != null }, hits)
         } catch (e: CancellationException) {
@@ -1526,11 +1542,9 @@ class AiChatActivity : AppCompatActivity() {
         plantWebJob?.cancel()
         modelDownloadJob?.cancel()
         generating = false
-        // Shared manager: stop any generation, then free the engine if it is
-        // idle. It reloads lazily the next time AI Chat opens, so leaving the
-        // screen no longer pins multi-gigabyte native memory for the process.
+        // The chat model stays loaded after this screen closes. It was started
+        // with the app and is released only under memory pressure.
         localAiManager.cancelGeneration()
-        localAiManager.releaseIfIdle()
         // The vision model is only used from this screen; release its ~2.6 GB
         // engine when the user leaves instead of holding it for the process.
         GemmaVisionDescriber.releaseEngine()
@@ -1626,8 +1640,6 @@ class AiChatActivity : AppCompatActivity() {
         private const val MAX_HISTORY_MESSAGES = 200
         private const val MAX_HISTORY_TEXT_CHARS = 20_000
         private const val MAX_HISTORY_FILE_CHARS = 1_000_000
-        // General chat keeps a broad source mix: no archive may fill the prompt.
-        private const val MAX_CHAT_HITS_PER_SOURCE = 4
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"

@@ -58,6 +58,7 @@ object DocumentIndexer {
         libraryDir: File,
         file: File,
         deferrable: Boolean = true,
+        indexPassages: Boolean = true,
     ): Boolean =
         withContext(Dispatchers.IO) {
             if (!isIndexable(file)) return@withContext false
@@ -71,8 +72,23 @@ object DocumentIndexer {
             val existing = runCatching { repository.findByPath(relativePath) }.getOrNull()
             if (existing != null && existing.extractionStatus == DocumentExtractionStatus.READY) {
                 val sidecar = storage.extractedSidecarFile(existing.documentId)
-                if (sidecar.isFile && sidecar.length() == existing.extractedSizeBytes && sidecar.length() > 0L) {
-                    return@withContext true
+                val sidecarReady = sidecar.isFile &&
+                    sidecar.length() == existing.extractedSizeBytes &&
+                    sidecar.length() > 0L
+                val fileChanged = file.length() != existing.sizeBytes ||
+                    file.lastModified() != existing.lastModifiedMs
+                if (sidecarReady && !fileChanged) return@withContext true
+                if (fileChanged && !repository.markChanged(existing.documentId)) {
+                    return@withContext false
+                }
+                if (fileChanged) {
+                    sidecar.delete()
+                    File(sidecar.parentFile, existing.documentId + ".txt.partial").delete()
+                    runCatching {
+                        LibraryAnalysisRepository(context.applicationContext, libraryDir).use { analysis ->
+                            analysis.invalidate(relativePath)
+                        }
+                    }
                 }
             }
             val document = existing ?: repository.registerDocument(file)
@@ -85,6 +101,8 @@ object DocumentIndexer {
             finalSidecar.parentFile?.mkdirs()
             val tempSidecar = File(finalSidecar.parentFile, document.documentId + ".txt.partial")
             tempSidecar.delete()
+            val observedSize = file.length()
+            val observedModified = file.lastModified()
             try {
                 val extracted = DocumentExtractionManager(context.applicationContext)
                     .extractDocument(Uri.fromFile(file), tempSidecar)
@@ -114,6 +132,19 @@ object DocumentIndexer {
                 val ready = repository.markExtractionReady(document.documentId, finalSidecar.length())
                 if (!ready) {
                     repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
+                } else if (file.length() == observedSize && file.lastModified() == observedModified) {
+                    repository.updateFileStamp(document.documentId, observedSize, observedModified)
+                    if (indexPassages) {
+                        PassageIndexer.writeSidecar(
+                            context.applicationContext,
+                            libraryDir,
+                            relativePath,
+                            file.name,
+                            finalSidecar,
+                            observedSize,
+                            observedModified,
+                        )
+                    }
                 }
                 ready
             } catch (e: Exception) {

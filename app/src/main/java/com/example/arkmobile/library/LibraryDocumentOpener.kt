@@ -14,7 +14,13 @@ import java.io.File
  * Routes library taps to a reader appropriate for the selected file type.
  */
 object LibraryDocumentOpener {
-    fun open(activity: AppCompatActivity, libraryDir: File, file: File, isRedFilterActive: Boolean) {
+    fun open(
+        activity: AppCompatActivity,
+        libraryDir: File,
+        file: File,
+        isRedFilterActive: Boolean,
+        page: Int? = null,
+    ) {
         val relativePath = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }
             .getOrElse {
                 Toast.makeText(activity, it.message ?: activity.getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
@@ -28,7 +34,9 @@ object LibraryDocumentOpener {
                     MapViewerActivity.createIntent(activity, isRedFilterActive, file.canonicalPath),
                 )
             }
-            extension == "pdf" -> activity.startActivity(PdfReaderActivity.createIntent(activity, relativePath))
+            extension == "pdf" -> activity.startActivity(
+                PdfReaderActivity.createIntent(activity, relativePath, page),
+            )
             extension == "html" || extension == "htm" -> activity.startActivity(
                 HtmlReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
             )

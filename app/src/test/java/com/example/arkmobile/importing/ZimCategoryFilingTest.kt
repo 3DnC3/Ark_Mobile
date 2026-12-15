@@ -32,8 +32,8 @@ class ZimCategoryFilingTest {
     }
 
     @Test
-    fun aNameWithoutACategoryWordStaysUnfiled() {
-        assertEquals("", ZimCategoryFiling.folderId("", "Incognito Cat.zim", privacyText()))
+    fun aNameWithoutACategoryWordIsFiledFromItsContents() {
+        assertEquals("07_Security_Privacy", ZimCategoryFiling.folderId("", "Incognito Cat.zim", privacyText()))
         val root = File("library")
         assertEquals(
             File(File(root, "03_ZIM_ARCHIVES"), "09_Other_Interests"),

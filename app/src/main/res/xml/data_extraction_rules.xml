@@ -12,7 +12,6 @@
         <exclude domain="file" path="mesh-sdk/" />
         <exclude domain="file" path="mesh/" />
         <exclude domain="external" path="." />
-        <exclude domain="cache" path="." />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="library/" />
@@ -21,6 +20,5 @@
         <exclude domain="file" path="mesh-sdk/" />
         <exclude domain="file" path="mesh/" />
         <exclude domain="external" path="." />
-        <exclude domain="cache" path="." />
     </device-transfer>
 </data-extraction-rules>

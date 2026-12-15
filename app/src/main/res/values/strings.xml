@@ -245,8 +245,9 @@
     <!-- 5. Import -->
     <string name="setting_import_title">Import</string>
     <string name="setting_import_subtitle">Folder, duplicate names, and opening a file after one import.</string>
-    <string name="import_settings_intro">Import files in My Library and on the map screen use these choices. Documents go to the documents folder and maps go to the maps folder until you pick a category.</string>
+    <string name="import_settings_intro">Import files in My Library and on the map screen use these choices. Automatic reads each file and files it in the matching library category.</string>
     <string name="import_category_label">Default folder</string>
+    <string name="import_category_auto">Automatic (analyze content)</string>
     <string name="import_category_legacy">Documents and maps folders</string>
     <string name="import_choose_folder_title">Choose a folder</string>
     <string name="import_ask_category_title">Ask for a folder each time</string>

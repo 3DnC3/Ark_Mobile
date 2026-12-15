@@ -118,6 +118,63 @@ class DocumentIndexRepository(
     fun findById(documentId: String): IndexedDocument? = queryById(documentId)
 
     @Synchronized
+    fun listDocuments(): List<IndexedDocument> {
+        val db = dbHelper.readableDatabase
+        db.query(
+            DocumentIndexDatabase.TABLE_DOCUMENTS,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            val rows = ArrayList<IndexedDocument>(cursor.count)
+            while (cursor.moveToNext()) rows += parse(cursor)
+            return rows
+        }
+    }
+
+    /**
+     * A READY document whose file changed. Returns it to PENDING so extraction
+     * can run again. An extraction that is already running is left alone.
+     */
+    fun markChanged(documentId: String): Boolean = withExtractionDeletion {
+        synchronized(this) {
+            if (isExtractionActive(documentId)) return@synchronized false
+            inTransaction { db ->
+                val values = ContentValues().apply {
+                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.PENDING.name)
+                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                    putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                }
+                db.update(
+                    DocumentIndexDatabase.TABLE_DOCUMENTS,
+                    values,
+                    "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND ${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?",
+                    arrayOf(documentId, DocumentExtractionStatus.READY.name),
+                ) > 0
+            }
+        }
+    }
+
+    /** Records the file size and time that the current extraction represents. */
+    @Synchronized
+    fun updateFileStamp(documentId: String, sizeBytes: Long, lastModifiedMs: Long): Boolean {
+        val values = ContentValues().apply {
+            put(DocumentIndexDatabase.COL_SIZE_BYTES, sizeBytes)
+            put(DocumentIndexDatabase.COL_LAST_MODIFIED_MS, lastModifiedMs)
+        }
+        return dbHelper.writableDatabase.update(
+            DocumentIndexDatabase.TABLE_DOCUMENTS,
+            values,
+            "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ?",
+            arrayOf(documentId),
+        ) > 0
+    }
+
+    @Synchronized
     fun updatePath(documentId: String, newFile: File): IndexedDocument? {
         val canonical = requireLibraryFile(newFile)
         val relativePath = DocumentIndexRules.normalizeRelativePath(canonical.relativeTo(root).path)

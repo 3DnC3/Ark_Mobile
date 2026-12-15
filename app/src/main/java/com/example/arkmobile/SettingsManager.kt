@@ -30,11 +30,17 @@ class SettingsManager(context: Context) {
             )
         }
 
-    /** Empty keeps imports in the documents and maps folders. Otherwise a library category id. */
+    /**
+     * Empty keeps imports in the documents and maps folders.
+     * [LibraryPaths.AUTO_CATEGORY] files them from analyzed content.
+     * Otherwise a library category id.
+     */
     var importCategoryId: String
         get() {
-            val stored = prefs.getString(KEY_IMPORT_CATEGORY, "").orEmpty()
-            return stored.takeIf { (it.isEmpty() || (it in LibraryPaths.categories)) }.orEmpty()
+            val stored = prefs.getString(KEY_IMPORT_CATEGORY, LibraryPaths.AUTO_CATEGORY).orEmpty()
+            return stored.takeIf {
+                it == LibraryPaths.AUTO_CATEGORY || it.isEmpty() || it in LibraryPaths.categories
+            }.orEmpty()
         }
         set(value) = prefs.edit { putString(KEY_IMPORT_CATEGORY, value) }
 

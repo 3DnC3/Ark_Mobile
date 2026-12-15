@@ -60,12 +60,14 @@ class PdfReaderActivity : AppCompatActivity() {
     private var renderer: PdfRenderer? = null // accessed only by rendererWorker
     private var zoom = 1.0f
     private var pageCount = 0
+    private var openPage = 0
     @Volatile private var closing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         libraryDir = LibraryStorageManager(this).libraryDir
         relativePath = intent.getStringExtra(EXTRA_RELATIVE_PATH).orEmpty()
+        openPage = intent.getIntExtra(EXTRA_PAGE, 0)
         val file = runCatching { LibraryFileAccess.resolve(libraryDir, relativePath) }
             .getOrElse {
                 Toast.makeText(this, it.message ?: getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
@@ -195,7 +197,13 @@ class PdfReaderActivity : AppCompatActivity() {
                         if (!closing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     }
                     pages.adapter = pageAdapter
-                    updatePageLabel()
+                    val requested = openPage
+                    if (requested in 1..count) {
+                        pages.scrollToPosition(requested - 1)
+                        pageLabel.text = getString(R.string.library_page_of, requested, count)
+                    } else {
+                        updatePageLabel()
+                    }
                 }
             } catch (error: Throwable) {
                 mainHandler.post {
@@ -324,15 +332,17 @@ class PdfReaderActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RELATIVE_PATH = "library_relative_path"
+        private const val EXTRA_PAGE = "library_pdf_page"
         private const val MIN_ZOOM = 0.75f
         private const val MAX_ZOOM = 2.5f
         private const val ZOOM_STEP = 0.25f
         private const val MAX_RENDER_PIXELS = 4_000_000L
         private const val MAX_CACHE_BYTES = 16 * 1024 * 1024
 
-        fun createIntent(context: Context, relativePath: String): Intent =
+        fun createIntent(context: Context, relativePath: String, page: Int? = null): Intent =
             Intent(context, PdfReaderActivity::class.java).apply {
                 putExtra(EXTRA_RELATIVE_PATH, relativePath)
+                if (page != null && page > 0) putExtra(EXTRA_PAGE, page)
             }
     }
 

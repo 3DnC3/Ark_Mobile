@@ -6,6 +6,7 @@ import android.net.Uri
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.library.DocumentIndexRepository
+import com.example.arkmobile.library.LibraryAnalysisService
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.library.ZimArchive
@@ -233,6 +234,13 @@ class FileImportManager(context: Context) {
                 if (categoryLabel != null) append(" · ").append(categoryLabel)
                 if (!filing.filed && !filing.note.isNullOrBlank()) append(" · ").append(filing.note)
             }
+            LibraryAnalysisService.analyzeFile(
+                context = appContext,
+                libraryDir = storage.libraryDir,
+                file = filing.file,
+                fileIntoCategory = false,
+                knownText = content.fullText,
+            )
             return success(
                 index = index,
                 name = filing.file.name,
@@ -279,8 +287,8 @@ class FileImportManager(context: Context) {
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
         val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
-        if (activeCategory.isNotEmpty()) {
-            return copyArchive(index, uri, null, safeName, sizeBytes, extension, activeCategory, report)
+        if (activeCategory.isNotEmpty() && activeCategory != LibraryPaths.AUTO_CATEGORY) {
+            return finishArchive(copyArchive(index, uri, null, safeName, sizeBytes, extension, activeCategory, report))
         }
         val temp = File(appContext.cacheDir, "zim-import-${UUID.randomUUID()}.zim")
         var ownsTemp = false
@@ -295,7 +303,7 @@ class FileImportManager(context: Context) {
             coroutineContext.ensureActive()
             report(working(index, safeName, 85, "Reading $safeName"))
             val folderId = archiveFolder(temp, safeName)
-            return copyArchive(index, null, temp, safeName, copied, extension, folderId, report)
+            return finishArchive(copyArchive(index, null, temp, safeName, copied, extension, folderId, report))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -388,6 +396,21 @@ class FileImportManager(context: Context) {
         return if (label == null) "ZIM archive" else "ZIM archive · $label"
     }
 
+    /** Records the archive's content profile so AI search can describe it. */
+    private suspend fun finishArchive(job: ImportJob): ImportJob {
+        if (job.status == ImportStatus.SUCCESS) {
+            job.outputPath?.let { path ->
+                LibraryAnalysisService.analyzeFile(
+                    context = appContext,
+                    libraryDir = storage.libraryDir,
+                    file = File(path),
+                    fileIntoCategory = false,
+                )
+            }
+        }
+        return job
+    }
+
     private suspend fun importMap(
         index: Int,
         uri: Uri,
@@ -410,6 +433,12 @@ class FileImportManager(context: Context) {
         }
         val path = metadata.uri.path
             ?: return failed(index, metadata.fileName, "The map was copied but its local path is missing.")
+        LibraryAnalysisService.analyzeFile(
+            context = appContext,
+            libraryDir = storage.libraryDir,
+            file = File(path),
+            fileIntoCategory = activeCategory.isEmpty() || activeCategory == LibraryPaths.AUTO_CATEGORY,
+        )
         return success(
             index = index,
             name = metadata.fileName,
@@ -531,7 +560,7 @@ class FileImportManager(context: Context) {
 
     private fun resolvedCategory(override: String?): String {
         val raw = override ?: SettingsManager(appContext).importCategoryId
-        return raw.takeIf { it in LibraryPaths.categories }.orEmpty()
+        return raw.takeIf { it == LibraryPaths.AUTO_CATEGORY || it in LibraryPaths.categories }.orEmpty()
     }
 
     private fun skipDuplicates(): Boolean = SettingsManager(appContext).importSkipDuplicates

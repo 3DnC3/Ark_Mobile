@@ -65,6 +65,7 @@ class ImportSettingsActivity : AppCompatActivity() {
 
     private fun bindCategorySpinner() {
         val options = listOf(
+            FolderOption(LibraryPaths.AUTO_CATEGORY, getString(R.string.import_category_auto)),
             FolderOption("", getString(R.string.import_category_legacy)),
         ) + LibraryPaths.categoryLabels.map { (id, label) -> FolderOption(id, label) }
         val spinner = findViewById<Spinner>(R.id.spinner_import_category)

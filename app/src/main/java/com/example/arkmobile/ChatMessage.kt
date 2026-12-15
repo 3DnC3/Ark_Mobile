@@ -23,6 +23,8 @@ data class SourceLink(
     val label: String,
     val kind: SourceLinkKind,
     val target: String,
+    /** 1-based document page. Null for a file with no page, a ZIM article, or a Bible verse. */
+    val page: Int? = null,
 )
 
 data class ChatMessage(

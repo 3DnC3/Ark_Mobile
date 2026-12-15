@@ -392,11 +392,29 @@ class LibraryDownloadService : Service() {
         // library search can use it right away (no-op for archives/maps).
         scope.launch {
             runCatching {
-                DocumentIndexer.ensureIndexed(
+                val libraryDir = LibraryStorageManager(applicationContext).libraryDir
+                DocumentIndexer.ensureIndexed(applicationContext, libraryDir, destination)
+                val analysis = LibraryAnalysisService.analyzeFile(
                     applicationContext,
-                    LibraryStorageManager(applicationContext).libraryDir,
+                    libraryDir,
                     destination,
+                    fileIntoCategory = true,
                 )
+                val label = analysis?.let { LibraryPaths.labelFor(it.categoryId) }
+                if (label != null) {
+                    val filedMessage = "Saved $fileName · $label"
+                    LibraryDownloads.publish(
+                        DownloadUi(
+                            running = false,
+                            title = fileName,
+                            written = bytes,
+                            total = bytes,
+                            message = filedMessage,
+                            succeeded = true,
+                        ),
+                    )
+                    notifyDone("Filed $fileName in $label")
+                }
             }
         }
         LibraryDownloads.publish(

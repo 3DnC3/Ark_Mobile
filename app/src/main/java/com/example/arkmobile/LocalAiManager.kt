@@ -400,9 +400,8 @@ class LocalAiManager(context: Context) {
     }
 
     /**
-     * Frees the engine when the AI screen goes away or the system reports
-     * memory pressure, without interrupting a running generation. The shared
-     * instance reloads lazily on the next use.
+     * Frees the engine when the system reports memory pressure, without
+     * interrupting a running generation. The next [start] loads it again.
      */
     fun releaseIfIdle() {
         if (disposed.get()) return
@@ -683,9 +682,9 @@ class LocalAiManager(context: Context) {
         private var sharedInstance: LocalAiManager? = null
 
         /**
-         * The one process-wide manager, so the engine can be pre-loaded at
-         * app start (MainActivity) and reused by AI Chat without reloading.
-         * The shared instance is never disposed by screens.
+         * The one process-wide manager. [ArkMobileApp] starts it so the last
+         * selected model is already loading when the process starts. AI Chat
+         * reuses that engine. The shared instance is never disposed by screens.
          */
         fun shared(context: Context): LocalAiManager =
             sharedInstance ?: synchronized(this) {

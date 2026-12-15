@@ -14,5 +14,8 @@ class ArkMobileApp : Application() {
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             Timber.plant(Timber.DebugTree())
         }
+        // The last chat model the user selected starts loading with the process,
+        // on the LiteRT thread, so AI Chat does not wait for the first open.
+        LocalAiManager.shared(this).start()
     }
 }

@@ -39,7 +39,7 @@ class DocumentCategoryClassifierTest {
     @Test
     fun veryShortTextStaysUncategorized() {
         assertNull(DocumentCategoryClassifier.classify("Dentist.pdf", "dentist tooth cavity enamel gum medicine"))
-        assertTrue(DocumentCategoryClassifier.tokenize("dentist tooth cavity enamel gum medicine").size < DocumentCategoryClassifier.MIN_TOKENS)
+        assertTrue(DocumentCategoryClassifier.tokenize("dentist tooth cavity enamel gum medicine").size < 24)
     }
 
     @Test
@@ -55,17 +55,13 @@ class DocumentCategoryClassifierTest {
     }
 
     @Test
-    fun richMedicalContentWithAGenericFileNameStaysUncategorized() {
-        assertNull(DocumentCategoryClassifier.classify("scan.pdf", medicalText()))
+    fun richMedicalContentIsFiledEvenWithAGenericFileName() {
+        assertEquals("02_Medical_Health", DocumentCategoryClassifier.classify("scan.pdf", medicalText()))
     }
 
     @Test
-    fun thresholdsMatchTheApprovedFloors() {
-        assertEquals(6, DocumentCategoryClassifier.BODY_CAP)
-        assertEquals(4, DocumentCategoryClassifier.MIN_BODY)
-        assertEquals(8, DocumentCategoryClassifier.MIN_TOTAL)
-        assertEquals(6, DocumentCategoryClassifier.MIN_MARGIN)
-        assertEquals(24, DocumentCategoryClassifier.MIN_TOKENS)
+    fun genericFillerWithoutSubjectTermsStaysUncategorized() {
+        assertNull(DocumentCategoryClassifier.classify("notes.pdf", filler(40)))
     }
 }
 

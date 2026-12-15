@@ -2,13 +2,19 @@ package com.example.arkmobile.library.rag
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import com.example.arkmobile.SourceLink
 import com.example.arkmobile.SourceLinkKind
 import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.bible.BibleDatabaseInstaller
 import com.example.arkmobile.document.extractors.EpubBookParser
+import com.example.arkmobile.library.DocumentExtractionStatus
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.IndexedDocument
+import com.example.arkmobile.library.LibraryAnalysisRepository
 import com.example.arkmobile.library.LibraryFileAccess
+import com.example.arkmobile.library.PassageIndexRepository
+import com.example.arkmobile.library.PassageText
+import com.example.arkmobile.library.ScoredAnalysisFile
 import com.example.arkmobile.library.ZimArchive
 import com.example.arkmobile.library.ZimReference
 import com.example.arkmobile.library.ZimText
@@ -29,14 +35,17 @@ data class RagHit(
 )
 
 /**
- * Offline retrieval over everything indexed in the Ark library, feeding
- * the local LLM with cited passages (RAG phase 1).
+ * Offline retrieval for the local model.
  *
- * Sources, in one ranked list:
- *  - extracted documents (PDF/TXT/MD/DOCX/EPUB/HTML/CSV/code sidecars in
- *    `documents/extracted/by-id`, plus legacy `.extracted.txt` and loose
- *    txt/md files), split into overlapping ~450-token chunks,
- *  - ZIM archives via libzim search (`ZimReference`),
+ * Library files are matched from the saved analysis index first. Only files
+ * whose stored words relate to the question are opened, and the answer is
+ * taken from those sources. The built-in Bible is searched on its own index
+ * and does not depend on a library file being imported.
+ *
+ * Opened sources:
+ *  - document passages from the persistent index (file name, page, section),
+ *    with the extracted sidecar used only until that index has the file,
+ *  - ZIM archives via libzim search (`ZimReference`), not copied into the passage index,
  *  - Bible verses (KJV FTS) plus the user's bookmarks/highlights/notes,
  *  - map metadata (MBTiles `metadata` table, GPX/KML text).
  *
@@ -49,6 +58,9 @@ data class RagHit(
  * window (~3k tokens) and to bound work per question.
  */
 object RagRetriever {
+
+    const val MAX_ANSWER_SOURCES = 5
+    const val MAX_ANSWER_PASSAGES = 2
 
     private const val CHUNK_CHARS = 1800          // ~450 tokens
     private const val CHUNK_OVERLAP = 400
@@ -77,13 +89,28 @@ object RagRetriever {
     private const val HEADING_WEIGHT = 0.5
 
     /**
+     * One answer from the passages already selected. Agreements are combined,
+     * disagreements are named, and each claim keeps its source number. Gaps
+     * stay gaps: the model must not fill them or walk every file.
+     */
+    private const val ANSWER_INSTRUCTION =
+        "Answer the question directly first. " +
+            "Combine facts the sources agree on into one answer. " +
+            "When sources disagree, say so and cite both. " +
+            "Cite each claim by number or name like [1]. " +
+            "Say what the sources do not cover. " +
+            "Use short headings for distinct aspects the question touches. " +
+            "Do not invent facts, and do not summarize every source."
+
+    /**
      * Sent to the model when the library has nothing relevant, so a general
-     * answer is never presented as if it came from the user's documents.
+     * answer is labeled as general knowledge and never presented as if it
+     * came from the user's documents.
      */
     private const val NO_LIBRARY_MATCH_INSTRUCTION =
         "No relevant passages were found in the user's downloaded library for this question. " +
-            "Answer from your own general knowledge, and state clearly that the answer " +
-            "does not come from the library."
+            "Say that no library source covers it. Label any further answer as general knowledge, " +
+            "and state that it does not come from the library. Do not invent library sources."
 
     /** Whole-file parse results kept between questions; entries are re-read when the file changes. */
     private const val MAX_CACHED_FILES = 24
@@ -96,6 +123,9 @@ object RagRetriever {
         "please", "can", "did", "some", "kind", "sort", "type", "around",
     )
 
+    private val inflections = setOf("s", "es", "ed", "ing", "er", "ers")
+    private val citedPagePattern = Regex("""(?:\bp\.|\bpage)\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+
     /**
      * [maxHits] defaults to the current resource mode's passage budget so
      * low-memory devices retrieve less material per question instead of
@@ -104,22 +134,176 @@ object RagRetriever {
     fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int? = null): List<RagHit> {
         val terms = termsOf(question)
         if (terms.isEmpty()) return emptyList()
-        // One library walk feeds every source. Previously documents, ZIM and
-        // maps each walked the whole tree once per question.
-        val inventory = libraryInventory(libraryDir)
+        val matches = runCatching {
+            LibraryAnalysisRepository(context.applicationContext, libraryDir).use { repository ->
+                repository.searchAnalysis(terms)
+            }
+        }.getOrDefault(emptyList())
+        val passageHits = passageHits(context, libraryDir, terms)
+        val coveredPaths = passageHits.mapNotNull { it.linkTarget }.toSet()
         val hits = mutableListOf<RagHit>()
-        hits += documentHits(context, libraryDir, inventory.documents, terms)
-        hits += zimHits(context, libraryDir, inventory.zimArchives, terms)
+        hits += passageHits
+        if (matches.isNotEmpty()) {
+            hits += hitsFromMatchedFiles(context, libraryDir, matches, terms, coveredPaths)
+        }
         hits += bibleHits(context, terms)
-        hits += mapHits(inventory.mapFiles, terms)
         val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
-        // One relevance scale for every source: a ZIM passage, a Bible verse
-        // and a document chunk are compared by how much of the question they
-        // actually cover, not by the score each source happens to emit.
-        return rankByRelevance(
+        val rankedHits = rankByRelevance(
             hits.distinctBy { it.source to it.locator },
             question,
         ).take(limit.coerceAtLeast(1))
+
+        val usedRelativePaths = libraryPathsUsed(matches, rankedHits)
+        if (usedRelativePaths.isNotEmpty()) {
+            runCatching {
+                LibraryAnalysisRepository(context.applicationContext, libraryDir).use { repo ->
+                    repo.recordInteractions(usedRelativePaths)
+                }
+            }
+        }
+
+        return rankedHits
+    }
+
+    /**
+     * Opens only the library files the index already marked as relevant.
+     * Document answers come from the extracted text. ZIM and map answers
+     * come from those files.
+     */
+    private fun hitsFromMatchedFiles(
+        context: Context,
+        libraryDir: File,
+        matches: List<ScoredAnalysisFile>,
+        terms: List<String>,
+        coveredPaths: Set<String>,
+    ): List<RagHit> {
+        val documents = mutableListOf<File>()
+        val zims = mutableListOf<File>()
+        val maps = mutableListOf<File>()
+        DocumentIndexRepository(context.applicationContext, libraryDir).use { documentsIndex ->
+            for (match in matches) {
+                val relative = match.analysis.relativePath
+                val file = runCatching { LibraryFileAccess.resolve(libraryDir, relative) }.getOrNull()
+                    ?: continue
+                when (file.extension.lowercase()) {
+                    "zim" -> if (zims.size < MAX_ZIM_ARCHIVES) zims += file
+                    "mbtiles", "gpx", "kml" -> if (maps.size < MAX_MAP_FILES) maps += file
+                    else -> {
+                        val readable = readableDocument(documentsIndex, libraryDir, file, relative)
+                        if (readable != null && documents.size < MAX_TEXT_FILES) documents += readable
+                    }
+                }
+            }
+        }
+        val hits = mutableListOf<RagHit>()
+        hits += documentHits(context, libraryDir, documents, terms, coveredPaths)
+        hits += zimHits(context, libraryDir, zims, terms)
+        hits += mapHits(libraryDir, maps, terms)
+        return hits
+    }
+
+    private fun readableDocument(
+        index: DocumentIndexRepository,
+        libraryDir: File,
+        file: File,
+        relativePath: String,
+    ): File? {
+        val row = runCatching { index.findByPath(relativePath) }.getOrNull()
+        if (row != null && row.extractionStatus == DocumentExtractionStatus.READY) {
+            val sidecar = File(libraryDir, "documents/extracted/by-id/${row.documentId}.txt")
+            if (sidecar.isFile && sidecar.length() > 0L) return sidecar
+        }
+        val extension = file.extension.lowercase()
+        return file.takeIf { extension == "txt" || extension == "md" || extension == "markdown" || extension == "mdown" }
+    }
+
+    private fun libraryPathsUsed(matches: List<ScoredAnalysisFile>, hits: List<RagHit>): List<String> {
+        if (matches.isEmpty() || hits.isEmpty()) return emptyList()
+        val targets = hits.mapNotNull { it.linkTarget?.replace('\\', '/') }
+        return matches.map { it.analysis.relativePath }.filter { path ->
+            targets.any { target -> target == path || target.startsWith("$path|") }
+        }
+    }
+
+    /** Characters left for passages after the prior-exchange block is reserved. */
+    fun contextRoom(maxPromptChars: Int, priorExchange: String? = null): Int =
+        (maxPromptChars - earlierBlock(priorExchange).length).coerceAtLeast(0)
+
+    /**
+     * One ranked list for an answer. Document, ZIM, Bible, and map passages
+     * share one relevance check and one score. Duplicate text is removed.
+     * At most [maxSources] sources and [passagesPerSource] passages from each
+     * are kept, and a passage that does not fit [maxPromptChars] is left out.
+     * A weak passage is never added to fill those limits.
+     */
+    fun mergeSources(
+        hits: List<RagHit>,
+        question: String,
+        maxPromptChars: Int = MAX_PROMPT_CHARS,
+        priorExchange: String? = null,
+        maxSources: Int = MAX_ANSWER_SOURCES,
+        passagesPerSource: Int = MAX_ANSWER_PASSAGES,
+    ): List<RagHit> {
+        val relevant = relevantOnly(dedupePassages(hits), question)
+        val ranked = rankByRelevance(relevant, question)
+        val limited = takeSourceBudget(ranked, maxSources, passagesPerSource)
+        return passagesThatFit(limited, contextRoom(maxPromptChars, priorExchange))
+    }
+
+    /**
+     * One tappable citation per file and page. The label is the file name
+     * plus the page when the passage has one. A ZIM label is the archive
+     * and article. A Bible label is the translation and verse. The same
+     * file and page is listed once.
+     */
+    fun sourceCitations(hits: List<RagHit>): List<SourceLink> {
+        val links = mutableListOf<SourceLink>()
+        val seen = HashSet<String>()
+        for (hit in hits) {
+            val kind = hit.linkKind ?: continue
+            val target = hit.linkTarget?.takeIf { it.isNotBlank() } ?: continue
+            val page = citedPage(hit)
+            val label = citationLabel(hit, page)
+            if (label.isBlank()) continue
+            val key = "$kind\u0000$target\u0000${page ?: hit.locator}"
+            if (!seen.add(key)) continue
+            links += SourceLink(label, kind, target, page)
+        }
+        return links
+    }
+
+    /** The sources line written under an answer. Each label is the tap target. */
+    fun sourceLine(links: List<SourceLink>): String {
+        if (links.isEmpty()) return ""
+        return "Sources: " + links.joinToString("; ") { it.label }
+    }
+
+    private fun citedPage(hit: RagHit): Int? {
+        if (hit.linkKind != SourceLinkKind.DOCUMENT) return null
+        val match = citedPagePattern.find(hit.locator) ?: citedPagePattern.find(hit.source)
+        return match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun citationLabel(hit: RagHit, page: Int?): String {
+        val name = hit.source.substringBefore(" · ").trim().ifBlank { hit.source.trim() }
+        val place = when (hit.linkKind) {
+            SourceLinkKind.ZIM_ARTICLE ->
+                hit.source.substringAfter(" · ", "").trim().ifBlank { hit.locator.trim() }
+            SourceLinkKind.BIBLE -> hit.locator.trim()
+            else -> when {
+                page != null -> "p. $page"
+                else -> {
+                    val locator = hit.locator.trim()
+                    when {
+                        locator.isEmpty() || locator.equals(name, ignoreCase = true) -> ""
+                        locator.startsWith("$name ·", ignoreCase = true) ->
+                            locator.substringAfter(" · ").trim()
+                        else -> locator
+                    }
+                }
+            }
+        }
+        return if (place.isBlank() || place.equals(name, ignoreCase = true)) name else "$name · $place"
     }
 
     /** Prompt + short source label for the user bubble, or (question, null) when nothing matched. */
@@ -127,25 +311,25 @@ object RagRetriever {
         question: String,
         hits: List<RagHit>,
         maxPromptChars: Int = MAX_PROMPT_CHARS,
+        priorExchange: String? = null,
     ): Pair<String, String?> {
+        val priorBlock = earlierBlock(priorExchange)
         if (hits.isEmpty()) {
             // No relevant library material: say so explicitly instead of
             // letting a general answer look library-backed.
-            return "$NO_LIBRARY_MATCH_INSTRUCTION\n\nQuestion: $question" to null
+            return "$priorBlock$NO_LIBRARY_MATCH_INSTRUCTION\n\nQuestion: $question" to null
         }
         val contextText = StringBuilder()
         val included = mutableListOf<RagHit>()
+        val room = contextRoom(maxPromptChars, priorExchange)
         for (hit in hits) {
             val block = "[${included.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
-            if (contextText.length + block.length > maxPromptChars && included.isNotEmpty()) break
+            if (contextText.length + block.length > room && included.isNotEmpty()) break
             if (contextText.isNotEmpty()) contextText.append("\n\n")
             contextText.append(block)
             included += hit
         }
-        val prompt = "Answer using the library sources below when they are relevant, and cite them by number or name like [1].\n" +
-            "Give a direct answer first, then organized details drawn from the sources themselves: " +
-            "use short headings for distinct aspects the question touches. " +
-            "Quote or closely paraphrase source lines for the details; do not invent facts beyond the sources.\n\n$contextText\n\nQuestion: $question"
+        val prompt = "$ANSWER_INSTRUCTION\n\n$priorBlock$contextText\n\nQuestion: $question"
         val label = included.map { it.source }.distinct().joinToString("; ").take(140)
         return prompt to label
     }
@@ -158,6 +342,24 @@ object RagRetriever {
             .take(12)
 
     /**
+     * Search text for this turn. A short follow-up such as "what temperature?"
+     * keeps the previous question and a short slice of the previous answer, so
+     * retrieval stays on that subject. A new question with its own content
+     * words is searched alone.
+     */
+    fun retrievalQuestion(
+        current: String,
+        previousUser: String? = null,
+        previousAnswer: String? = null,
+    ): String {
+        if (termsOf(current).size >= 3) return current
+        val priorUser = previousUser?.trim().orEmpty()
+        if (priorUser.isEmpty()) return current
+        val priorAnswer = previousAnswer?.trim()?.take(280).orEmpty()
+        return listOf(current, priorUser, priorAnswer).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    /**
      * Reranks [hits] for general chat: passages whose title/locator contains
      * a question term first, then raw term coverage, then BM25. BM25 alone
      * lets one huge archive dominate (a plant article mentioning "water"
@@ -167,12 +369,12 @@ object RagRetriever {
         val terms = termsOf(question)
         if (terms.isEmpty()) return hits
         fun titleMatches(hit: RagHit): Int {
-            val title = hit.source.substringAfter("·", hit.source).lowercase()
-            return terms.count { it in title }
+            val title = hit.source.substringAfter("·", hit.source)
+            return terms.count { containsTerm(title, it) }
         }
         fun coverage(hit: RagHit): Int {
-            val haystack = "${hit.source} ${hit.locator} ${hit.text}".lowercase()
-            return terms.count { it in haystack }
+            val haystack = "${hit.source} ${hit.locator} ${hit.text}"
+            return terms.count { containsTerm(haystack, it) }
         }
         return hits.sortedWith(
             compareByDescending<RagHit> { titleMatches(it) }
@@ -200,14 +402,14 @@ object RagRetriever {
         return hits.filter { hit ->
             val body = haystackOf(hit)
             val heading = headingOf(hit)
-            val matched = terms.filter { body.contains(termPrefix(it)) }
+            val matched = terms.filter { containsTerm(body, it) }
             if (matched.size < required) return@filter false
             val coverage = matched.sumOf { weights[it] ?: 0.0 } / total
             if (coverage < MIN_WEIGHTED_COVERAGE) return@filter false
             // A passage must be about the question, not merely mention a
             // word from it: its title/section has to name a matched term, or
             // its body has to cover most of the question.
-            val headingMatch = matched.any { heading.contains(termPrefix(it)) }
+            val headingMatch = matched.any { containsTerm(heading, it) }
             headingMatch || coverage >= TITLE_FREE_COVERAGE
         }.sortedByDescending { relevanceOf(it, terms, weights, total) }
     }
@@ -241,8 +443,7 @@ object RagRetriever {
     private fun termWeights(terms: List<String>, hits: List<RagHit>): Map<String, Double> {
         val haystacks = hits.map(::haystackOf)
         return terms.associateWith { term ->
-            val prefix = termPrefix(term)
-            val documentFrequency = haystacks.count { it.contains(prefix) }
+            val documentFrequency = haystacks.count { containsTerm(it, term) }
             ln(1.0 + hits.size.toDouble() / (1 + documentFrequency))
         }
     }
@@ -264,28 +465,93 @@ object RagRetriever {
         val heading = headingOf(hit)
         var score = 0.0
         for (term in terms) {
-            val prefix = termPrefix(term)
-            if (!body.contains(prefix)) continue
+            if (!containsTerm(body, term)) continue
             val weight = weights[term] ?: 0.0
             score += weight
-            if (heading.contains(prefix)) score += weight * HEADING_WEIGHT
+            if (containsTerm(heading, term)) score += weight * HEADING_WEIGHT
         }
         return score / (total * (1.0 + HEADING_WEIGHT))
     }
 
     /**
-     * Prefix compared instead of the whole word so "purify" also matches
-     * "purifier"/"purification"; five characters is enough to keep distinct
-     * English words apart in this corpus.
+     * "purify" matches "purification". A shorter word matches the word and its
+     * inflections ("cook", "cooking") and does not match a different word that
+     * only begins the same way ("cookies").
      */
-    private fun termPrefix(term: String): String =
-        if (term.length >= 5) term.take(5) else term
+    private fun containsTerm(text: String, term: String): Boolean {
+        if (term.isEmpty()) return false
+        val prefix = if (term.length >= 5) term.take(5) else term
+        return text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).any { token ->
+            if (token.isEmpty()) return@any false
+            if (term.length >= 5) {
+                token.startsWith(prefix)
+            } else {
+                token == term || isInflection(term, token)
+            }
+        }
+    }
+
+    private fun isInflection(term: String, token: String): Boolean {
+        if (!token.startsWith(term) || token.length == term.length) return false
+        return token.substring(term.length) in inflections
+    }
 
     /**
      * Keeps at most [perSource] hits per archive (the source prefix before
      * " · "), preserving order. For general chat this stops one huge archive
      * from filling the whole prompt with its own passages.
      */
+    private fun earlierBlock(priorExchange: String?): String {
+        val earlier = priorExchange?.trim()?.take(560).orEmpty()
+        return if (earlier.isEmpty()) "" else "Earlier in this conversation:\n$earlier\n\n"
+    }
+
+    /** Same passage text from two files counts once. The higher score is kept. */
+    private fun dedupePassages(hits: List<RagHit>): List<RagHit> {
+        val best = LinkedHashMap<String, RagHit>()
+        for (hit in hits) {
+            val text = hit.text.lowercase().replace(Regex("\\s+"), " ").trim()
+            val key = text.ifBlank { "${hit.source}\u0000${hit.locator}\u0000${hit.linkTarget.orEmpty()}" }
+            val current = best[key]
+            if (current == null || hit.score > current.score) best[key] = hit
+        }
+        return best.values.toList()
+    }
+
+    private fun takeSourceBudget(
+        hits: List<RagHit>,
+        maxSources: Int,
+        passagesPerSource: Int,
+    ): List<RagHit> {
+        if (maxSources <= 0 || passagesPerSource <= 0) return emptyList()
+        val passages = HashMap<String, Int>()
+        val sources = LinkedHashSet<String>()
+        val kept = mutableListOf<RagHit>()
+        for (hit in hits) {
+            val key = hit.source.substringBefore(" · ")
+            val count = passages[key] ?: 0
+            if (count >= passagesPerSource) continue
+            if (key !in sources && sources.size >= maxSources) continue
+            sources += key
+            passages[key] = count + 1
+            kept += hit
+        }
+        return kept
+    }
+
+    private fun passagesThatFit(hits: List<RagHit>, room: Int): List<RagHit> {
+        val kept = mutableListOf<RagHit>()
+        var used = 0
+        for (hit in hits) {
+            val block = "[${kept.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
+            val separator = if (used > 0) 2 else 0
+            if (used + separator + block.length > room) continue
+            used += separator + block.length
+            kept += hit
+        }
+        return kept
+    }
+
     fun limitPerSource(hits: List<RagHit>, perSource: Int): List<RagHit> {
         if (perSource <= 0) return hits
         val counts = HashMap<String, Int>()
@@ -341,51 +607,6 @@ object RagRetriever {
     // Documents (extracted sidecars + loose text files), chunk-scored.
     // ------------------------------------------------------------------
 
-    private class LibraryInventory(
-        val documents: List<File>,
-        val zimArchives: List<File>,
-        val mapFiles: List<File>,
-    )
-
-    /** One walk of the library tree, partitioned by what each source needs. */
-    private fun libraryInventory(libraryDir: File): LibraryInventory {
-        if (!libraryDir.isDirectory) {
-            return LibraryInventory(emptyList(), emptyList(), emptyList())
-        }
-        val documents = mutableListOf<File>()
-        fun addDocument(file: File) {
-            if (!file.isFile || file.length() == 0L || file.name.endsWith(".partial")) return
-            documents += file
-        }
-        val extracted = File(libraryDir, "documents/extracted")
-        File(extracted, "by-id").listFiles()
-            ?.filter { it.extension.equals("txt", true) }
-            ?.sortedBy { it.name }
-            ?.forEach(::addDocument)
-        extracted.listFiles()
-            ?.sortedBy { it.name }
-            ?.filter { it.name.endsWith(".extracted.txt") }
-            ?.forEach(::addDocument)
-
-        val zims = mutableListOf<File>()
-        val maps = mutableListOf<File>()
-        libraryDir.walkTopDown()
-            .onEnter { dir -> dir.name != "databases" && dir.name != "extracted" }
-            .forEach { file ->
-                if (!file.isFile) return@forEach
-                when (file.extension.lowercase()) {
-                    "zim" -> zims += file
-                    "mbtiles", "gpx", "kml" -> maps += file
-                    "txt", "md", "markdown" -> if (documents.size < MAX_TEXT_FILES) addDocument(file)
-                }
-            }
-        return LibraryInventory(
-            documents = documents.distinctBy { it.absolutePath }.take(MAX_TEXT_FILES),
-            zimArchives = zims.sortedByDescending { it.lastModified() }.take(MAX_ZIM_ARCHIVES),
-            mapFiles = maps.sortedByDescending { it.lastModified() }.take(MAX_MAP_FILES),
-        )
-    }
-
     private class Chunk(
         val source: String,
         val locator: String,
@@ -439,22 +660,46 @@ object RagRetriever {
         }
     }
 
+    private fun passageHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
+        val passages = runCatching {
+            PassageIndexRepository(context.applicationContext, libraryDir).use { index ->
+                index.search(terms, limit = 40)
+            }
+        }.getOrDefault(emptyList())
+        return passages.map { passage ->
+            val locator = PassageText.locator(passage.sectionTitle, passage.pageNumber)
+                .ifBlank { passage.fileName }
+            RagHit(
+                source = passage.fileName,
+                locator = locator,
+                text = passage.text.trim().take(1400),
+                score = terms.count { term ->
+                    PassageText.accepts("${passage.fileName} ${passage.sectionTitle.orEmpty()} ${passage.text}", term)
+                }.toDouble(),
+                linkKind = SourceLinkKind.DOCUMENT,
+                linkTarget = passage.relativePath,
+            )
+        }
+    }
+
     private fun documentHits(
         context: Context,
         libraryDir: File,
         files: List<File>,
         terms: List<String>,
+        coveredPaths: Set<String>,
     ): List<RagHit> {
         if (files.isEmpty()) return emptyList()
         val records = sidecarRecords(context, libraryDir, files)
         val chunks = mutableListOf<Chunk>()
         for (file in files) {
             if (chunks.size >= MAX_CHUNKS) break
+            val record = records[file.nameWithoutExtension]
+            val linkTarget = record?.relativePath ?: relativePathOf(libraryDir, file)
+            if (linkTarget in coveredPaths) continue
             val cached = cachedChunks(file, "doc") { readLimited(file, MAX_FILE_CHARS) }
             if (cached.isEmpty()) continue
-            val record = records[file.nameWithoutExtension]
             val source = record?.displayName ?: displaySourceName(file)
-            val linkTarget = record?.relativePath ?: relativePathOf(libraryDir, file)
             for (cachedChunk in cached) {
                 if (chunks.size >= MAX_CHUNKS) break
                 val locator = cachedChunk.section?.let { "$source · $it" } ?: source
@@ -718,15 +963,16 @@ object RagRetriever {
     // Map metadata (MBTiles metadata table, GPX/KML text).
     // ------------------------------------------------------------------
 
-    private fun mapHits(files: List<File>, terms: List<String>): List<RagHit> {
+    private fun mapHits(libraryDir: File, files: List<File>, terms: List<String>): List<RagHit> {
         if (files.isEmpty()) return emptyList()
         val chunks = mutableListOf<Chunk>()
         for (file in files) {
             if (chunks.size >= MAX_CHUNKS) break
+            val target = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }.getOrNull()
             val cached = cachedChunks(file, "map") { mapFileText(file) }
             for (cachedChunk in cached) {
                 if (chunks.size >= MAX_CHUNKS) break
-                chunks += Chunk(file.name, file.name, cachedChunk.text, cachedChunk.lower)
+                chunks += Chunk(file.name, file.name, cachedChunk.text, cachedChunk.lower, target)
             }
         }
         return scoreTopChunks(chunks, terms, maxPerSource = 1)

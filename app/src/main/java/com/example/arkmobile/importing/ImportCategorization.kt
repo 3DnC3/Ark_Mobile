@@ -2,6 +2,7 @@ package com.example.arkmobile.importing
 
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.DocumentIndexRules
+import com.example.arkmobile.library.LibraryContentAnalyzer
 import com.example.arkmobile.library.LibraryPaths
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,10 @@ internal const val ERR_INVAL = 22
 private const val NOTE_LEFT = "Left uncategorized"
 private const val MAX_MARKER_BYTES = 8192
 private const val EMPTY_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
-private val ELIGIBLE = setOf("pdf", "txt", "md", "docx")
+private val ELIGIBLE = setOf(
+    "pdf", "txt", "md", "markdown", "mdown", "docx", "epub",
+    "html", "htm", "csv", "json", "xml", "yaml", "yml",
+)
 private val MARKER_NAME = Regex(
     "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.g([1-9][0-9]{0,8})\\.txt$",
 )
@@ -119,16 +123,17 @@ internal object ImportCategorization {
         explicitCategory: String,
         index: CategoryIndex,
     ): CategoryFiling {
-        if (explicitCategory.isNotEmpty()) {
+        if (explicitCategory.isNotEmpty() && explicitCategory != LibraryPaths.AUTO_CATEGORY) {
             return CategoryFiling(source, explicitCategory, filed = false)
         }
+        val auto = explicitCategory == LibraryPaths.AUTO_CATEGORY
         val held = FilingHold(source)
         try {
             return withContext(Dispatchers.IO) {
                 mutex.withLock {
                     activeDocumentIds.add(documentId)
                     try {
-                        val filing = categorizeLocked(library, documentId, source, extension, fullText, index)
+                        val filing = categorizeLocked(library, documentId, source, extension, fullText, auto, index)
                         held.file = filing.file
                         held.categoryId = filing.categoryId
                         held.filed = filing.filed
@@ -156,6 +161,7 @@ internal object ImportCategorization {
         source: File,
         extension: String,
         fullText: String,
+        auto: Boolean,
         index: CategoryIndex,
     ): CategoryFiling {
         val row = index.findById(documentId) ?: return stay(source)
@@ -164,7 +170,9 @@ internal object ImportCategorization {
             return stay(source)
         }
         if (row.extension.lowercase() !in ELIGIBLE || !validSource(relative)) return stay(source)
-        val category = DocumentCategoryClassifier.classify(source.name, fullText) ?: return stay(source)
+        val analysis = LibraryContentAnalyzer.analyze(source.name, fullText, extension)
+        val category = analysis.detectedCategoryId
+            ?: if (auto) LibraryPaths.OTHER_INTERESTS else return stay(source)
         if (category !in ACCEPTED) return stay(source)
         if (!volume.publicationEnabled(library)) return stay(source, NOTE_LEFT)
         val root = library.canonicalFile

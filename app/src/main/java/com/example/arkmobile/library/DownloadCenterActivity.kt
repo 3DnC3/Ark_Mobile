@@ -1039,7 +1039,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         container.removeAllViews()
         container.addView(vaultSectionHeader(detail.heading.ifBlank { getString(R.string.download_files) }))
         val placed = LibraryPaths.place(
-            storage.libraryDir, selectedCategory(), detail.epubFileName, "epub",
+            storage.libraryDir, vaultCategory(detail), detail.epubFileName, "epub",
         )
         val destination = placed?.destination
         val installedCurrent = destination?.isFile == true &&
@@ -1086,7 +1086,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             setStatus("A download is already running.", failed = true, succeeded = false)
             return
         }
-        val category = selectedCategory()
+        val category = vaultCategory(detail)
         val placed = LibraryPaths.place(
             storage.libraryDir, category, detail.epubFileName, "epub",
         )
@@ -1140,7 +1140,7 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun partialBytesForTierFile(fileName: String): Long {
-        val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), fileName, "zim")
+        val placed = LibraryPaths.place(storage.libraryDir, tierCategory(), fileName, "zim")
         return placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
     }
 
@@ -1615,13 +1615,12 @@ class DownloadCenterActivity : AppCompatActivity() {
             setStatus("A download is already running.", failed = true, succeeded = false)
             return
         }
-        val category = selectedCategory()
         // Combined pre-download check: every file must fit under the
         // mandatory 5% reserve (each is re-checked in the service too).
         val requiredTotal = StorageCapacity.totalRequired(
             files.map { file ->
                 val placed = LibraryPaths.place(
-                    storage.libraryDir, category, file.name,
+                    storage.libraryDir, categoryFor(item.title, file.name), file.name,
                     file.name.substringAfterLast('.', ""),
                 )
                 val partial = placed?.partial?.takeIf { it.isFile }?.length() ?: 0L
@@ -1665,7 +1664,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             setStatus(getString(R.string.download_no_direct_url), failed = true, succeeded = false)
             return
         }
-        val category = selectedCategory()
+        val category = categoryFor(item.title, file.name)
         if (LibraryPaths.place(storage.libraryDir, category, file.name, extension) == null) {
             iaBulkPending.clear()
             iaBulkActive = false
@@ -1697,7 +1696,7 @@ class DownloadCenterActivity : AppCompatActivity() {
                 } else {
                     getString(R.string.download_size_unknown)
                 }
-                val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), tierFileName, "zim")
+                val placed = LibraryPaths.place(storage.libraryDir, tierCategory(), tierFileName, "zim")
                 val extra = when {
                     placed?.partial?.exists() == true -> resumeText(placed.partial.length(), tierEntry.sizeBytes)
                     else -> getString(R.string.download_zim_note)
@@ -1722,7 +1721,7 @@ class DownloadCenterActivity : AppCompatActivity() {
                 getString(R.string.download_size_unknown)
             }
             val placed = LibraryPaths.place(
-                storage.libraryDir, selectedCategory(), curated.resolvedFileName, "zim",
+                storage.libraryDir, categoryFor(curated.entry.title, curated.resolvedFileName), curated.resolvedFileName, "zim",
             )
             val extra = when {
                 placed?.partial?.exists() == true -> resumeText(placed.partial.length(), curated.sizeBytes)
@@ -1752,7 +1751,7 @@ class DownloadCenterActivity : AppCompatActivity() {
         } else {
             getString(R.string.download_size_unknown)
         }
-        val placed = LibraryPaths.place(storage.libraryDir, selectedCategory(), file.name, extension)
+        val placed = LibraryPaths.place(storage.libraryDir, categoryFor(item.title, file.name), file.name, extension)
         val extra = when {
             !LibraryPaths.canStore(extension) -> LibraryPaths.SUPPORTED_SUMMARY
             placed?.destination?.exists() == true -> getString(R.string.download_already_saved)
@@ -1831,17 +1830,25 @@ class DownloadCenterActivity : AppCompatActivity() {
         val placed = when (currentMode) {
             ProviderMode.KIWIX_CATALOG -> {
                 val tierEntry = selectedTier?.let { wikiTierEntries[it] }
-                val curatedFile = selectedCuratedCard()?.resolved?.resolvedFileName
-                val fileName = tierEntry?.let { WikipediaTiers.fileNameOf(it) } ?: curatedFile
-                fileName?.let {
+                if (tierEntry != null) {
                     LibraryPaths.place(
-                        storage.libraryDir, selectedCategory(), it, "zim",
+                        storage.libraryDir, tierCategory(), WikipediaTiers.fileNameOf(tierEntry), "zim",
                     )
+                } else {
+                    val curated = selectedCuratedCard()
+                    val fileName = curated?.resolved?.resolvedFileName
+                    if (curated != null && fileName != null) {
+                        LibraryPaths.place(
+                            storage.libraryDir, categoryFor(curated.entry.title, fileName), fileName, "zim",
+                        )
+                    } else {
+                        null
+                    }
                 }
             }
             ProviderMode.INTERNET_ARCHIVE -> selectedFile?.let { file ->
                 LibraryPaths.place(
-                    storage.libraryDir, selectedCategory(), file.name,
+                    storage.libraryDir, categoryFor(archiveItem?.title.orEmpty(), file.name), file.name,
                     file.name.substringAfterLast('.', ""),
                 )
             }
@@ -1901,8 +1908,8 @@ class DownloadCenterActivity : AppCompatActivity() {
                     setStatus(getString(R.string.wiki_state_insufficient), failed = true, succeeded = false)
                     return
                 }
-                val tierCategory = selectedCategory()
-                if (LibraryPaths.place(storage.libraryDir, tierCategory, tierFileName, "zim") == null) {
+                val tierFolder = tierCategory()
+                if (LibraryPaths.place(storage.libraryDir, tierFolder, tierFileName, "zim") == null) {
                     setStatus("That file name cannot be saved.", failed = true, succeeded = false)
                     return
                 }
@@ -1924,7 +1931,7 @@ class DownloadCenterActivity : AppCompatActivity() {
                     identifier = tierEntry.id,
                     fileName = tierFileName,
                     extension = "zim",
-                    category = tierCategory,
+                    category = tierFolder,
                     url = tierEntry.downloadUrl,
                     expectedBytes = tierEntry.sizeBytes,
                     sha256Url = tierEntry.sha256Url.orEmpty(),
@@ -1942,7 +1949,6 @@ class DownloadCenterActivity : AppCompatActivity() {
             // The list is assumed accurate: download even if the background
             // size/SHA check has not resolved a row yet. The service does the
             // final HEAD, size and libzim validation.
-            val category = selectedCategory()
             val specs = mutableListOf<CuratedSpec>()
             var totalRequired = 0L
             for (curatedEntry in curatedEntries) {
@@ -1951,13 +1957,15 @@ class DownloadCenterActivity : AppCompatActivity() {
                 val url = resolved?.resolvedUrl ?: curatedEntry.url
                 val sizeBytes = resolved?.sizeBytes ?: 0L
                 val sha256Url = resolved?.sha256Url.orEmpty()
-                if (LibraryPaths.place(storage.libraryDir, category, fileName, "zim") == null) {
+                val category = categoryFor(curatedEntry.title, fileName)
+                val placed = LibraryPaths.place(storage.libraryDir, category, fileName, "zim")
+                if (placed == null) {
                     setStatus("That file name cannot be saved.", failed = true, succeeded = false)
                     return
                 }
                 totalRequired += StorageCapacity.requiredNow(
                     sizeBytes,
-                    partialBytesForTierFile(fileName),
+                    placed.partial.takeIf { it.isFile }?.length() ?: 0L,
                 )
                 specs += CuratedSpec(curatedEntry, fileName, url, sizeBytes, sha256Url, category)
             }
@@ -1996,7 +2004,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             setStatus(getString(R.string.download_no_direct_url), failed = true, succeeded = false)
             return
         }
-        val category = selectedCategory()
+        val category = categoryFor(item.title, file.name)
         val placed = LibraryPaths.place(storage.libraryDir, category, file.name, extension)
         if (placed == null) {
             setStatus("That file name cannot be saved.", failed = true, succeeded = false)
@@ -2066,8 +2074,7 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     private fun showCategoryFiles() {
         val category = selectedCategory()
-        val label = LibraryPaths.categoryLabels.firstOrNull { it.first == category }?.second
-            ?: if (category == DEFAULT_DOWNLOAD_CATEGORY) "Review / Unclassified" else category
+        val label = LibraryPaths.labelFor(category) ?: category
         findViewById<TextView>(R.id.tv_category_files_label).text =
             getString(R.string.download_category_files, label)
         val rows = findViewById<LinearLayout>(R.id.category_file_rows)
@@ -2131,7 +2138,43 @@ class DownloadCenterActivity : AppCompatActivity() {
         return row
     }
 
-    private fun selectedCategory(): String = DEFAULT_DOWNLOAD_CATEGORY
+    /**
+     * Folder chosen from the current selection's own metadata so a download
+     * lands in its category folder from the first byte. Wikipedia tiers are
+     * reference works; curated and Internet Archive titles are analyzed.
+     */
+    private fun selectedCategory(): String = when (currentMode) {
+        ProviderMode.KIWIX_CATALOG -> {
+            if (selectedTier != null) {
+                tierCategory()
+            } else {
+                val curated = selectedCuratedCard()
+                if (curated == null) {
+                    LibraryPaths.OTHER_INTERESTS
+                } else {
+                    categoryFor(curated.entry.title, curated.resolved?.resolvedFileName ?: curated.entry.fileName)
+                }
+            }
+        }
+        ProviderMode.INTERNET_ARCHIVE -> {
+            val item = archiveItem
+            val file = selectedFile
+            if (item == null || file == null) LibraryPaths.OTHER_INTERESTS else categoryFor(item.title, file.name)
+        }
+        ProviderMode.FIELD_MANUAL_VAULT -> {
+            val detail = vaultCurrentDetail
+            if (detail == null) LibraryPaths.OTHER_INTERESTS else vaultCategory(detail)
+        }
+    }
+
+    private fun tierCategory(): String = "08_General_Reference"
+
+    private fun vaultCategory(detail: VaultPublicationDetail): String =
+        categoryFor("${detail.heading} ${detail.slug}", detail.epubFileName)
+
+    /** Title metadata is short, so use the lower-confidence metadata classifier. */
+    private fun categoryFor(title: String, fileName: String): String =
+        LibraryContentAnalyzer.classifyMetadata(fileName, title) ?: LibraryPaths.OTHER_INTERESTS
 
     private fun applyWindow() {
         ScreenDisplay.apply(
@@ -2144,7 +2187,6 @@ class DownloadCenterActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
-        private const val DEFAULT_DOWNLOAD_CATEGORY = "09_Review_Unclassified"
 
         fun createIntent(context: Context, redFilterActive: Boolean): Intent {
             return Intent(context, DownloadCenterActivity::class.java)

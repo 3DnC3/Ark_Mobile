@@ -9,6 +9,12 @@ import java.io.File
  */
 object LibraryPaths {
 
+    /** Import setting value that asks the analyzer to choose a category from the content. */
+    const val AUTO_CATEGORY = "auto"
+
+    /** Catch-all used when the analyzer cannot prove a more specific subject. */
+    const val OTHER_INTERESTS = "09_Other_Interests"
+
     val categories = listOf(
         "01_Preparedness_Survival",
         "02_Medical_Health",
@@ -36,6 +42,13 @@ object LibraryPaths {
     )
 
     val storageBranches = listOf("02_DOCUMENTS", "03_ZIM_ARCHIVES", "04_MAPS")
+
+    /** Display name for a subject category, or null for the review folder. */
+    fun labelFor(categoryId: String?): String? =
+        categoryLabels.firstOrNull { it.first == categoryId }?.second
+
+    /** The nine categories shown in every picker. Review is deliberately excluded. */
+    fun subjectCategories(): List<String> = categoryLabels.map { it.first }
 
     const val SUPPORTED_SUMMARY =
         "This app can store TXT, Markdown, PDF, DOC, DOCX, EPUB, HTML, CSV, JSON, XML, YAML, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, EPUB, HTML, CSV, JSON, XML, YAML, MBTiles, GPX, KML, and ZIM."

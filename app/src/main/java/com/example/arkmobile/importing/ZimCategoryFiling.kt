@@ -1,5 +1,6 @@
 package com.example.arkmobile.importing
 
+import com.example.arkmobile.library.LibraryContentAnalyzer
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.library.ZimArchive
 import com.example.arkmobile.library.ZimText
@@ -8,8 +9,8 @@ import com.example.arkmobile.library.ZimText
  * Chooses a ZIM folder from archive text.
  * An explicit category is kept. A null classification stays unfiled so placement
  * uses 03_ZIM_ARCHIVES/09_Other_Interests. 09_Review_Unclassified is not a result.
- * The document scorer is unchanged: body points cap at 6, so a file whose name
- * has no category word stays unfiled even when the articles match.
+ * The whole sampled archive is analyzed, so a name without a category word still
+ * files when the articles clearly cover one subject.
  */
 internal object ZimCategoryFiling {
 
@@ -41,8 +42,10 @@ internal object ZimCategoryFiling {
     }
 
     fun folderId(explicitCategory: String, fileName: String, sample: String): String {
-        if (explicitCategory.isNotEmpty()) return explicitCategory
-        val id = DocumentCategoryClassifier.classify(fileName, sample) ?: return ""
+        if (explicitCategory.isNotEmpty() && explicitCategory != LibraryPaths.AUTO_CATEGORY) {
+            return explicitCategory
+        }
+        val id = LibraryContentAnalyzer.analyze(fileName, sample, "zim").detectedCategoryId ?: return ""
         if (id !in acceptedIds) return ""
         return id
     }
