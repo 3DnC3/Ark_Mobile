@@ -2,6 +2,7 @@ package com.example.arkmobile
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.synthesize.LlamaPassageSynthesizer
 import dagger.hilt.android.HiltAndroidApp
 import org.meshtastic.sdk.storage.sqldelight.AndroidContextHolder
@@ -18,5 +19,6 @@ class ArkMobileApp : Application() {
         // The chat model loads when AI Chat opens. The manual answer model
         // loads only from its button.
         LlamaPassageSynthesizer.register(this)
+        SurvivalDiagnosticsStore.noteProcess(this)
     }
 }

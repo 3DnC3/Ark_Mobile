@@ -38,8 +38,16 @@ android {
         }
     }
 
+    val survivalDiagnostics = providers.gradleProperty("ark.survivalDiagnostics").orNull == "true"
+
     buildTypes {
+        debug {
+            // Present in debug, still off until the settings switch is on.
+            buildConfigField("boolean", "SURVIVAL_DIAGNOSTICS", "true")
+        }
         release {
+            // Omitted unless this build is assembled with -Park.survivalDiagnostics=true.
+            buildConfigField("boolean", "SURVIVAL_DIAGNOSTICS", survivalDiagnostics.toString())
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -53,6 +61,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

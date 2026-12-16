@@ -335,6 +335,13 @@
     <string name="setting_display_title">Display &amp; Accessibility</string>
     <string name="setting_display_subtitle">Red filter and brightness.</string>
 
+    <string name="setting_diagnostics_title">Survival diagnostics</string>
+    <string name="setting_diagnostics_subtitle">Off until you turn it on. Timings only.</string>
+    <string name="setting_diagnostics_switch">Record timings</string>
+    <string name="setting_diagnostics_body">Records timings, memory, and retrieval scores. It does not record search text or manual text. Release builds omit this unless assembled with the diagnostics property.</string>
+    <string name="setting_diagnostics_export">Export</string>
+    <string name="setting_diagnostics_recall">Record retrieval check</string>
+
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
     <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>

@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.widget.EditText
 import android.widget.ImageView
@@ -337,7 +338,10 @@ class MainActivity : AppCompatActivity() {
             params.marginEnd = (8 * density).roundToInt()
             chip.layoutParams = params
             chip.setOnClickListener {
-                startActivity(EmergencyCardActivity.createIntent(this, card.id, isRedFilterActive))
+                val started = SystemClock.elapsedRealtime()
+                startActivity(
+                    EmergencyCardActivity.createIntent(this, card.id, isRedFilterActive, started),
+                )
             }
             row.addView(chip)
         }

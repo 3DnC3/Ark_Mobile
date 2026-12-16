@@ -14,9 +14,14 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.NestedScrollView
+import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.storage.StorageBrowserActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.slider.Slider
 import kotlin.math.roundToInt
@@ -75,6 +80,45 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<MaterialCardView>(R.id.card_about_app).setOnClickListener {
             showAboutDialog()
         }
+
+        val diagnostics = findViewById<MaterialCardView>(R.id.card_survival_diagnostics)
+        if (BuildConfig.SURVIVAL_DIAGNOSTICS) {
+            diagnostics.visibility = View.VISIBLE
+            diagnostics.setOnClickListener { showDiagnostics() }
+        }
+    }
+
+    private fun showDiagnostics() {
+        val check = CheckBox(this)
+        check.text = getString(R.string.setting_diagnostics_switch)
+        check.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        check.isChecked = SurvivalDiagnosticsStore.isEnabled(this)
+        val pad = (16 * resources.displayMetrics.density).roundToInt()
+        check.setPadding(pad, pad, pad, 0)
+        AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(R.string.setting_diagnostics_title)
+            .setMessage(R.string.setting_diagnostics_body)
+            .setView(check)
+            .setPositiveButton(R.string.setting_diagnostics_export) { _, _ ->
+                SurvivalDiagnosticsStore.setEnabled(this, check.isChecked)
+                showMessageDialog(
+                    R.string.setting_diagnostics_title,
+                    SurvivalDiagnosticsStore.export(this),
+                )
+            }
+            .setNegativeButton(R.string.setting_diagnostics_recall) { _, _ ->
+                SurvivalDiagnosticsStore.setEnabled(this, check.isChecked)
+                lifecycleScope.launch {
+                    val message = withContext(Dispatchers.IO) {
+                        SurvivalDiagnosticsStore.recordRecall(this@SettingsActivity)
+                    }
+                    if (!isDestroyed) showMessageDialog(R.string.setting_diagnostics_title, message)
+                }
+            }
+            .setNeutralButton(android.R.string.cancel) { _, _ ->
+                SurvivalDiagnosticsStore.setEnabled(this, check.isChecked)
+            }
+            .show()
     }
 
     private fun showAiSettingsDialog() {

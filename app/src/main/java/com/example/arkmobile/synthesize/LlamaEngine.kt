@@ -6,6 +6,9 @@ package com.example.arkmobile.synthesize
  */
 internal object LlamaEngine {
     private var libraryReady = false
+    private var resident = false
+
+    fun isLoaded(): Boolean = resident
 
     fun ensureLibrary(): String? {
         if (libraryReady) return null
@@ -22,6 +25,7 @@ internal object LlamaEngine {
         val missing = ensureLibrary()
         if (missing != null) return missing
         val ok = nativeLoad(path, AnswerModelPolicy.CONTEXT, threads.coerceIn(1, 4))
+        resident = ok
         if (ok) return null
         val detail = nativeLastError()
         return detail.ifBlank { "The answer model could not be loaded." }
@@ -35,6 +39,7 @@ internal object LlamaEngine {
 
     fun unload() {
         if (libraryReady) nativeUnload()
+        resident = false
     }
 
     fun lastTokens(): Int = if (libraryReady) nativeLastTokens() else 0

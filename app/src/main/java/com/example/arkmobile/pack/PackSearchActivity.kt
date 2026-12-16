@@ -1,6 +1,7 @@
 package com.example.arkmobile.pack
 
 import android.content.Context
+import android.os.SystemClock
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -17,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
+import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.synthesize.AnswerModelDownload
@@ -247,9 +249,19 @@ class PackSearchActivity : AppCompatActivity() {
         val generation = ++searchGeneration
         status.text = getString(R.string.pack_search_working)
         lifecycleScope.launch {
+            val started = SystemClock.elapsedRealtime()
             val answer = withContext(Dispatchers.IO) {
                 PackSearcher.search(this@PackSearchActivity, query)
             }
+            SurvivalDiagnosticsStore.record(
+                this@PackSearchActivity,
+                "search",
+                mapOf(
+                    "ms" to (SystemClock.elapsedRealtime() - started).toString(),
+                    "status" to answer.status.name,
+                    "passages" to answer.passages.size.toString(),
+                ),
+            )
             if (generation != searchGeneration || isDestroyed) return@launch
             show(answer, query)
         }
