@@ -1,24 +1,51 @@
 package com.example.arkmobile.library
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
+import android.database.SQLException
+import com.example.arkmobile.sqlite.SearchDb
+import com.example.arkmobile.sqlite.SearchSqlite
+import java.io.Closeable
 import java.io.File
 
 /**
  * SQLite storage for stable identities and extraction state of library documents.
  * This index is intentionally independent of the download catalog.
+ * Packs and this file use the bundled FTS5 engine. Other app databases do not.
+ * Write-ahead logging stays off.
  */
 internal class DocumentIndexDatabase(
     context: Context,
     databaseFile: File = File(context.getExternalFilesDir(null), "library/databases/$DATABASE_NAME"),
-) : SQLiteOpenHelper(
-    context,
-    databaseFile.absolutePath,
-    null,
-    DATABASE_VERSION,
-) {
-    override fun onCreate(db: SQLiteDatabase) {
+) : Closeable {
+    init {
+        databaseFile.parentFile?.mkdirs()
+    }
+
+    private val helper = SearchSqlite.openHelper(
+        context,
+        databaseFile.absolutePath,
+        DATABASE_VERSION,
+        object : SearchSqlite.Callback {
+            override fun onCreate(db: SearchDb) = createSchema(db)
+            override fun onUpgrade(db: SearchDb, oldVersion: Int, newVersion: Int) =
+                upgradeSchema(db, oldVersion, newVersion)
+            override fun onDowngrade(db: SearchDb, oldVersion: Int, newVersion: Int) =
+                refuseDowngrade(oldVersion, newVersion)
+            override fun onOpen(db: SearchDb) = ensurePassageFts(db)
+        },
+    )
+
+    val readableDatabase: SearchDb
+        get() = helper.readableDatabase
+
+    val writableDatabase: SearchDb
+        get() = helper.writableDatabase
+
+    override fun close() {
+        helper.close()
+    }
+
+    private fun createSchema(db: SearchDb) {
         db.execSQL(
             """
             CREATE TABLE $TABLE_DOCUMENTS (
@@ -44,7 +71,7 @@ internal class DocumentIndexDatabase(
         createPassageStorage(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+    private fun upgradeSchema(db: SearchDb, oldVersion: Int, newVersion: Int) {
         var version = oldVersion
         while (version < newVersion) {
             val migration = MIGRATIONS[version]
@@ -54,7 +81,7 @@ internal class DocumentIndexDatabase(
         }
     }
 
-    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+    private fun refuseDowngrade(oldVersion: Int, newVersion: Int) {
         throw IllegalStateException(
             "Document-index downgrade from version $oldVersion to $newVersion is not supported.",
         )
@@ -63,7 +90,7 @@ internal class DocumentIndexDatabase(
     companion object {
         const val DATABASE_NAME = "document_index.db"
         const val DATABASE_VERSION = 6
-        private val MIGRATIONS: Map<Int, (SQLiteDatabase) -> Unit> = mapOf(
+        private val MIGRATIONS: Map<Int, (SearchDb) -> Unit> = mapOf(
             1 to { db -> createAnalysisTable(db) },
             2 to { db ->
                 addColumnIfMissing(
@@ -105,7 +132,7 @@ internal class DocumentIndexDatabase(
         )
 
         private fun addColumnIfMissing(
-            db: SQLiteDatabase,
+            db: SearchDb,
             table: String,
             column: String,
             definition: String,
@@ -140,7 +167,7 @@ internal class DocumentIndexDatabase(
         const val COL_ANALYSIS_SOURCE_MODIFIED = "source_modified_ms"
 
         /** One analysis row per library file, keyed by its library-relative path. */
-        private fun createAnalysisTable(db: SQLiteDatabase) {
+        private fun createAnalysisTable(db: SearchDb) {
             db.execSQL(
                 """
                 CREATE TABLE $TABLE_FILE_ANALYSIS (
@@ -187,12 +214,14 @@ internal class DocumentIndexDatabase(
         const val META_PASSAGE_SEARCH = "passage_search"
         const val PASSAGE_SEARCH_FTS5 = "fts5"
         const val PASSAGE_SEARCH_SCAN = "scan"
+        const val PASSAGE_SEARCH_BUILDING = "building"
 
         /**
-         * Passage rows plus an FTS5 index when this SQLite build includes it.
-         * A build without FTS5 keeps the rows and records [PASSAGE_SEARCH_SCAN].
+         * Passage rows. The FTS table is added in [ensurePassageFts] when the
+         * bundled engine is available. A build without FTS5 keeps the rows and
+         * records [PASSAGE_SEARCH_SCAN].
          */
-        private fun createPassageStorage(db: SQLiteDatabase) {
+        private fun createPassageStorage(db: SearchDb) {
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS $TABLE_PASSAGES (
@@ -228,33 +257,79 @@ internal class DocumentIndexDatabase(
                 )
                 """.trimIndent(),
             )
-            val ftsReady = fts5Compiled(db) && runCatching {
-                db.execSQL(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS $TABLE_PASSAGES_FTS USING fts5(
-                        file_name,
-                        section_title,
-                        body,
-                        content='$TABLE_PASSAGES',
-                        content_rowid='$COL_PASSAGE_ID'
-                    )
-                    """.trimIndent(),
-                )
-            }.isSuccess
-            val mode = if (ftsReady) PASSAGE_SEARCH_FTS5 else PASSAGE_SEARCH_SCAN
             db.execSQL(
-                "INSERT OR REPLACE INTO $TABLE_INDEX_META (key, value) VALUES ('$META_PASSAGE_SEARCH', '$mode')",
+                "INSERT OR IGNORE INTO $TABLE_INDEX_META (key, value) VALUES ('$META_PASSAGE_SEARCH', '$PASSAGE_SEARCH_SCAN')",
             )
         }
 
-        private fun fts5Compiled(db: SQLiteDatabase): Boolean {
-            db.rawQuery("PRAGMA compile_options", null).use { cursor ->
-                while (cursor.moveToNext()) {
-                    if (cursor.getString(0).equals("ENABLE_FTS5", ignoreCase = true)) return true
+        /**
+         * Builds [TABLE_PASSAGES_FTS] from the stored passage rows when the
+         * bundled engine is available and the index is not already `fts5`.
+         * An old phone database recorded `scan` because the platform module
+         * was missing. That value is upgraded here. Passage rows are not deleted.
+         * [PASSAGE_SEARCH_BUILDING] is committed before the rebuild so a
+         * stopped build can resume.
+         */
+        private fun ensurePassageFts(db: SearchDb) {
+            if (!tableExists(db, TABLE_INDEX_META) || !tableExists(db, TABLE_PASSAGES)) return
+            if (!SearchSqlite.ftsAvailable()) {
+                if (readMode(db) == PASSAGE_SEARCH_BUILDING) writeMode(db, PASSAGE_SEARCH_SCAN)
+                return
+            }
+            val mode = readMode(db)
+            val hasFts = tableExists(db, TABLE_PASSAGES_FTS)
+            if (mode == PASSAGE_SEARCH_FTS5 && hasFts) return
+            writeMode(db, PASSAGE_SEARCH_BUILDING)
+            try {
+                db.beginTransaction()
+                try {
+                    db.execSQL("DROP TABLE IF EXISTS $TABLE_PASSAGES_FTS")
+                    db.execSQL(
+                        """
+                        CREATE VIRTUAL TABLE $TABLE_PASSAGES_FTS USING fts5(
+                            file_name,
+                            section_title,
+                            body,
+                            content='$TABLE_PASSAGES',
+                            content_rowid='$COL_PASSAGE_ID'
+                        )
+                        """.trimIndent(),
+                    )
+                    db.execSQL("INSERT INTO $TABLE_PASSAGES_FTS($TABLE_PASSAGES_FTS) VALUES('rebuild')")
+                    writeMode(db, PASSAGE_SEARCH_FTS5)
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            } catch (error: SQLException) {
+                if ("no such module: fts5" in error.message.orEmpty()) {
+                    writeMode(db, PASSAGE_SEARCH_SCAN)
+                } else {
+                    throw error
                 }
             }
-            return false
         }
+
+        private fun readMode(db: SearchDb): String? =
+            db.rawQuery(
+                "SELECT value FROM $TABLE_INDEX_META WHERE key = ?",
+                arrayOf(META_PASSAGE_SEARCH),
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else cursor.getString(0)
+            }
+
+        private fun writeMode(db: SearchDb, mode: String) {
+            db.execSQL(
+                "INSERT OR REPLACE INTO $TABLE_INDEX_META (key, value) VALUES (?, ?)",
+                arrayOf(META_PASSAGE_SEARCH, mode),
+            )
+        }
+
+        private fun tableExists(db: SearchDb, name: String): Boolean =
+            db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE name = ? AND type = 'table'",
+                arrayOf(name),
+            ).use { it.moveToFirst() }
 
         const val COL_DOCUMENT_ID = "document_id"
         const val COL_RELATIVE_PATH = "relative_path"

@@ -2,6 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.ContentValues
 import android.content.Context
+import com.example.arkmobile.sqlite.SearchDb
 import java.io.Closeable
 import java.io.File
 import kotlin.math.min
@@ -93,7 +94,7 @@ internal class LibraryAnalysisRepository(
             DocumentIndexDatabase.TABLE_FILE_ANALYSIS,
             null,
             values,
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+            SearchDb.CONFLICT_REPLACE,
         )
         return StoredAnalysis(
             relativePath = path,

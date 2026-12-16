@@ -106,6 +106,8 @@ dependencies {
     implementation(libs.meshtastic.sdk.transport.ble)
     implementation(libs.kable.core)
     implementation(libs.pdfbox.android)
+    // FTS5 for packs and the library index. Other databases stay on the platform SQLite.
+    implementation(libs.sqlite.android)
     implementation(libs.maplibre.android)
     implementation(libs.meshtastic.sdk.storage)
     // Locker feature

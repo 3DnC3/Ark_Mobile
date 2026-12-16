@@ -3,6 +3,7 @@ package com.example.arkmobile.library
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import com.example.arkmobile.sqlite.SearchDb
 import android.webkit.MimeTypeMap
 import java.io.Closeable
 import java.io.File
@@ -389,7 +390,7 @@ class DocumentIndexRepository(
     )
 
     private fun queryById(
-        db: android.database.sqlite.SQLiteDatabase,
+        db: SearchDb,
         id: String,
     ): IndexedDocument? {
         db.query(
@@ -457,7 +458,7 @@ class DocumentIndexRepository(
     // No KTX transaction{} exists for the framework SQLiteDatabase (only Room's
     // SupportSQLiteDatabase has one); manual transaction handling is intentional.
     @android.annotation.SuppressLint("UseKtx")
-    private fun <T> inTransaction(block: (android.database.sqlite.SQLiteDatabase) -> T): T {
+    private fun <T> inTransaction(block: (SearchDb) -> T): T {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         val result = try {

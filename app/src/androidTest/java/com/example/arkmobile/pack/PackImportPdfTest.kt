@@ -74,6 +74,7 @@ class PackImportPdfTest {
             Log.i(TAG, "clean search status=${found.status} top=${found.passages.firstOrNull()?.body}")
             assertTrue(found.passages.first().body.contains("sample valve note"))
             assertEquals(1, found.passages.first().pageNumber)
+            assertEquals(PackStatus.KEYWORD_ONLY_NO_EMBEDDER, found.status)
         } finally {
             file.delete()
         }

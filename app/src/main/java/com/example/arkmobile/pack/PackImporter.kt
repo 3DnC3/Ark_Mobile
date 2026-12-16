@@ -1,9 +1,9 @@
 package com.example.arkmobile.pack
 
 import android.content.ContentValues
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteException
 import com.example.arkmobile.document.DocumentSection
+import com.example.arkmobile.sqlite.SearchDb
+import com.example.arkmobile.sqlite.SearchSqlite
 import com.example.arkmobile.document.SectionSink
 import com.example.arkmobile.document.extractors.EpubBookParser
 import com.example.arkmobile.library.PassageText
@@ -74,7 +74,7 @@ object PackImporter {
                         put("key", healthKey(documentId))
                         put("value", "Text health ${plan.score}. ${plan.message}")
                     }
-                    database.insertWithOnConflict("pack_meta", null, health, SQLiteDatabase.CONFLICT_REPLACE)
+                    database.insertWithOnConflict("pack_meta", null, health, SearchDb.CONFLICT_REPLACE)
                 }
                 val chunks = count(database, "chunks")
                 val vectors = count(database, "embeddings")
@@ -83,7 +83,7 @@ object PackImporter {
                     put("key", "embeddings_ready")
                     put("value", ready)
                 }
-                database.insertWithOnConflict("pack_meta", null, readyRow, SQLiteDatabase.CONFLICT_REPLACE)
+                database.insertWithOnConflict("pack_meta", null, readyRow, SearchDb.CONFLICT_REPLACE)
                 database.setTransactionSuccessful()
             } finally {
                 database.endTransaction()
@@ -142,7 +142,7 @@ object PackImporter {
         }
     }
 
-    private fun deleteDocument(database: SQLiteDatabase, documentId: String) {
+    private fun deleteDocument(database: SearchDb, documentId: String) {
         database.execSQL(
             "DELETE FROM embeddings WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE document_id = ?)",
             arrayOf(documentId),
@@ -152,9 +152,9 @@ object PackImporter {
         database.execSQL("DELETE FROM pack_meta WHERE key = ?", arrayOf(healthKey(documentId)))
     }
 
-    private fun open(packFile: File): SQLiteDatabase {
+    private fun open(packFile: File): SearchDb {
         packFile.parentFile?.mkdirs()
-        val database = SQLiteDatabase.openOrCreateDatabase(packFile, null)
+        val database = SearchSqlite.openOrCreate(packFile)
         database.execSQL("PRAGMA user_version = 1")
         database.execSQL(
             """
@@ -197,11 +197,11 @@ object PackImporter {
             """.trimIndent(),
         )
         ensureIdentity(database)
-        ensureFts(database)
+        PackFts.ensure(database)
         return database
     }
 
-    private fun ensureIdentity(database: SQLiteDatabase) {
+    private fun ensureIdentity(database: SearchDb) {
         val identity = listOf(
             "pack_version" to EmbedderContract.PACK_VERSION,
             "embedding_model_name" to EmbedderContract.MODEL_NAME,
@@ -218,68 +218,16 @@ object PackImporter {
                 put("key", key)
                 put("value", value)
             }
-            database.insertWithOnConflict("pack_meta", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            database.insertWithOnConflict("pack_meta", null, values, SearchDb.CONFLICT_IGNORE)
         }
         val ready = ContentValues().apply {
             put("key", "embeddings_ready")
             put("value", "0")
         }
-        database.insertWithOnConflict("pack_meta", null, ready, SQLiteDatabase.CONFLICT_IGNORE)
+        database.insertWithOnConflict("pack_meta", null, ready, SearchDb.CONFLICT_IGNORE)
     }
 
-    private fun ensureFts(database: SQLiteDatabase) {
-        if (hasFts(database)) return
-        try {
-            database.execSQL(
-                """
-                CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-                    body,
-                    section_title,
-                    source_name,
-                    content='chunks',
-                    content_rowid='chunk_id',
-                    tokenize='unicode61'
-                )
-                """.trimIndent(),
-            )
-            database.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
-                    INSERT INTO chunks_fts(rowid, body, section_title, source_name)
-                    VALUES (new.chunk_id, new.body, new.section_title, new.source_name);
-                END
-                """.trimIndent(),
-            )
-            database.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
-                    INSERT INTO chunks_fts(chunks_fts, rowid, body, section_title, source_name)
-                    VALUES ('delete', old.chunk_id, old.body, old.section_title, old.source_name);
-                END
-                """.trimIndent(),
-            )
-            database.execSQL(
-                """
-                CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
-                    INSERT INTO chunks_fts(chunks_fts, rowid, body, section_title, source_name)
-                    VALUES ('delete', old.chunk_id, old.body, old.section_title, old.source_name);
-                    INSERT INTO chunks_fts(rowid, body, section_title, source_name)
-                    VALUES (new.chunk_id, new.body, new.section_title, new.source_name);
-                END
-                """.trimIndent(),
-            )
-        } catch (_: SQLiteException) {
-            // This phone's SQLite has no FTS5 module. Search scans the chunks table.
-        }
-    }
-
-    private fun hasFts(database: SQLiteDatabase): Boolean =
-        database.rawQuery(
-            "SELECT 1 FROM sqlite_master WHERE name = 'chunks_fts' AND type = 'table'",
-            null,
-        ).use { it.moveToFirst() }
-
-    private fun count(database: SQLiteDatabase, table: String): Int =
+    private fun count(database: SearchDb, table: String): Int =
         database.rawQuery("SELECT COUNT(*) FROM $table", null).use { cursor ->
             if (!cursor.moveToFirst()) 0 else cursor.getInt(0)
         }

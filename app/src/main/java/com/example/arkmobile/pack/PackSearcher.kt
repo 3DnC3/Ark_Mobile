@@ -1,8 +1,9 @@
 package com.example.arkmobile.pack
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteException
+import android.database.SQLException
+import com.example.arkmobile.sqlite.SearchDb
+import com.example.arkmobile.sqlite.SearchSqlite
 import java.io.File
 
 data class PackPassage(
@@ -57,7 +58,8 @@ object PackSearcher {
 
     fun searchFile(file: File, query: String, embedder: PassageEmbedder, limit: Int = 8): PackAnswer {
         return try {
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            PackFts.ensureIfMissing(file)
+            SearchSqlite.openReadOnly(file.absolutePath)
                 .use { db -> searchOpen(db, query, limit, embedder) }
         } catch (error: Exception) {
             PackAnswer(PackStatus.UNREADABLE, error.message ?: "The pack could not be opened.", emptyList())
@@ -71,7 +73,7 @@ object PackSearcher {
         File(context.getExternalFilesDir(null), EmbedderContract.USER_PACK_FILE)
 
     private fun searchOpen(
-        db: SQLiteDatabase,
+        db: SearchDb,
         query: String,
         limit: Int,
         embedder: PassageEmbedder,
@@ -137,13 +139,13 @@ object PackSearcher {
         else -> PackStatus.KEYWORD_ONLY_EMBED_FAILED
     }
 
-    private fun hasFts(db: SQLiteDatabase): Boolean =
+    private fun hasFts(db: SearchDb): Boolean =
         db.rawQuery(
             "SELECT 1 FROM sqlite_master WHERE name = 'chunks_fts' AND type = 'table'",
             null,
         ).use { it.moveToFirst() }
 
-    private fun readMeta(db: SQLiteDatabase): Map<String, String> {
+    private fun readMeta(db: SearchDb): Map<String, String> {
         val values = linkedMapOf<String, String>()
         db.rawQuery("SELECT key, value FROM pack_meta", null).use { cursor ->
             while (cursor.moveToNext()) values[cursor.getString(0)] = cursor.getString(1)
@@ -154,15 +156,15 @@ object PackSearcher {
     private data class KeywordHits(val scores: Map<Long, Double>, val scanned: Boolean)
 
     /**
-     * Prefer FTS5. This phone's SQLite has no fts5 module (the library index
-     * records passage_search=scan), so a missing module scans whole words.
-     * A scan hit stores a negative token count where bm25 would go, because
-     * [PackRanker] treats that number as lower-is-better.
+     * Prefer FTS5 bm25. If the bundled engine is missing, or this connection
+     * has no FTS5 module, scan whole words. A scan hit stores a negative token
+     * count where bm25 would go, because [PackRanker] treats that number as
+     * lower-is-better.
      */
-    private fun keywordHits(db: SQLiteDatabase, match: String, tokens: List<String>): KeywordHits {
+    private fun keywordHits(db: SearchDb, match: String, tokens: List<String>): KeywordHits {
         return try {
             KeywordHits(ftsCandidates(db, match), false)
-        } catch (error: SQLiteException) {
+        } catch (error: SQLException) {
             if ("no such module: fts5" in error.message.orEmpty()) {
                 KeywordHits(scanCandidates(db, tokens), true)
             } else {
@@ -171,7 +173,7 @@ object PackSearcher {
         }
     }
 
-    private fun ftsCandidates(db: SQLiteDatabase, match: String): Map<Long, Double> {
+    private fun ftsCandidates(db: SearchDb, match: String): Map<Long, Double> {
         val scores = linkedMapOf<Long, Double>()
         db.rawQuery(
             """
@@ -189,7 +191,7 @@ object PackSearcher {
         return scores
     }
 
-    private fun scanCandidates(db: SQLiteDatabase, tokens: List<String>): Map<Long, Double> {
+    private fun scanCandidates(db: SearchDb, tokens: List<String>): Map<Long, Double> {
         val hits = mutableListOf<Pair<Long, Double>>()
         db.rawQuery(
             "SELECT chunk_id, body, section_title, source_name FROM chunks",
@@ -208,7 +210,7 @@ object PackSearcher {
             .toMap()
     }
 
-    private fun cosineCandidates(db: SQLiteDatabase, query: FloatArray): Map<Long, Double> {
+    private fun cosineCandidates(db: SearchDb, query: FloatArray): Map<Long, Double> {
         val scored = mutableListOf<Pair<Long, Double>>()
         db.rawQuery("SELECT chunk_id, vector FROM embeddings", null).use { cursor ->
             while (cursor.moveToNext()) {
@@ -234,7 +236,7 @@ object PackSearcher {
         return values
     }
 
-    private fun healthWarnings(db: SQLiteDatabase): Map<String, String> {
+    private fun healthWarnings(db: SearchDb): Map<String, String> {
         val warnings = linkedMapOf<String, String>()
         db.rawQuery(
             "SELECT key, value FROM pack_meta WHERE key LIKE 'health:%'",
@@ -248,7 +250,7 @@ object PackSearcher {
     }
 
     private fun loadPassage(
-        db: SQLiteDatabase,
+        db: SearchDb,
         scored: PackRanker.Scored,
         warnings: Map<String, String>,
     ): PackPassage? {

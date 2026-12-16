@@ -10,7 +10,7 @@ python tools/pack/benchmark_pack.py
 
 The sample at `tools/pack/sample_pack.sqlite` is placeholder drill text. It is not a procedure. On a device the app reads `Android/data/com.example.arkmobile/files/packs/core.sqlite`.
 
-Imported PDF, TXT, and EPUB files are written to `packs/user.sqlite` with these same tables. The core pack is not modified. Search reads both files. On a device whose SQLite has no FTS5 module, the user pack is created without `chunks_fts` and search scans `chunks`. A row in `pack_meta` named `health:<document_id>` stores a text-health warning. `embeddings_ready` stays `0` until every chunk has a vector from the installed embedder.
+Imported PDF, TXT, and EPUB files are written to `packs/user.sqlite` with these same tables. The core pack is not modified. Search reads both files. Pack and library search open through a bundled SQLite that includes FTS5. If that engine fails to load, search uses the platform SQLite and scans `chunks`. A pack that already has `chunks_fts` is left as it is. A pack missing `chunks_fts`, or one whose `pack_meta` key `fts_state` is `building`, gets the FTS table built from the stored chunks. The chunk rows are not deleted. `fts_state` is `ready` after a finished build. The sample pack has no `fts_state` row. A row in `pack_meta` named `health:<document_id>` stores a text-health warning. `embeddings_ready` stays `0` until every chunk has a vector from the installed embedder.
 
 ## Tables
 
@@ -45,7 +45,7 @@ The query prefix has a trailing space. Indexing and querying must use this same 
 
 Keyword hits use `bm25(chunks_fts)` when the device SQLite includes the FTS5 module. SQLite bm25 is lower-is-better. Tokens are letters and digits, lowercased, quoted, and combined with OR. The app keeps 40 FTS hits.
 
-The LG V60 (LM-V600, Android 13) SQLite used for this app has no FTS5 module. Its library database records `passage_search=scan`, and a query on this pack raises `no such module: fts5`. On that error the app scans `body`, `section_title`, and `source_name` with the same whole-word tokens. A scan hit is ranked by how many query tokens appear, then by smaller `chunk_id`. Desktop SQLite used to build and benchmark the sample does include FTS5. A Recall@3 number from `benchmark_pack.py` is the desktop FTS result. It is not a phone FTS measurement.
+The platform SQLite on the LG V60 (LM-V600, Android 13) has no FTS5 module. Pack and library search use the bundled engine instead. If that engine is unavailable, or a query raises `no such module: fts5`, the app scans `body`, `section_title`, and `source_name` with the same whole-word tokens. A scan hit is ranked by how many query tokens appear, then by smaller `chunk_id`. The scan path keeps a 200-row cap per term. The FTS path does not. Desktop SQLite used to build and benchmark the sample does include FTS5. A Recall@3 number from `benchmark_pack.py` is the desktop FTS result. It is not a phone FTS measurement.
 
 Similar passages are a brute-force cosine over the stored blobs, also capped at 40. sqlite-vec is not used. Android's `SQLiteDatabase` cannot load an extension, and the platform build does not include a loadable sqlite-vec. Loading it would mean replacing the SQLite stack. The score is the dot product of two L2-normalized vectors.
 

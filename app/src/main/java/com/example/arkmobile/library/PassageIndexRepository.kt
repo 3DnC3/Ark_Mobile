@@ -2,7 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.ContentValues
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import com.example.arkmobile.sqlite.SearchDb
 import java.io.Closeable
 import java.io.File
 
@@ -180,7 +180,7 @@ internal class PassageIndexRepository(
                 DocumentIndexDatabase.TABLE_PASSAGE_FILES,
                 null,
                 stamp,
-                SQLiteDatabase.CONFLICT_REPLACE,
+                SearchDb.CONFLICT_REPLACE,
             )
         }
     }
@@ -222,7 +222,7 @@ internal class PassageIndexRepository(
         val body: String,
     )
 
-    private fun passageRows(db: SQLiteDatabase, path: String): List<IndexedRow> {
+    private fun passageRows(db: SearchDb, path: String): List<IndexedRow> {
         val rows = mutableListOf<IndexedRow>()
         db.query(
             DocumentIndexDatabase.TABLE_PASSAGES,
@@ -250,7 +250,7 @@ internal class PassageIndexRepository(
         return rows
     }
 
-    private fun deletePath(db: SQLiteDatabase, path: String) {
+    private fun deletePath(db: SearchDb, path: String) {
         if (ftsEnabled) {
             db.query(
                 DocumentIndexDatabase.TABLE_PASSAGES,
@@ -289,14 +289,14 @@ internal class PassageIndexRepository(
         )
     }
 
-    private fun insertFts(db: SQLiteDatabase, rowId: Long, draft: PassageText.Draft) {
+    private fun insertFts(db: SearchDb, rowId: Long, draft: PassageText.Draft) {
         db.execSQL(
             "INSERT INTO ${DocumentIndexDatabase.TABLE_PASSAGES_FTS}(rowid, file_name, section_title, body) VALUES (?, ?, ?, ?)",
             arrayOf<Any>(rowId, draft.fileName, draft.sectionTitle.orEmpty(), draft.text),
         )
     }
 
-    private fun deleteFts(db: SQLiteDatabase, rowId: Long, fileName: String, section: String, body: String) {
+    private fun deleteFts(db: SearchDb, rowId: Long, fileName: String, section: String, body: String) {
         db.execSQL(
             "INSERT INTO ${DocumentIndexDatabase.TABLE_PASSAGES_FTS}(${DocumentIndexDatabase.TABLE_PASSAGES_FTS}, rowid, file_name, section_title, body) VALUES ('delete', ?, ?, ?, ?)",
             arrayOf<Any>(rowId, fileName, section, body),
@@ -304,7 +304,7 @@ internal class PassageIndexRepository(
     }
 
     private fun searchFts(
-        db: SQLiteDatabase,
+        db: SearchDb,
         match: String,
         terms: List<String>,
         limit: Int,
@@ -333,7 +333,7 @@ internal class PassageIndexRepository(
     }
 
     private fun searchFallback(
-        db: SQLiteDatabase,
+        db: SearchDb,
         terms: List<String>,
         limit: Int,
         perFile: Int,
@@ -401,7 +401,7 @@ internal class PassageIndexRepository(
         runCatching { DocumentIndexRules.normalizeRelativePath(relativePath) }.getOrNull()
 
     @android.annotation.SuppressLint("UseKtx")
-    private fun inTransaction(block: (SQLiteDatabase) -> Unit) {
+    private fun inTransaction(block: (SearchDb) -> Unit) {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
