@@ -13,6 +13,20 @@
     <string name="emergency_card_source">Source: %1$s (%2$s)</string>
     <string name="emergency_card_steps">Steps</string>
     <string name="emergency_card_warnings">Warnings</string>
+    <string name="pack_search_open">Search manuals</string>
+    <string name="pack_search_hint">Words from a manual</string>
+    <string name="pack_search_button">Search</string>
+    <string name="pack_search_working">Searching…</string>
+    <string name="pack_search_missing">No offline manual pack is installed.</string>
+    <string name="pack_search_keyword_only">Keyword matches. The embedder file is not installed, so similar passages are not ranked.</string>
+    <string name="pack_search_no_vectors">Keyword matches. This pack has no passage vectors yet.</string>
+    <string name="pack_search_embed_failed">Keyword matches. The embedder did not return a vector for this search.</string>
+    <string name="pack_search_scan_no_embedder">Keyword matches by scanning passages. This device has no FTS5 module, and the embedder file is not installed, so similar passages are not ranked.</string>
+    <string name="pack_search_scan_no_vectors">Keyword matches by scanning passages. This device has no FTS5 module. This pack has no passage vectors yet.</string>
+    <string name="pack_search_scan_embed_failed">Keyword matches by scanning passages. This device has no FTS5 module. The embedder did not return a vector for this search.</string>
+    <string name="pack_search_none">No matching passages.</string>
+    <string name="pack_search_page">Page %1$d</string>
+    <string name="pack_search_source">Source: %1$s (%2$s)</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>

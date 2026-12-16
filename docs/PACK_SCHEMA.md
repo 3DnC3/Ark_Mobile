@@ -1,0 +1,61 @@
+# Manual pack schema
+
+Version 1. The app opens this database read-only. It does not create the file, migrate it, or bundle it in the APK. The canonical SQL is `tools/pack/pack_schema.sql`. Rebuild and check the sample with:
+
+```
+python tools/pack/validate_pack.py --write
+python tools/pack/validate_pack.py
+python tools/pack/benchmark_pack.py
+```
+
+The sample at `tools/pack/sample_pack.sqlite` is placeholder drill text. It is not a procedure. On a device the app reads `Android/data/com.example.arkmobile/files/packs/core.sqlite`.
+
+## Tables
+
+`PRAGMA user_version` is 1.
+
+`pack_meta(key, value)` stores the identity below. Every required value must match `EmbedderContract` or the app refuses the pack and shows the mismatch. `embeddings_ready` may be `0` or `1`. A `0` still allows keyword search.
+
+| key | required value |
+| --- | --- |
+| pack_version | 1 |
+| embedding_model_name | BAAI/bge-small-en-v1.5 |
+| embedding_model_version | 1.5 |
+| embedding_dimension | 384 |
+| tokenizer | bert-wordpiece-uncased |
+| pooling | cls |
+| normalization | l2 |
+| query_prefix | `Represent this sentence for searching relevant passages: ` |
+| max_sequence_length | 512 |
+| embeddings_ready | 0 or 1 |
+
+The query prefix has a trailing space. Indexing and querying must use this same model, tokenizer, pooling, and L2 normalization. The query string is the prefix plus the question. A passage string has no prefix. Pooling takes the first 384 floats of the last hidden state (the CLS position) and L2-normalizes them.
+
+`documents(document_id, title, source_name, source)` is one row per manual.
+
+`chunks` is the atomic unit. One passage is one row. One table cell is one row (`kind` = `table_cell`), not one row for the whole table. Columns: `chunk_id`, `document_id`, `source_name`, `page_number`, `section_title`, `body`, `ordinal`, `kind`. `page_number` may be null. `source_name` must match the parent document.
+
+`embeddings(chunk_id, vector)` stores one little-endian float32 blob per chunk. The blob length is `384 * 4` bytes and the vector's L2 norm is 1 within 0.01. When `embeddings_ready` is `0` the table is empty. When it is `1` every chunk has one vector. The sample ships with `embeddings_ready` 0 so the metadata does not claim vectors that were never computed.
+
+`chunks_fts` is FTS5 external content over `body`, `section_title`, and `source_name`, with `content_rowid` = `chunk_id` and the `unicode61` tokenizer. Triggers `chunks_ai`, `chunks_ad`, and `chunks_au` keep the index aligned because external-content FTS5 does not update itself.
+
+## Retrieval
+
+Keyword hits use `bm25(chunks_fts)` when the device SQLite includes the FTS5 module. SQLite bm25 is lower-is-better. Tokens are letters and digits, lowercased, quoted, and combined with OR. The app keeps 40 FTS hits.
+
+The LG V60 (LM-V600, Android 13) SQLite used for this app has no FTS5 module. Its library database records `passage_search=scan`, and a query on this pack raises `no such module: fts5`. On that error the app scans `body`, `section_title`, and `source_name` with the same whole-word tokens. A scan hit is ranked by how many query tokens appear, then by smaller `chunk_id`. Desktop SQLite used to build and benchmark the sample does include FTS5. A Recall@3 number from `benchmark_pack.py` is the desktop FTS result. It is not a phone FTS measurement.
+
+Similar passages are a brute-force cosine over the stored blobs, also capped at 40. sqlite-vec is not used. Android's `SQLiteDatabase` cannot load an extension, and the platform build does not include a loadable sqlite-vec. Loading it would mean replacing the SQLite stack. The score is the dot product of two L2-normalized vectors.
+
+`PackRanker` turns bm25 into a higher-is-better ratio against the best FTS hit in the candidate set, maps cosine from [-1, 1] to [0, 1] with `(dot + 1) / 2`, and averages the two when both exist. A hit with only one signal keeps that signal. Ties break toward the smaller `chunk_id`. The screen shows at most 8 passages.
+
+The screen shows the passage text with the query words highlighted, the source, and the page. It does not call the chat model. If the pack file is missing, keyword search still runs once a matching pack is installed. If the embedder files are missing, keyword search still runs and the screen says similar passages are not ranked. Those files are not in the APK:
+
+- `models/bge-small-en-v1.5/model_uint8.onnx`
+- `models/bge-small-en-v1.5/vocab.txt`
+
+## Benchmark
+
+`tools/pack/benchmark_pack.py` reads `tools/pack/sample_queries.json`. Recall@3 is the fraction of labeled chunk ids that appear in the top 3. Queries are split into `critical` and `general`. When `embeddings_ready` is 0 the script skips the vector leg. The sample queries are placeholders. A perfect score on that file is a harness check, not a measure of a real manual and not a phone measurement.
+
+Replace `sample_queries.json` with labeled queries later. Do not lower the critical bucket to hide a miss.

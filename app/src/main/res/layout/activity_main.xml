@@ -64,6 +64,23 @@
         </HorizontalScrollView>
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/pack_search_entry"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginEnd="16dp"
+        android:background="@color/card_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="10dp"
+        android:text="@string/pack_search_open"
+        android:textColor="@color/amber_accent"
+        android:textSize="16sp" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rv_dashboard_grid"
         android:layout_width="match_parent"

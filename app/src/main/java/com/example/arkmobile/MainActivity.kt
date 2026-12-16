@@ -27,6 +27,7 @@ import com.example.arkmobile.library.DownloadCenterActivity
 import com.example.arkmobile.comms.MeshConnectionService
 import com.example.arkmobile.comms.MeshPermissions
 import com.example.arkmobile.library.work.LibraryMaintenanceWorker
+import com.example.arkmobile.pack.PackSearchActivity
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -139,6 +140,12 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.card_index).addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top != oldBottom - oldTop) sizeHome()
         }
+        findViewById<View>(R.id.pack_search_entry).setOnClickListener {
+            startActivity(PackSearchActivity.createIntent(this, isRedFilterActive))
+        }
+        findViewById<View>(R.id.pack_search_entry).addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) sizeHome()
+        }
 
         updateBattery()
         if (MeshPermissions.bluetoothGranted(this)) {
@@ -191,6 +198,7 @@ class MainActivity : AppCompatActivity() {
         val footer = findViewById<View>(R.id.footer_bar)
         val divider = findViewById<View>(R.id.home_divider)
         val cardIndex = findViewById<View>(R.id.card_index)
+        val packEntry = findViewById<View>(R.id.pack_search_entry)
         val availW = root.width - root.paddingLeft - root.paddingRight
         // The root is measured taller than the window's visible frame and
         // placed below the status bar, so its bottom sits off the screen.
@@ -214,6 +222,7 @@ class MainActivity : AppCompatActivity() {
             footerHeight = footer.height,
             dividerHeight = divider.height,
             cardIndexHeight = cardIndex.height,
+            packEntryHeight = packEntry.height,
             density = density,
         )
         if (inputs == lastHomeSize) return
@@ -222,7 +231,8 @@ class MainActivity : AppCompatActivity() {
         val midGap = (8 * density).roundToInt()
         val chrome = footer.height.coerceAtLeast((40 * density).roundToInt()) +
             divider.height.coerceAtLeast((1 * density).roundToInt()) +
-            cardIndex.height
+            cardIndex.height +
+            packEntry.height
 
         fun metrics(width: Int): HomeMetrics {
             val bannerH = ((width * BANNER_H) / BANNER_W).roundToInt().coerceAtLeast(1)
@@ -407,6 +417,7 @@ class MainActivity : AppCompatActivity() {
         val footerHeight: Int,
         val dividerHeight: Int,
         val cardIndexHeight: Int,
+        val packEntryHeight: Int,
         val density: Float,
     )
 
