@@ -162,9 +162,8 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // The AI engine loads lazily on first use (AiChatActivity); eagerly
-        // loading up to 3 GB at launch slowed every start for users who never
-        // opened AI.
+        // The chat model loads when AI Chat opens. The manual answer model
+        // loads only from the button on manual search.
         // Library ingestion and the plant index build are deferred to
         // WorkManager (charging, not low battery) instead of running at launch.
         LibraryMaintenanceWorker.enqueue(this)

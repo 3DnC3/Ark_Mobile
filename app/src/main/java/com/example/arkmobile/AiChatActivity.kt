@@ -162,6 +162,7 @@ class AiChatActivity : AppCompatActivity() {
         setContentView(R.layout.activity_ai_chat)
 
         localAiManager = LocalAiManager.shared(this)
+        localAiManager.start()
         storageManager = LibraryStorageManager(this)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
         zimExcerpt = intent.getStringExtra(EXTRA_ZIM_EXCERPT)?.takeIf { it.isNotBlank() }

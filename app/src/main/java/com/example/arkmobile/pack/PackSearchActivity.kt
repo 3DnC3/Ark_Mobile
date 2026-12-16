@@ -19,6 +19,11 @@ import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.synthesize.AnswerModelDownload
+import com.example.arkmobile.synthesize.AnswerModelFiles
+import com.example.arkmobile.synthesize.AnswerModelPrefs
+import com.example.arkmobile.synthesize.LlamaPassageSynthesizer
+import com.example.arkmobile.synthesize.SynthesisPrompt
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,6 +36,7 @@ import kotlinx.coroutines.withContext
 class PackSearchActivity : AppCompatActivity() {
 
     private var searchGeneration = 0
+    private var shownPassages: List<PackPassage> = emptyList()
     private val deliveryListener: (String) -> Unit = { text ->
         runOnUiThread {
             if (!isDestroyed) findViewById<TextView>(R.id.pack_delivery_status).text = text
@@ -44,6 +50,14 @@ class PackSearchActivity : AppCompatActivity() {
     }
     private val packPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) stagePack(uri)
+    }
+    private val answerPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) stageAnswer(uri)
+    }
+    private val answerListener: (String) -> Unit = { text ->
+        runOnUiThread {
+            if (!isDestroyed) findViewById<TextView>(R.id.pack_answer).text = text
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,6 +80,17 @@ class PackSearchActivity : AppCompatActivity() {
         findViewById<View>(R.id.pack_sideload_pack).setOnClickListener {
             packPicker.launch(arrayOf("*/*"))
         }
+        findViewById<View>(R.id.pack_download_answer).setOnClickListener {
+            AnswerModelDownload.start(this)
+        }
+        findViewById<View>(R.id.pack_sideload_answer).setOnClickListener {
+            answerPicker.launch(arrayOf("*/*"))
+        }
+        findViewById<View>(R.id.pack_allow_large).setOnClickListener {
+            AnswerModelPrefs.setAllowLarge(this, !AnswerModelPrefs.allowLarge(this))
+            showAnswerControls()
+        }
+        findViewById<View>(R.id.pack_synthesize).setOnClickListener { runSynthesis() }
         findViewById<View>(R.id.pack_search_button).setOnClickListener { runSearch() }
         findViewById<EditText>(R.id.pack_query).setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -80,11 +105,14 @@ class PackSearchActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         EmbedderDownload.addListener(deliveryListener)
+        AnswerModelDownload.addListener(answerListener)
         showDelivery()
+        showAnswerControls()
     }
 
     override fun onStop() {
         EmbedderDownload.removeListener(deliveryListener)
+        AnswerModelDownload.removeListener(answerListener)
         super.onStop()
     }
 
@@ -148,6 +176,66 @@ class PackSearchActivity : AppCompatActivity() {
         }
     }
 
+    private fun showAnswerControls() {
+        val root = getExternalFilesDir(null)
+        val download = findViewById<TextView>(R.id.pack_download_answer)
+        val resume = root != null && AnswerModelFiles.hasPartial(root)
+        download.text = getString(if (resume) R.string.pack_answer_resume else R.string.pack_answer_download)
+        val allow = findViewById<TextView>(R.id.pack_allow_large)
+        allow.text = getString(
+            if (AnswerModelPrefs.allowLarge(this)) {
+                R.string.pack_answer_allow_large_on
+            } else {
+                R.string.pack_answer_allow_large
+            },
+        )
+    }
+
+    private fun stageAnswer(uri: Uri) {
+        val status = findViewById<TextView>(R.id.pack_answer)
+        status.text = getString(R.string.pack_delivery_working)
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                SurvivalDelivery.stageAnswerModel(this@PackSearchActivity, uri)
+            }
+            if (isDestroyed) return@launch
+            status.text = message
+            showAnswerControls()
+        }
+    }
+
+    private fun runSynthesis() {
+        val passages = shownPassages
+        val written = findViewById<TextView>(R.id.pack_answer)
+        val unverified = findViewById<TextView>(R.id.pack_unverified)
+        if (passages.isEmpty()) {
+            written.text = getString(R.string.pack_answer_not_found)
+            unverified.visibility = View.GONE
+            return
+        }
+        val query = findViewById<EditText>(R.id.pack_query).text?.toString().orEmpty()
+        written.text = getString(R.string.pack_answer_working)
+        unverified.visibility = View.GONE
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LlamaPassageSynthesizer.answer(this@PackSearchActivity, query, passages)
+            }
+            if (isDestroyed) return@launch
+            written.text = when {
+                result.note.isNotBlank() && result.answer.isBlank() -> result.note
+                result.answer.isBlank() -> SynthesisPrompt.NOT_FOUND
+                else -> result.answer
+            }
+            if (result.unverified.isBlank()) {
+                unverified.visibility = View.GONE
+                unverified.text = ""
+            } else {
+                unverified.visibility = View.VISIBLE
+                unverified.text = getString(R.string.pack_answer_unverified) + "\n" + result.unverified
+            }
+        }
+    }
+
     private fun runSearch() {
         val query = findViewById<EditText>(R.id.pack_query).text?.toString().orEmpty()
         val status = findViewById<TextView>(R.id.pack_status)
@@ -196,6 +284,25 @@ class PackSearchActivity : AppCompatActivity() {
         val gap = (12 * density).roundToInt()
         for (passage in answer.passages) {
             results.addView(passageView(passage, query, gap))
+        }
+        shownPassages = answer.passages
+        val write = findViewById<TextView>(R.id.pack_synthesize)
+        val written = findViewById<TextView>(R.id.pack_answer)
+        val unverified = findViewById<TextView>(R.id.pack_unverified)
+        unverified.visibility = View.GONE
+        unverified.text = ""
+        val searchable = answer.status != PackStatus.MISSING &&
+            answer.status != PackStatus.REJECTED &&
+            answer.status != PackStatus.UNREADABLE
+        if (answer.passages.isEmpty() && searchable) {
+            written.text = getString(R.string.pack_answer_not_found)
+            write.visibility = View.GONE
+        } else if (answer.passages.isEmpty()) {
+            written.text = ""
+            write.visibility = View.GONE
+        } else {
+            written.text = ""
+            write.visibility = View.VISIBLE
         }
     }
 

@@ -1,9 +1,13 @@
 package com.example.arkmobile.pack
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.arkmobile.storage.StorageCapacity
+import com.example.arkmobile.synthesize.AnswerModelFiles
+import com.example.arkmobile.synthesize.AnswerModelPolicy
+import com.example.arkmobile.synthesize.AnswerModelPrefs
 import java.io.File
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
@@ -76,6 +80,34 @@ internal object SurvivalDelivery {
         return PackSideload.activateIncoming(root, after)
     }
 
+    fun stageAnswerModel(context: Context, uri: Uri): String {
+        val root = context.getExternalFilesDir(null) ?: return "App storage is not available."
+        val usable = usable(root) ?: return "Free space could not be read."
+        val allowLarge = AnswerModelPrefs.allowLarge(context)
+        val ram = totalRam(context)
+        val announced = sizeOf(context, uri)
+        val cap = AnswerModelPolicy.copyCap(announced, allowLarge)
+            ?: return "A larger answer model stays off. The installed model was left as it is."
+        val destination = AnswerModelFiles.finalFile(root)
+        val incoming = CheckedReplace.incomingFile(destination)
+        val freed = if (incoming.isFile) incoming.length() else 0L
+        val copyNeed = (cap - freed).coerceAtLeast(0L)
+        val backup = if (destination.isFile) destination.length() else 0L
+        if (copyNeed > usable || backup > usable - copyNeed) {
+            return "There is not enough free space left after the 5% reserve. The installed model was left as it is."
+        }
+        if (incoming.exists() && !incoming.delete()) {
+            return "The unfinished answer model could not be replaced. The installed model was left as it is."
+        }
+        val copied = writeUri(context, uri, incoming, cap)
+        if (copied != null) {
+            if (incoming.exists()) incoming.delete()
+            return "$copied The installed model was left as it is."
+        }
+        val after = usable(root) ?: return "Free space could not be read."
+        return AnswerModelFiles.activate(root, after, allowLarge, ram)
+    }
+
     fun finishEmbedder(context: Context, message: String): String {
         val root = context.getExternalFilesDir(null) ?: return message
         if (!EmbedderFiles.isActive(root)) return message
@@ -83,6 +115,13 @@ internal object SurvivalDelivery {
         if (!user.isFile) return message
         val vectors = PackImporter.backfillVectors(user, OnnxPassageEmbedder(context))
         return "$message $vectors"
+    }
+
+    private fun totalRam(context: Context): Long {
+        val manager = context.getSystemService(ActivityManager::class.java) ?: return 0L
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        return info.totalMem
     }
 
     private fun usable(root: File): Long? {

@@ -36,6 +36,15 @@
     <string name="pack_core_sideload">Sideload manual pack</string>
     <string name="pack_delivery_working">Checking the file…</string>
     <string name="pack_storage_unavailable">App storage is not available.</string>
+    <string name="pack_answer_download">Download answer model</string>
+    <string name="pack_answer_resume">Resume answer model download</string>
+    <string name="pack_answer_sideload">Sideload answer model</string>
+    <string name="pack_answer_allow_large">Allow a larger answer model</string>
+    <string name="pack_answer_allow_large_on">Larger answer models are allowed</string>
+    <string name="pack_answer_write">Write from these passages</string>
+    <string name="pack_answer_working">Loading the answer model…</string>
+    <string name="pack_answer_not_found">Not found in your offline manuals.</string>
+    <string name="pack_answer_unverified">Unverified by library</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>
