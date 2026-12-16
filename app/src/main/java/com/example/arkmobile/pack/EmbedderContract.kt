@@ -16,6 +16,7 @@ object EmbedderContract {
     const val MAX_SEQUENCE_LENGTH = 512
 
     const val PACK_FILE = "packs/core.sqlite"
+    const val USER_PACK_FILE = "packs/user.sqlite"
     const val MODEL_FILE = "models/bge-small-en-v1.5/model_uint8.onnx"
     const val VOCAB_FILE = "models/bge-small-en-v1.5/vocab.txt"
 }

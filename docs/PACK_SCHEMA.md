@@ -1,6 +1,6 @@
 # Manual pack schema
 
-Version 1. The app opens this database read-only. It does not create the file, migrate it, or bundle it in the APK. The canonical SQL is `tools/pack/pack_schema.sql`. Rebuild and check the sample with:
+Version 1. The app opens the core pack read-only and does not bundle it in the APK. User imports are a separate file, described below. The canonical SQL is `tools/pack/pack_schema.sql`. Rebuild and check the sample with:
 
 ```
 python tools/pack/validate_pack.py --write
@@ -9,6 +9,8 @@ python tools/pack/benchmark_pack.py
 ```
 
 The sample at `tools/pack/sample_pack.sqlite` is placeholder drill text. It is not a procedure. On a device the app reads `Android/data/com.example.arkmobile/files/packs/core.sqlite`.
+
+Imported PDF, TXT, and EPUB files are written to `packs/user.sqlite` with these same tables. The core pack is not modified. Search reads both files. On a device whose SQLite has no FTS5 module, the user pack is created without `chunks_fts` and search scans `chunks`. A row in `pack_meta` named `health:<document_id>` stores a text-health warning. `embeddings_ready` stays `0` until every chunk has a vector from the installed embedder.
 
 ## Tables
 

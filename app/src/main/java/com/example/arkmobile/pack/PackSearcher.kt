@@ -13,6 +13,7 @@ data class PackPassage(
     val sectionTitle: String,
     val body: String,
     val score: Double,
+    val healthWarning: String = "",
 )
 
 enum class PackStatus {
@@ -43,11 +44,18 @@ object PackSearcher {
     private const val CANDIDATES = 40
 
     fun search(context: Context, query: String, limit: Int = 8): PackAnswer {
-        val file = packFile(context)
-        if (!file.isFile) {
-            return PackAnswer(PackStatus.MISSING, file.absolutePath, emptyList())
-        }
         val embedder = OnnxPassageEmbedder(context)
+        val answers = listOf(packFile(context), userPackFile(context)).map { file ->
+            if (!file.isFile) {
+                PackAnswer(PackStatus.MISSING, file.absolutePath, emptyList())
+            } else {
+                searchFile(file, query, embedder, limit)
+            }
+        }
+        return merge(answers, limit)
+    }
+
+    fun searchFile(file: File, query: String, embedder: PassageEmbedder, limit: Int = 8): PackAnswer {
         return try {
             SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
                 .use { db -> searchOpen(db, query, limit, embedder) }
@@ -58,6 +66,9 @@ object PackSearcher {
 
     fun packFile(context: Context): File =
         File(context.getExternalFilesDir(null), EmbedderContract.PACK_FILE)
+
+    fun userPackFile(context: Context): File =
+        File(context.getExternalFilesDir(null), EmbedderContract.USER_PACK_FILE)
 
     private fun searchOpen(
         db: SQLiteDatabase,
@@ -75,9 +86,6 @@ object PackSearcher {
                 emptyList(),
             )
         }
-        if (!hasFts(db)) {
-            return PackAnswer(PackStatus.REJECTED, "This pack has no full-text index.", emptyList())
-        }
         val meta = PackMeta.from(readMeta(db))
             ?: return PackAnswer(PackStatus.REJECTED, "This pack is missing its embedding record.", emptyList())
         val rejection = meta.rejection()
@@ -88,7 +96,11 @@ object PackSearcher {
             detail = "",
             passages = emptyList(),
         )
-        val keywords = keywordHits(db, match, PackQuery.tokens(query))
+        val keywords = if (hasFts(db)) {
+            keywordHits(db, match, PackQuery.tokens(query))
+        } else {
+            KeywordHits(scanCandidates(db, PackQuery.tokens(query)), true)
+        }
         val queryVector = if (meta.embeddingsReady && embedder.isInstalled()) embedder.embedQuery(query) else null
         val cosine = if (queryVector != null) cosineCandidates(db, queryVector) else emptyMap()
         val ids = (keywords.scores.keys + cosine.keys).toList()
@@ -101,7 +113,8 @@ object PackSearcher {
                 )
             },
         ).take(limit)
-        val passages = ranked.mapNotNull { scored -> loadPassage(db, scored) }
+        val warnings = healthWarnings(db)
+        val passages = ranked.mapNotNull { scored -> loadPassage(db, scored, warnings) }
         return PackAnswer(
             statusFor(meta, embedder, queryVector != null, keywords.scanned),
             "",
@@ -221,11 +234,28 @@ object PackSearcher {
         return values
     }
 
-    private fun loadPassage(db: SQLiteDatabase, scored: PackRanker.Scored): PackPassage? {
+    private fun healthWarnings(db: SQLiteDatabase): Map<String, String> {
+        val warnings = linkedMapOf<String, String>()
+        db.rawQuery(
+            "SELECT key, value FROM pack_meta WHERE key LIKE 'health:%'",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                warnings[cursor.getString(0).removePrefix("health:")] = cursor.getString(1)
+            }
+        }
+        return warnings
+    }
+
+    private fun loadPassage(
+        db: SQLiteDatabase,
+        scored: PackRanker.Scored,
+        warnings: Map<String, String>,
+    ): PackPassage? {
         db.rawQuery(
             """
             SELECT chunks.source_name, documents.source, chunks.page_number,
-                   chunks.section_title, chunks.body
+                   chunks.section_title, chunks.body, chunks.document_id
             FROM chunks
             JOIN documents ON documents.document_id = chunks.document_id
             WHERE chunks.chunk_id = ?
@@ -234,6 +264,7 @@ object PackSearcher {
         ).use { cursor ->
             if (!cursor.moveToFirst()) return null
             val page = if (cursor.isNull(2)) null else cursor.getInt(2)
+            val documentId = cursor.getString(5)
             return PackPassage(
                 chunkId = scored.candidate.chunkId,
                 sourceName = cursor.getString(0),
@@ -242,7 +273,31 @@ object PackSearcher {
                 sectionTitle = cursor.getString(3),
                 body = cursor.getString(4),
                 score = scored.score,
+                healthWarning = warnings[documentId].orEmpty(),
             )
         }
+    }
+
+    private fun merge(answers: List<PackAnswer>, limit: Int): PackAnswer {
+        val passages = answers.flatMap { it.passages }
+            .sortedWith(compareByDescending<PackPassage> { it.score }.thenBy { it.chunkId })
+            .take(limit)
+        val present = answers.filter { it.status != PackStatus.MISSING }
+        if (present.isEmpty()) return answers.first()
+        val opened = present.filter {
+            it.status != PackStatus.REJECTED && it.status != PackStatus.UNREADABLE
+        }
+        val status = when {
+            opened.any { it.status == PackStatus.HYBRID } -> PackStatus.HYBRID
+            opened.any { it.status == PackStatus.KEYWORD_SCAN_NO_EMBEDDER } -> PackStatus.KEYWORD_SCAN_NO_EMBEDDER
+            opened.any { it.status == PackStatus.KEYWORD_SCAN_NO_VECTORS } -> PackStatus.KEYWORD_SCAN_NO_VECTORS
+            opened.any { it.status == PackStatus.KEYWORD_SCAN_EMBED_FAILED } -> PackStatus.KEYWORD_SCAN_EMBED_FAILED
+            opened.any { it.status == PackStatus.KEYWORD_ONLY_NO_EMBEDDER } -> PackStatus.KEYWORD_ONLY_NO_EMBEDDER
+            opened.any { it.status == PackStatus.KEYWORD_ONLY_NO_VECTORS } -> PackStatus.KEYWORD_ONLY_NO_VECTORS
+            opened.any { it.status == PackStatus.KEYWORD_ONLY_EMBED_FAILED } -> PackStatus.KEYWORD_ONLY_EMBED_FAILED
+            else -> present.first().status
+        }
+        val detail = present.firstOrNull { it.status == status }?.detail.orEmpty()
+        return PackAnswer(status, detail, passages)
     }
 }

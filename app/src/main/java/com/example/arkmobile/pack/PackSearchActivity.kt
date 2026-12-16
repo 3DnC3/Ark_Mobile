@@ -113,6 +113,9 @@ class PackSearchActivity : AppCompatActivity() {
         params.bottomMargin = gap
         block.layoutParams = params
 
+        if (passage.healthWarning.isNotBlank()) {
+            block.addView(line(passage.healthWarning, R.color.amber_accent, 14f))
+        }
         if (passage.sectionTitle.isNotBlank()) {
             block.addView(line(highlight(passage.sectionTitle, query), R.color.amber_accent, 14f))
         }

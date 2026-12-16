@@ -15,6 +15,10 @@ import com.example.arkmobile.document.DocumentExtractionManager
 import com.example.arkmobile.document.FileType
 import com.example.arkmobile.document.FileTypeDetector
 import com.example.arkmobile.document.SectionSink
+import com.example.arkmobile.library.PassageText
+import com.example.arkmobile.pack.OnnxPassageEmbedder
+import com.example.arkmobile.pack.PackImporter
+import com.example.arkmobile.pack.PackSearcher
 import com.example.arkmobile.map.MapFileType
 import com.example.arkmobile.map.OfflineMapManager
 import kotlinx.coroutines.CancellationException
@@ -38,6 +42,7 @@ class FileImportManager(context: Context) {
     private val appContext = context.applicationContext
     private val storage = LibraryStorageManager(appContext)
     private val names = FileTypeDetector(appContext)
+    private val packExtensions = setOf("pdf", "txt", "md", "markdown", "epub")
     private val documents = DocumentExtractionManager(appContext)
     private val maps = OfflineMapManager(appContext)
 
@@ -229,7 +234,18 @@ class FileImportManager(context: Context) {
             } else {
                 null
             }
+            val packNote = manualSearchNote(
+                extension = extension,
+                documentId = indexedDocument.documentId,
+                title = content.metadata.title.ifBlank { filing.file.name },
+                file = filing.file,
+                sidecar = published,
+            )
             val filedSummary = buildString {
+                if (packNote.isNotBlank()) {
+                    append(packNote)
+                    append("\n\n")
+                }
                 append(summary)
                 if (categoryLabel != null) append(" · ").append(categoryLabel)
                 if (!filing.filed && !filing.note.isNullOrBlank()) append(" · ").append(filing.note)
@@ -473,6 +489,43 @@ class FileImportManager(context: Context) {
                 }
             }
         } ?: 0L
+    }
+
+    private fun manualSearchNote(
+        extension: String,
+        documentId: String,
+        title: String,
+        file: File,
+        sidecar: File,
+    ): String {
+        if (extension.lowercase() !in packExtensions) return ""
+        return try {
+            val extracted = if (extension.equals("epub", ignoreCase = true)) {
+                PackImporter.epubText(file) ?: readLimited(sidecar)
+            } else {
+                readLimited(sidecar)
+            }
+            PackImporter.index(
+                packFile = PackSearcher.userPackFile(appContext),
+                embedder = OnnxPassageEmbedder(appContext),
+                documentId = documentId,
+                title = title,
+                sourceName = file.name,
+                source = file.absolutePath,
+                extracted = extracted,
+            ).message
+        } catch (e: Exception) {
+            "Not added to manual search. ${e.message ?: "The pack could not be written."}"
+        }
+    }
+
+    private fun readLimited(file: File): String {
+        if (!file.isFile) return ""
+        file.bufferedReader(Charsets.UTF_8).use { reader ->
+            val buffer = CharArray(PassageText.MAX_READ_CHARS)
+            val count = reader.read(buffer)
+            return if (count <= 0) "" else String(buffer, 0, count)
+        }
     }
 
     private fun documentSummary(content: DocumentContent): String {
