@@ -360,30 +360,6 @@ object RagRetriever {
     }
 
     /**
-     * Reranks [hits] for general chat: passages whose title/locator contains
-     * a question term first, then raw term coverage, then BM25. BM25 alone
-     * lets one huge archive dominate (a plant article mentioning "water"
-     * outranked the water article for "how do I purify water").
-     */
-    fun rankForChat(hits: List<RagHit>, question: String): List<RagHit> {
-        val terms = termsOf(question)
-        if (terms.isEmpty()) return hits
-        fun titleMatches(hit: RagHit): Int {
-            val title = hit.source.substringAfter("·", hit.source)
-            return terms.count { containsTerm(title, it) }
-        }
-        fun coverage(hit: RagHit): Int {
-            val haystack = "${hit.source} ${hit.locator} ${hit.text}"
-            return terms.count { containsTerm(haystack, it) }
-        }
-        return hits.sortedWith(
-            compareByDescending<RagHit> { titleMatches(it) }
-                .thenByDescending { coverage(it) }
-                .thenByDescending { it.score },
-        )
-    }
-
-    /**
      * Strict relevance gate: keeps only passages that genuinely cover the
      * question, weighted by how rare each term is in the candidate set, so a
      * common word ("red", "water") cannot carry an unrelated passage.
@@ -496,11 +472,6 @@ object RagRetriever {
         return token.substring(term.length) in inflections
     }
 
-    /**
-     * Keeps at most [perSource] hits per archive (the source prefix before
-     * " · "), preserving order. For general chat this stops one huge archive
-     * from filling the whole prompt with its own passages.
-     */
     private fun earlierBlock(priorExchange: String?): String {
         val earlier = priorExchange?.trim()?.take(560).orEmpty()
         return if (earlier.isEmpty()) "" else "Earlier in this conversation:\n$earlier\n\n"
@@ -550,21 +521,6 @@ object RagRetriever {
             kept += hit
         }
         return kept
-    }
-
-    fun limitPerSource(hits: List<RagHit>, perSource: Int): List<RagHit> {
-        if (perSource <= 0) return hits
-        val counts = HashMap<String, Int>()
-        return hits.filter { hit ->
-            val key = hit.source.substringBefore(" · ")
-            val seen = counts[key] ?: 0
-            if (seen >= perSource) {
-                false
-            } else {
-                counts[key] = seen + 1
-                true
-            }
-        }
     }
 
     /**

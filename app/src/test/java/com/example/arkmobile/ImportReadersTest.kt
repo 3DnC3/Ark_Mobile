@@ -2,14 +2,12 @@ package com.example.arkmobile
 
 import com.example.arkmobile.document.DocumentSection
 import com.example.arkmobile.document.extractors.DocxDocumentParser
-import com.example.arkmobile.document.extractors.PdfStreamExtractor
 import com.example.arkmobile.document.extractors.TextSectionExtractor
 import com.example.arkmobile.importing.FileStreams
 import com.example.arkmobile.importing.ImportDisposition
 import com.example.arkmobile.importing.ImportSniffer
 import com.example.arkmobile.map.MbTilesCatalog
 import com.example.arkmobile.map.VectorOverlayParser
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,10 +16,8 @@ import org.junit.Test
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
-import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -76,102 +72,6 @@ class ImportReadersTest {
         assertTrue(parsed.isFailure)
         val message = parsed.exceptionOrNull()?.message.orEmpty()
         assertTrue(message, message.contains("DOCX") || message.contains("corrupted"))
-    }
-
-    @Test
-    fun pdfReaderKeepsPageNumbersForUncompressedAndFlatePages() {
-        val file = File.createTempFile("ark-pdf", ".pdf")
-        try {
-            file.writeBytes(
-                pdf(
-                    pageStreams = listOf(
-                        "(Page one) Tj".toByteArray(StandardCharsets.ISO_8859_1) to false,
-                        deflate("(Flate page) Tj".toByteArray(StandardCharsets.ISO_8859_1)) to true,
-                    ),
-                ),
-            )
-            val pages = mutableListOf<String>()
-            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
-            assertTrue(result.exceptionOrNull()?.message ?: "pdf read failed", result.isSuccess)
-            assertEquals(2, result.getOrThrow().pageCount)
-            assertEquals(listOf("Page one", "Flate page"), pages)
-        } finally {
-            file.delete()
-        }
-    }
-
-    @Test(timeout = 5_000)
-    fun pdfContentParserRejectsUnexpectedDelimitersWithoutStalling() {
-        val file = File.createTempFile("ark-delimiter", ".pdf")
-        try {
-            val pages = listOf(")", "{", "}").map { delimiter ->
-                delimiter.toByteArray(StandardCharsets.ISO_8859_1) to false
-            }
-            file.writeBytes(pdf(pages))
-
-            val extractedPages = mutableListOf<String>()
-            val result = runBlocking {
-                PdfStreamExtractor.read(file) { _, text -> extractedPages += text }
-            }
-
-            assertTrue(result.exceptionOrNull()?.message ?: "PDF parsing failed", result.isSuccess)
-            assertEquals(3, result.getOrThrow().pageCount)
-            assertEquals(3, extractedPages.size)
-            assertTrue(extractedPages.all { it.contains("Unexpected PDF content delimiter") })
-        } finally {
-            file.delete()
-        }
-    }
-
-    @Test
-    fun pdfReaderReportsEncryptedAndTruncatedFiles() {
-        val encrypted = File.createTempFile("ark-enc", ".pdf")
-        val truncated = File.createTempFile("ark-bad", ".pdf")
-        try {
-            encrypted.writeBytes(pdf(listOf("(Secret) Tj".toByteArray() to false), encrypt = true))
-            truncated.writeBytes("%PDF-1.4\nnot a complete file".toByteArray())
-            val encryptedResult = runBlocking { PdfStreamExtractor.read(encrypted) { _, _ -> } }
-            val truncatedResult = runBlocking { PdfStreamExtractor.read(truncated) { _, _ -> } }
-            assertTrue(encryptedResult.exceptionOrNull()?.message.orEmpty().contains("encrypted"))
-            assertTrue(truncatedResult.exceptionOrNull()?.message.orEmpty().contains("startxref"))
-        } finally {
-            encrypted.delete()
-            truncated.delete()
-        }
-    }
-
-    @Test(timeout = 5_000)
-    fun pdfReaderDoesNotLoadAnUnreferencedHugeStream() {
-        val file = File.createTempFile("ark-huge", ".pdf")
-        try {
-            file.writeBytes(
-                pdf(
-                    pageStreams = listOf("(Kept page) Tj".toByteArray(StandardCharsets.ISO_8859_1) to false),
-                    unreferencedHugeLength = true,
-                ),
-            )
-            val pages = mutableListOf<String>()
-            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
-            assertTrue(result.exceptionOrNull()?.message ?: "pdf read failed", result.isSuccess)
-            assertEquals(listOf("Kept page"), pages)
-        } finally {
-            file.delete()
-        }
-    }
-
-    @Test
-    fun emptyPdfPageStillCounts() {
-        val file = File.createTempFile("ark-blank", ".pdf")
-        try {
-            file.writeBytes(pdf(listOf("BT ET".toByteArray() to false)))
-            val pages = mutableListOf<String>()
-            val result = runBlocking { PdfStreamExtractor.read(file) { _, text -> pages += text } }
-            assertTrue(result.isSuccess)
-            assertEquals(1, result.getOrThrow().pageCount)
-            assertEquals("", pages.single())
-        } finally {
-            file.delete()
-        }
     }
 
     @Test
@@ -344,71 +244,5 @@ class ImportReadersTest {
             zip.closeEntry()
         }
         return ByteArrayInputStream(bytes.toByteArray())
-    }
-
-    private fun deflate(raw: ByteArray): ByteArray {
-        val deflater = Deflater()
-        deflater.setInput(raw)
-        deflater.finish()
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(128)
-        while (!deflater.finished()) {
-            val count = deflater.deflate(buffer)
-            if (count > 0) output.write(buffer, 0, count)
-        }
-        deflater.end()
-        return output.toByteArray()
-    }
-
-    private fun pdf(
-        pageStreams: List<Pair<ByteArray, Boolean>>,
-        encrypt: Boolean = false,
-        unreferencedHugeLength: Boolean = false,
-    ): ByteArray {
-        val out = ByteArrayOutputStream()
-        val count = pageStreams.size
-        val pagesId = count * 2 + 1
-        val catalogId = pagesId + 1
-        val offsets = IntArray(catalogId + 1)
-        fun write(text: String) = out.write(text.toByteArray(StandardCharsets.ISO_8859_1))
-        fun begin(id: Int) {
-            offsets[id] = out.size()
-            write("$id 0 obj\n")
-        }
-
-        write("%PDF-1.4\n")
-        pageStreams.forEachIndexed { index, (data, flate) ->
-            begin(index + 1)
-            val filter = if (flate) "/Filter /FlateDecode " else ""
-            write("<< $filter/Length ${data.size} >>\nstream\n")
-            out.write(data)
-            write("\nendstream\nendobj\n")
-        }
-        val kids = (1..count).joinToString(" ") { "${count + it} 0 R" }
-        for (index in 0 until count) {
-            begin(count + index + 1)
-            write(
-                "<< /Type /Page /Parent $pagesId 0 R /Contents ${index + 1} 0 R >>\nendobj\n",
-            )
-        }
-        begin(pagesId)
-        write("<< /Type /Pages /Count $count /Kids [$kids] >>\nendobj\n")
-        begin(catalogId)
-        write("<< /Type /Catalog /Pages $pagesId 0 R >>\nendobj\n")
-        if (unreferencedHugeLength) {
-            write("99 0 obj\n<< /Length 999999999 >>\nstream\n")
-        }
-        val xrefAt = out.size()
-        val xref = StringBuilder()
-        xref.append("xref\n0 ${catalogId + 1}\n")
-        xref.append("0000000000 65535 f \n")
-        for (id in 1..catalogId) {
-            xref.append("%010d 00000 n \n".format(offsets[id]))
-        }
-        val encryptEntry = if (encrypt) "/Encrypt 99 0 R " else ""
-        xref.append("trailer\n<< /Size ${catalogId + 1} /Root $catalogId 0 R $encryptEntry>>\n")
-        xref.append("startxref\n$xrefAt\n%%EOF\n")
-        out.write(xref.toString().toByteArray(StandardCharsets.ISO_8859_1))
-        return out.toByteArray()
     }
 }

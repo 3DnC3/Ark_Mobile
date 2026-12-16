@@ -25,36 +25,6 @@ class RagPromptTest {
     }
 
     @Test
-    fun rankForChatPrefersTitleMatchesOverRawBm25() {
-        val hits = listOf(
-            RagHit(
-                "edibleplantdb.zim · Bauhinia forficata",
-                "Bauhinia forficata",
-                "An infusion of the leaves is used as a general tonic and blood purifier; soak the seeds in water.",
-                99.0,
-            ),
-            RagHit("wikipedia.zim · Purified water", "Purified water", "Water treatment removes impurities.", 1.0),
-        )
-        val ranked = RagRetriever.rankForChat(hits, "how do I purify water")
-        assertEquals("wikipedia.zim · Purified water", ranked.first().source)
-    }
-
-    @Test
-    fun limitPerSourceKeepsTheSourceMixBroad() {
-        val hits = listOf(
-            RagHit("plant.zim · A", "A", "", 10.0),
-            RagHit("plant.zim · B", "B", "", 9.0),
-            RagHit("plant.zim · C", "C", "", 8.0),
-            RagHit("wiki.zim · Water", "Water", "", 7.0),
-        )
-        val limited = RagRetriever.limitPerSource(hits, perSource = 2)
-        assertEquals(
-            listOf("plant.zim · A", "plant.zim · B", "wiki.zim · Water"),
-            limited.map { it.source },
-        )
-    }
-
-    @Test
     fun relevantOnlyDropsSingleTermMatches() {
         val hits = listOf(
             RagHit("plant.zim · Bauhinia", "Bauhinia", "A blood purifier used for fevers.", 10.0),
