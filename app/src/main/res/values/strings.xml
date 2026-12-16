@@ -27,6 +27,15 @@
     <string name="pack_search_none">No matching passages.</string>
     <string name="pack_search_page">Page %1$d</string>
     <string name="pack_search_source">Source: %1$s (%2$s)</string>
+    <string name="pack_embedder_missing">Similar-passage ranking needs the embedder files. Keyword search works without them.</string>
+    <string name="pack_embedder_installed">Embedder installed.</string>
+    <string name="pack_embedder_download">Download embedder</string>
+    <string name="pack_embedder_resume">Resume embedder download</string>
+    <string name="pack_embedder_sideload_model">Sideload model file</string>
+    <string name="pack_embedder_sideload_vocab">Sideload vocab file</string>
+    <string name="pack_core_sideload">Sideload manual pack</string>
+    <string name="pack_delivery_working">Checking the file…</string>
+    <string name="pack_storage_unavailable">App storage is not available.</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>

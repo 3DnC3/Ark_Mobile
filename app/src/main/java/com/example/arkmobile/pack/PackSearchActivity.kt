@@ -2,6 +2,7 @@ package com.example.arkmobile.pack
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
@@ -11,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -29,6 +31,20 @@ import kotlinx.coroutines.withContext
 class PackSearchActivity : AppCompatActivity() {
 
     private var searchGeneration = 0
+    private val deliveryListener: (String) -> Unit = { text ->
+        runOnUiThread {
+            if (!isDestroyed) findViewById<TextView>(R.id.pack_delivery_status).text = text
+        }
+    }
+    private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) stageEmbedder(uri, EmbedderFiles.model)
+    }
+    private val vocabPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) stageEmbedder(uri, EmbedderFiles.vocab)
+    }
+    private val packPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) stagePack(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +54,18 @@ class PackSearchActivity : AppCompatActivity() {
         ScreenDisplay.apply(window, SettingsManager(this), redFilter, background)
 
         findViewById<View>(R.id.pack_back).setOnClickListener { finish() }
+        findViewById<View>(R.id.pack_download_embedder).setOnClickListener {
+            EmbedderDownload.start(this)
+        }
+        findViewById<View>(R.id.pack_sideload_model).setOnClickListener {
+            modelPicker.launch(arrayOf("*/*"))
+        }
+        findViewById<View>(R.id.pack_sideload_vocab).setOnClickListener {
+            vocabPicker.launch(arrayOf("*/*"))
+        }
+        findViewById<View>(R.id.pack_sideload_pack).setOnClickListener {
+            packPicker.launch(arrayOf("*/*"))
+        }
         findViewById<View>(R.id.pack_search_button).setOnClickListener { runSearch() }
         findViewById<EditText>(R.id.pack_query).setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -46,6 +74,77 @@ class PackSearchActivity : AppCompatActivity() {
             } else {
                 false
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        EmbedderDownload.addListener(deliveryListener)
+        showDelivery()
+    }
+
+    override fun onStop() {
+        EmbedderDownload.removeListener(deliveryListener)
+        super.onStop()
+    }
+
+    private fun showDelivery() {
+        val status = findViewById<TextView>(R.id.pack_delivery_status)
+        val download = findViewById<TextView>(R.id.pack_download_embedder)
+        val root = getExternalFilesDir(null)
+        val resume = root != null && (
+            EmbedderFiles.hasPartial(root, EmbedderFiles.model) ||
+                EmbedderFiles.hasPartial(root, EmbedderFiles.vocab)
+            )
+        download.text = getString(
+            if (resume) R.string.pack_embedder_resume else R.string.pack_embedder_download,
+        )
+        if (EmbedderDownload.running && EmbedderDownload.message.isNotBlank()) {
+            status.text = EmbedderDownload.message
+            return
+        }
+        if (root != null && EmbedderFiles.isActive(root)) {
+            val reported = EmbedderDownload.message
+            status.text = if ("installed" in reported.lowercase()) {
+                reported
+            } else {
+                getString(R.string.pack_embedder_installed)
+            }
+            return
+        }
+        if (EmbedderDownload.message.isNotBlank()) {
+            status.text = EmbedderDownload.message
+            return
+        }
+        status.text = if (root == null) {
+            getString(R.string.pack_storage_unavailable)
+        } else {
+            getString(R.string.pack_embedder_missing)
+        }
+    }
+
+    private fun stageEmbedder(uri: Uri, spec: EmbedderFiles.Spec) {
+        val status = findViewById<TextView>(R.id.pack_delivery_status)
+        status.text = getString(R.string.pack_delivery_working)
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                SurvivalDelivery.stageEmbedder(this@PackSearchActivity, uri, spec)
+            }
+            if (isDestroyed) return@launch
+            status.text = message
+            showDelivery()
+            if (!EmbedderDownload.running) status.text = message
+        }
+    }
+
+    private fun stagePack(uri: Uri) {
+        val status = findViewById<TextView>(R.id.pack_delivery_status)
+        status.text = getString(R.string.pack_delivery_working)
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                SurvivalDelivery.stagePack(this@PackSearchActivity, uri)
+            }
+            if (!isDestroyed) status.text = message
         }
     }
 

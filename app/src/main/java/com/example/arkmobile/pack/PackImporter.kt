@@ -105,6 +105,73 @@ object PackImporter {
         )
     }
 
+    /**
+     * Fills embedding rows for chunks that do not have one. Chunk text is not
+     * deleted. embeddings_ready becomes 1 only when every chunk has a vector.
+     */
+    fun backfillVectors(packFile: File, embedder: PassageEmbedder): String = synchronized(gate) {
+        if (!packFile.isFile) return "No imported manual pack is on this device."
+        if (!embedder.isInstalled()) {
+            return "Similar-passage vectors were not built because the embedder file is not installed."
+        }
+        val database = open(packFile)
+        try {
+            database.beginTransaction()
+            try {
+                val missing = mutableListOf<Pair<Long, String>>()
+                database.rawQuery(
+                    """
+                    SELECT c.chunk_id, c.body FROM chunks c
+                    LEFT JOIN embeddings e ON e.chunk_id = c.chunk_id
+                    WHERE e.chunk_id IS NULL
+                    ORDER BY c.chunk_id
+                    """.trimIndent(),
+                    null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        missing += cursor.getLong(0) to cursor.getString(1)
+                    }
+                }
+                for ((chunkId, body) in missing) {
+                    val vector = embedder.embedPassage(body) ?: break
+                    val blob = ContentValues().apply {
+                        put("chunk_id", chunkId)
+                        put("vector", floatsToBlob(vector))
+                    }
+                    database.insertOrThrow("embeddings", null, blob)
+                }
+                val chunks = count(database, "chunks")
+                val uncovered = database.rawQuery(
+                    """
+                    SELECT COUNT(*) FROM chunks c
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM embeddings e WHERE e.chunk_id = c.chunk_id
+                    )
+                    """.trimIndent(),
+                    null,
+                ).use { cursor ->
+                    if (!cursor.moveToFirst()) chunks else cursor.getInt(0)
+                }
+                val ready = if (chunks > 0 && uncovered == 0) "1" else "0"
+                val readyRow = ContentValues().apply {
+                    put("key", "embeddings_ready")
+                    put("value", ready)
+                }
+                database.insertWithOnConflict("pack_meta", null, readyRow, SearchDb.CONFLICT_REPLACE)
+                database.setTransactionSuccessful()
+                when {
+                    chunks == 0 -> "No imported passages are waiting for vectors."
+                    uncovered == 0 -> "Passage vectors are ready for $chunks imported passages."
+                    else -> "Passage vectors are still missing for $uncovered of $chunks imported passages."
+                }
+            } finally {
+                database.endTransaction()
+            }
+        } finally {
+            database.close()
+        }
+    }
+
     fun epubText(file: File): String? = runCatching {
         val parsed = EpubBookParser.parse(file.inputStream())
         val text = StringBuilder()
