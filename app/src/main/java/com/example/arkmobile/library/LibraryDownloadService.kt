@@ -31,6 +31,7 @@ class LibraryDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    @Volatile private var completionPosted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,7 +72,8 @@ class LibraryDownloadService : Service() {
             } catch (e: Exception) {
                 finishFailure(e.message ?: "Download failed.", deletePartial = null)
             } finally {
-                stopForeground(STOP_FOREGROUND_DETACH)
+                // DETACH would leave the animated download arrow in the status bar.
+                if (!completionPosted) stopForeground(STOP_FOREGROUND_REMOVE)
                 // Only stop for the start this download belongs to; a newer
                 // onStartCommand (e.g. cancel) must keep the service alive.
                 stopSelf(startId)
@@ -447,7 +449,10 @@ class LibraryDownloadService : Service() {
     }
 
     private fun startInForeground(text: String) {
-        val notification = baseNotification(text).setOngoing(true).build()
+        val notification = baseNotification(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
+            .setOngoing(true)
+            .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -456,13 +461,22 @@ class LibraryDownloadService : Service() {
     }
 
     private fun notifyDone(text: String) {
-        val notification = baseNotification(text).setOngoing(false).build()
+        val notification = baseNotification(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = false))
+            .setOngoing(false)
+            .setProgress(0, 0, false)
+            .setAutoCancel(true)
+            .build()
+        // Remove the foreground notification before posting the static icon.
+        // Otherwise the status bar keeps the animated download arrow.
+        stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        completionPosted = true
     }
 
     private fun baseNotification(text: String): NotificationCompat.Builder {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
             .setContentTitle(getString(R.string.download_notification_title))
             .setContentText(text)
             .setOnlyAlertOnce(true)

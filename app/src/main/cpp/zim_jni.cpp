@@ -17,7 +17,11 @@
 
 namespace {
 
+// A full article becomes one Java byte array. The cap stays so the reader
+// and chat cannot pull a multi-megabyte page into the heap beside a model.
+// Plant identification uses nativeReadPrefix for a bounded leading slice.
 constexpr std::uint64_t kMaxItemBytes = 4u * 1024u * 1024u;
+constexpr std::uint64_t kPrefixCap = 512u * 1024u;
 
 class JString {
  public:
@@ -415,6 +419,81 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_Zim
     }
 }
 
+// Leading slice of one article. Does not change nativeGet, and never
+// allocates more than kPrefixCap on the Java heap.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeReadPrefix(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jstring path,
+    jint maxBytes) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) {
+        return nullptr;
+    }
+    JString text(env, path);
+    if (env->ExceptionCheck() || text.empty()) {
+        return nullptr;
+    }
+    const std::uint64_t requested = maxBytes < 1 ? 1 : static_cast<std::uint64_t>(maxBytes);
+    const std::uint64_t bounded = requested > kPrefixCap ? kPrefixCap : requested;
+    try {
+        zim::Entry entry = archive->getEntryByPath(text.str());
+        zim::Item item = entry.getItem(true);
+        const std::uint64_t size = item.getSize();
+        const std::uint64_t take = size < bounded ? size : bounded;
+        jbyteArray bytes = env->NewByteArray(0);
+        if (bytes == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (take > 0) {
+            const zim::Blob blob = item.getData(0, static_cast<zim::size_type>(take));
+            const std::uint64_t copied = blob.size() < take ? blob.size() : take;
+            if (copied > 0 && blob.data() != nullptr) {
+                env->DeleteLocalRef(bytes);
+                bytes = env->NewByteArray(static_cast<jsize>(copied));
+                if (bytes == nullptr || env->ExceptionCheck()) {
+                    return nullptr;
+                }
+                env->SetByteArrayRegion(
+                    bytes,
+                    0,
+                    static_cast<jsize>(copied),
+                    reinterpret_cast<const jbyte*>(blob.data()));
+            }
+        }
+        jclass objectType = env->FindClass("java/lang/Object");
+        jobjectArray row = env->NewObjectArray(5, objectType, nullptr);
+        if (row == nullptr) {
+            return nullptr;
+        }
+        jstring itemPath = toJString(env, item.getPath());
+        jstring title = toJString(env, item.getTitle());
+        jstring mime = toJString(env, item.getMimetype());
+        jclass booleanType = env->FindClass("java/lang/Boolean");
+        jmethodID valueOf = env->GetStaticMethodID(booleanType, "valueOf", "(Z)Ljava/lang/Boolean;");
+        jobject boxed = env->CallStaticObjectMethod(
+            booleanType, valueOf, static_cast<jboolean>(size > take));
+        if (itemPath == nullptr || title == nullptr || mime == nullptr || boxed == nullptr) {
+            return nullptr;
+        }
+        env->SetObjectArrayElement(row, 0, itemPath);
+        env->SetObjectArrayElement(row, 1, title);
+        env->SetObjectArrayElement(row, 2, mime);
+        env->SetObjectArrayElement(row, 3, bytes);
+        env->SetObjectArrayElement(row, 4, boxed);
+        return row;
+    } catch (const zim::EntryNotFound&) {
+        return nullptr;
+    } catch (const std::exception& error) {
+        throwIo(env, error.what());
+        return nullptr;
+    } catch (...) {
+        throwIo(env, "Could not read that ZIM entry.");
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeSearch(
     JNIEnv* env,
     jclass,
@@ -449,4 +528,36 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_Zim
     } catch (const std::exception&) {
         return nullptr;
     }
+}
+
+// Title-index prefix lookup. libzim walks a sorted title list by dichotomy,
+// so this does not scan the archive and does not use the full-text search cap.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeFindByTitle(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jstring prefix,
+    jint limit) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) {
+        return nullptr;
+    }
+    JString text(env, prefix);
+    if (env->ExceptionCheck() || text.empty()) {
+        return asStrings(env, {});
+    }
+    const int bounded = limit < 1 ? 1 : (limit > 16 ? 16 : limit);
+    std::vector<std::string> hits;
+    try {
+        auto range = archive->findByTitle(text.str());
+        for (const auto& entry : range) {
+            if (static_cast<int>(hits.size() / 3) >= bounded) {
+                break;
+            }
+            addHit(hits, bounded, entry.getPath(), entry.getTitle(), "");
+        }
+    } catch (const std::exception&) {
+        return asStrings(env, hits);
+    }
+    return asStrings(env, hits);
 }

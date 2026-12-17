@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
+import com.example.arkmobile.library.DownloadStatusIcons
 import com.example.arkmobile.library.LibraryDownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +75,7 @@ class ProtomapsDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
     @Volatile private var cancelRequested = false
+    @Volatile private var completionPosted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,7 +114,8 @@ class ProtomapsDownloadService : Service() {
             } catch (_: CancellationException) {
                 ProtomapsDownloads.failed("The map download was stopped.")
             } finally {
-                stopForeground(STOP_FOREGROUND_DETACH)
+                // DETACH would leave the animated download arrow in the status bar.
+                if (!completionPosted) stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
         }
@@ -183,7 +186,10 @@ class ProtomapsDownloadService : Service() {
     }
 
     private fun startInForeground(text: String) {
-        val notification = builder(text).setOngoing(true).build()
+        val notification = builder(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
+            .setOngoing(true)
+            .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -196,12 +202,22 @@ class ProtomapsDownloadService : Service() {
     }
 
     private fun notifyDone(text: String) {
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, builder(text).setOngoing(false).build())
+        val notification = builder(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = false))
+            .setOngoing(false)
+            .setProgress(0, 0, false)
+            .setAutoCancel(true)
+            .build()
+        // Remove the foreground notification before posting the static icon.
+        // Otherwise the status bar keeps the animated download arrow.
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        completionPosted = true
     }
 
     private fun builder(text: String): NotificationCompat.Builder {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
             .setContentTitle(getString(R.string.map_download_notification))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

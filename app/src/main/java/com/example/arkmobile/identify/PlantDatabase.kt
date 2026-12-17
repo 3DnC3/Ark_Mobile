@@ -17,9 +17,10 @@ import kotlin.coroutines.coroutineContext
 
 /**
  * The edible-plant reference database (a ~9 GB ZIM) used by the Identify
- * camera tool. Once installed in the library's ZIM archives it is searched
- * automatically: ZimReference (via RagRetriever) scans the most recent ZIMs
- * for every identification query — no separate indexing step exists for ZIMs.
+ * camera tool. Photo identification searches this installed archive directly
+ * by each BioCLIP scientific name ([com.example.arkmobile.library.ZimReference.candidateArticles]).
+ * That lookup does not require the name to be present in the archive's
+ * analysis sample. Chat still reaches the file through normal library search.
  *
  * The download URL sits behind a Cloudflare bot challenge that rejects
  * non-browser clients, so when the exact file is already present in the

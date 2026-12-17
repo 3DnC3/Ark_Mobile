@@ -189,6 +189,167 @@ object ZimReference {
         return found
     }
 
+    /**
+     * One species article per scientific name, read from this archive alone.
+     *
+     * Photo identification calls this with the installed plant ZIM. The
+     * archive does not have to appear in the library analysis sample first.
+     * A hit counts only when its article title contains the full scientific
+     * name. The species epithet is searched only as a fallback, and the
+     * title must still contain the whole name.
+     */
+    fun candidateArticles(
+        context: Context,
+        libraryDir: File,
+        archiveFile: File,
+        scientificNames: List<String>,
+    ): List<CandidateArticle> {
+        val names = scientificNames
+            .map { it.trim() }
+            .filter { PlantArticleMatch.binomialTokens(it).size >= 2 }
+            .distinctBy { it.lowercase() }
+        if (names.isEmpty() || !archiveFile.isFile) return emptyList()
+        try {
+            ZimArchive.ensureLoaded(context.applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return emptyList()
+        } catch (_: LinkageError) {
+            return emptyList()
+        }
+        return synchronized(archiveLock) {
+            val archive = openCached(context, archiveFile) ?: return@synchronized emptyList()
+            val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, archiveFile) }
+                .getOrDefault(archiveFile.name)
+            names.mapNotNull { name ->
+                readCandidate(context, archive, archiveFile, relative, name)
+            }
+        }
+    }
+
+    /** Caller must hold [archiveLock]. */
+    private fun readCandidate(
+        context: Context,
+        archive: ZimArchive,
+        archiveFile: File,
+        relativePath: String,
+        scientificName: String,
+    ): CandidateArticle? {
+        val hit = findCandidateHit(archive, scientificName) ?: return null
+        val item = runCatching { archive.get(hit.path) }.getOrNull() ?: return null
+        val bytes = articleBytes(archive, item) ?: return null
+        val title = when {
+            PlantArticleMatch.titleContainsName(item.title, scientificName) -> item.title.trim()
+            PlantArticleMatch.titleContainsName(hit.title, scientificName) -> hit.title.trim()
+            else -> return null
+        }
+        val plain = ZimText.plain(item.mime, bytes).take(CANDIDATE_ARTICLE_CHARS)
+        if (plain.isBlank()) return null
+        val aliases = PlantArticleMatch.aliases(title, plain, scientificName)
+        val images = articleImageFiles(context, archive, hit.path, bytes)
+        return CandidateArticle(
+            candidate = scientificName,
+            passage = ZimPassage(
+                source = "${archiveFile.name} · $title",
+                text = plain,
+                archiveFile = archiveFile,
+                articlePath = hit.path,
+                imageFiles = images,
+            ),
+            aliases = aliases,
+            relativePath = relativePath,
+        )
+    }
+
+    /**
+     * Full article when it fits in the heap cap. A larger article contributes
+     * only its leading prefix. An empty result stays unavailable.
+     * Caller must hold [archiveLock].
+     */
+    private fun articleBytes(archive: ZimArchive, item: ZimItem): ByteArray? {
+        if (!item.tooLarge && item.bytes.isNotEmpty()) return item.bytes
+        if (!item.tooLarge) return null
+        val prefix = runCatching {
+            archive.readPrefix(item.path, ZimArticleBudget.PREFIX_BYTES)
+        }.getOrNull() ?: return null
+        return prefix.bytes.takeIf { it.isNotEmpty() }
+    }
+
+    /** Caller must hold [archiveLock]. */
+    private fun findCandidateHit(archive: ZimArchive, scientificName: String): ZimHit? {
+        // Title-index prefixes first, including a few case and diacritic
+        // forms. Full-text search stays the fallback for a title that does
+        // not start with the scientific name, and it keeps the shared
+        // 20-hit cap used by chat. An ambiguous full-text set matches nothing.
+        val titled = resolveTitledHit(archive, titleHits(archive, scientificName), scientificName)
+        if (titled != null) return titled
+        val primary = resolveTitledHit(archive, searchHits(archive, scientificName), scientificName)
+        if (primary != null) return primary
+        val epithet = PlantArticleMatch.binomialTokens(scientificName).getOrNull(1)
+            ?.takeIf { it.length >= 4 }
+            ?: return null
+        return resolveTitledHit(archive, searchHits(archive, epithet), scientificName)
+    }
+
+    /**
+     * Prefers a search hit whose own title matches. When libzim leaves the
+     * title blank, the article item title is checked for a few of those hits.
+     * The chosen hit keeps that title.
+     */
+    private fun resolveTitledHit(archive: ZimArchive, hits: List<ZimHit>, scientificName: String): ZimHit? {
+        val enriched = ArrayList<ZimHit>(hits.size)
+        var blankLookups = 0
+        for (hit in hits) {
+            if (hit.title.isNotBlank()) {
+                enriched += hit
+                continue
+            }
+            if (blankLookups >= BLANK_TITLE_LOOKUPS) continue
+            blankLookups++
+            val item = runCatching { archive.get(hit.path) }.getOrNull() ?: continue
+            val title = item.title.trim()
+            if (title.isNotEmpty()) enriched += hit.copy(title = title)
+        }
+        return PlantArticleMatch.bestHit(enriched, scientificName)
+    }
+
+    private fun titleHits(archive: ZimArchive, scientificName: String): List<ZimHit> {
+        val seen = HashSet<String>()
+        val hits = ArrayList<ZimHit>()
+        for (prefix in PlantArticleMatch.titleLookupPrefixes(scientificName)) {
+            val found = try {
+                archive.findByTitle(prefix, TITLE_LOOKUP_LIMIT)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (hit in found) {
+                if (seen.add(hit.path)) hits += hit
+            }
+        }
+        return hits
+    }
+
+    private fun searchHits(archive: ZimArchive, query: String): List<ZimHit> =
+        try {
+            // nativeSearch keeps at most 20 hits.
+            archive.search(query, CANDIDATE_SEARCH_LIMIT).orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    /** A plant-archive article kept with the scientific name that selected it. */
+    data class CandidateArticle(
+        val candidate: String,
+        val passage: ZimPassage,
+        val aliases: List<String>,
+        val relativePath: String,
+    )
+
     // ------------------------------------------------------------------
     // Open-handle LRU. All access is serialized: the archive methods are
     // synchronized individually, but eviction must not close an archive
@@ -288,4 +449,8 @@ object ZimReference {
     private const val MAX_OPEN_ARCHIVES = 3
     private const val MAX_SEARCH_ARCHIVES = 4
     private const val MAX_SEARCHES = 16
+    private const val CANDIDATE_ARTICLE_CHARS = 8_000
+    private const val CANDIDATE_SEARCH_LIMIT = 20
+    private const val TITLE_LOOKUP_LIMIT = 8
+    private const val BLANK_TITLE_LOOKUPS = 8
 }

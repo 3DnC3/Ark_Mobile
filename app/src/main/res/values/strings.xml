@@ -4,16 +4,6 @@
     <string name="status_battery">BATTERY %1$d%%</string>
     <string name="logo_content_description">Ark Mobile Logo</string>
     <string name="btn_back_description">Back</string>
-    <string name="emergency_cards_heading">Cards</string>
-    <string name="emergency_cards_find">Find a card</string>
-    <string name="emergency_card_placeholder_banner">PLACEHOLDER. This is not real guidance.</string>
-    <string name="emergency_card_missing">This card is not available.</string>
-    <string name="emergency_card_urgency">Urgency: %1$s</string>
-    <string name="emergency_card_reviewed">Reviewed: %1$s</string>
-    <string name="emergency_card_source">Source: %1$s (%2$s)</string>
-    <string name="emergency_card_steps">Steps</string>
-    <string name="emergency_card_warnings">Warnings</string>
-    <string name="pack_search_open">Search manuals</string>
     <string name="pack_search_hint">Words from a manual</string>
     <string name="pack_search_button">Search</string>
     <string name="pack_search_working">Searching…</string>
@@ -57,6 +47,7 @@
     <string name="identify_prompt_hint">Describe it, or tap Photo</string>
     <string name="identify_capture_button">Capture</string>
     <string name="plant_db_download_button">Download Plant Database, Approx: 9 GB</string>
+    <string name="plant_db_download_me">Download Me</string>
     <string name="ai_network_online">Online</string>
     <string name="ai_network_offline">Offline</string>
     <string name="plant_db_downloading">Downloading Plant Database…</string>

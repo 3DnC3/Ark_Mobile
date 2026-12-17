@@ -98,6 +98,8 @@ class DownloadCenterActivity : AppCompatActivity() {
     private var vaultMoreRow: View? = null
     private var vaultCurrentDetail: VaultPublicationDetail? = null
     private var vaultLoadingCount = 0
+    private var vaultInstalledIds: Set<String> = emptySet()
+    private var vaultInstalledFileNames: Set<String> = emptySet()
 
     // Curated ZIM library state (replaces generic catalog search in Kiwix mode)
     private var curatedResolved: List<ResolvedCurated> = emptyList()
@@ -922,6 +924,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             vaultSublistShown = 0
         }
         vaultSublistTotal = page.total
+        reloadVaultInstalledIndex()
         for (manual in page.manuals) {
             container.addView(vaultManualRowView(manual, container))
             vaultSublistShown += 1
@@ -959,7 +962,11 @@ class DownloadCenterActivity : AppCompatActivity() {
     }
 
     private fun vaultManualRowView(manual: VaultManual, parent: android.view.ViewGroup): View {
-        val row = inflateRow(manual.heading, manual.metadata)
+        val installed = vaultManualInstalled(manual.id, manual.slug, "")
+        val detail = if (installed) getString(R.string.ia_installed_detail) else manual.metadata
+        val row = inflateRow(manual.heading, detail)
+        row.tag = manual
+        if (installed) markRowInstalled(row, manual.slug)
         row.setOnClickListener { onVaultManualTapped(manual, row) }
         return row
     }
@@ -1044,14 +1051,20 @@ class DownloadCenterActivity : AppCompatActivity() {
         val destination = placed?.destination
         val installedCurrent = destination?.isFile == true &&
             detail.epubSizeBytes > 0L && destination.length() == detail.epubSizeBytes
-        if (installedCurrent) {
-            val installed = TextView(this).apply {
-                text = getString(R.string.ia_installed_detail)
-                textSize = 15f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.field_green))
+        val installed = installedCurrent || vaultManualInstalled(
+            detail.id,
+            detail.slug,
+            detail.epubFileName,
+        )
+        if (installed) {
+            vaultManualRow?.let { markRowInstalled(it, detail.slug) }
+            if (detail.epubFileName.isNotBlank()) {
+                container.addView(TextView(this).apply {
+                    text = detail.epubFileName
+                    textSize = 14f
+                    setTextColor(ContextCompat.getColor(this@DownloadCenterActivity, R.color.text_secondary))
+                })
             }
-            container.addView(installed)
         } else {
             val sizeText = if (detail.epubSizeBytes > 0L) {
                 LibraryDownloadService.formatBytes(detail.epubSizeBytes)
@@ -1439,6 +1452,37 @@ class DownloadCenterActivity : AppCompatActivity() {
             .getOrDefault(emptyList())
             .mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }
             .toSet()
+    }
+
+    private fun reloadVaultInstalledIndex() {
+        if (!this::storage.isInitialized) return
+        val catalog = java.io.File(storage.libraryDir, "04_CATALOG/library_catalog.json")
+        val entries = runCatching { LibraryCatalog.read(catalog) }.getOrDefault(emptyList())
+        vaultInstalledIds = entries.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
+        vaultInstalledFileNames = entries.mapNotNull { it.filename.takeIf(String::isNotBlank) }.toSet() +
+            VaultInstalled.libraryFileNames(storage.libraryDir)
+    }
+
+    private fun vaultManualInstalled(publicationId: String, slug: String, epubFileName: String): Boolean =
+        VaultInstalled.isInstalled(
+            publicationId = publicationId,
+            slug = slug,
+            epubFileName = epubFileName,
+            catalogIds = vaultInstalledIds,
+            fileNames = vaultInstalledFileNames,
+        )
+
+    /** Puts Installed on each saved manual row. The dropdown no longer carries that word. */
+    private fun refreshVaultInstalledLabels() {
+        reloadVaultInstalledIndex()
+        val container = vaultSublistContainer ?: return
+        for (index in 0 until container.childCount) {
+            val row = container.getChildAt(index)
+            val manual = row.tag as? VaultManual ?: continue
+            if (vaultManualInstalled(manual.id, manual.slug, "")) {
+                markRowInstalled(row, manual.slug)
+            }
+        }
     }
 
     private fun markRowInstalled(row: View, identifier: String) {
@@ -2057,6 +2101,7 @@ class DownloadCenterActivity : AppCompatActivity() {
             renderWikipediaTiers()
             renderCuratedCatalog()
             refreshIaInstalledMarkers()
+            refreshVaultInstalledLabels()
             vaultCurrentDetail?.let { refreshVaultManualExpansion(it) }
             if (iaBulkActive) {
                 iaBulkDoneCount += 1

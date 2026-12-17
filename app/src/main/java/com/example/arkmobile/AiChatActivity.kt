@@ -40,6 +40,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
+import com.example.arkmobile.identify.IdentifyEntry
 import com.example.arkmobile.identify.IdentifyScoring
 import com.example.arkmobile.identify.PlantDatabase
 import com.example.arkmobile.identify.PlantIntent
@@ -78,6 +79,8 @@ class AiChatActivity : AppCompatActivity() {
     private var zimSource: String? = null
     private var zimExcerptUsed = false
     private var identifyMode = false
+    private var showPlantDownloadHint = false
+    private var skipInitialCamera = false
     private var isModelCardExpanded = false
 
     private val messages = mutableListOf<ChatMessage>()
@@ -171,6 +174,7 @@ class AiChatActivity : AppCompatActivity() {
             intent.getBooleanExtra(EXTRA_IDENTIFY_MODE, false) ||
             (!intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()))
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
+        prepareIdentifyEntry(savedInstanceState)
 
         setupUI()
         // Load history before any photo identification starts: identification
@@ -181,7 +185,7 @@ class AiChatActivity : AppCompatActivity() {
                 val photoPath = intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)
                 if (!photoPath.isNullOrBlank()) {
                     sendIdentification(photoPath)
-                } else if (identifyMode) {
+                } else if (identifyMode && !skipInitialCamera) {
                     launchIdentifyCamera()
                 }
             }
@@ -384,6 +388,28 @@ class AiChatActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_IDENTIFY_MODE, identifyMode)
         outState.putBoolean(STATE_MODEL_CARD_EXPANDED, isModelCardExpanded)
+        outState.putBoolean(STATE_PLANT_HINT, showPlantDownloadHint)
+    }
+
+    /**
+     * First open stays on this screen so the plant repository can be downloaded.
+     * The preference is recorded immediately, so the next open starts the camera.
+     */
+    private fun prepareIdentifyEntry(savedInstanceState: Bundle?) {
+        val photoOnOpen = !intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()
+        if (savedInstanceState != null) {
+            showPlantDownloadHint = savedInstanceState.getBoolean(STATE_PLANT_HINT)
+            return
+        }
+        if (!identifyMode || photoOnOpen) return
+        val settings = SettingsManager(this)
+        val plantInstalled = PlantDatabase.isInstalled(this)
+        skipInitialCamera = IdentifyEntry.stayOnChat(settings.identifyToolOpened, plantInstalled)
+        showPlantDownloadHint = IdentifyEntry.showDownloadHint(
+            stayOnChat = skipInitialCamera,
+            plantDatabaseInstalled = plantInstalled,
+        )
+        settings.identifyToolOpened = true
     }
 
     private fun setupUI() {
@@ -577,6 +603,16 @@ class AiChatActivity : AppCompatActivity() {
         // The engine is not started while in identify mode (see onCreate), so start
         // it when returning to chat. start() is a no-op when no model file is present
         // or the engine is already loading/loaded.
+        if (identifyMode) {
+            val settings = SettingsManager(this)
+            if (IdentifyEntry.stayOnChat(settings.identifyToolOpened, PlantDatabase.isInstalled(this))) {
+                showPlantDownloadHint = IdentifyEntry.showDownloadHint(
+                    stayOnChat = true,
+                    plantDatabaseInstalled = PlantDatabase.isInstalled(this),
+                )
+                settings.identifyToolOpened = true
+            }
+        }
         if (!identifyMode) localAiManager.start()
         refreshPlantDatabaseRow()
         loadChatHistoryAsync()
@@ -1202,18 +1238,28 @@ class AiChatActivity : AppCompatActivity() {
     private fun refreshPlantDatabaseRow(ui: DownloadUi? = null) {
         val layout = findViewById<View>(R.id.layout_plant_database) ?: return
         // Installed databases make the whole row disappear.
+        val hint = findViewById<View>(R.id.layout_plant_download_hint)
         if (PlantDatabase.isInstalled(this)) {
             layout.visibility = View.GONE
+            hint?.visibility = View.GONE
             return
         }
         layout.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        if (!identifyMode) return
+        if (!identifyMode) {
+            hint?.visibility = View.GONE
+            return
+        }
         val btn = findViewById<MaterialButton>(R.id.btn_download_plant_db) ?: return
         val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
         val status = findViewById<TextView>(R.id.tv_plant_db_status)
         val importing = plantImportJob?.isActive == true
         val downloading = (ui?.running == true && ui.title == PlantDatabase.FILE_NAME) ||
             plantWebJob?.isActive == true
+        hint?.visibility = if (showPlantDownloadHint && !importing && !downloading) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         when {
             importing -> {
                 btn.isEnabled = false
@@ -1643,6 +1689,7 @@ class AiChatActivity : AppCompatActivity() {
         private const val MAX_HISTORY_FILE_CHARS = 1_000_000
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
+        private const val STATE_PLANT_HINT = "state_plant_download_hint"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"
         private const val EXTRA_ZIM_SOURCE = "extra_zim_source"
 

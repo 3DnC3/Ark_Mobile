@@ -49,10 +49,7 @@ sealed class KiwixResult {
  */
 object KiwixCatalog {
 
-    const val CATALOG_ROOT_URL = "https://opds.library.kiwix.org/catalog/v2/root.xml"
     const val CATALOG_ENTRIES_URL = "https://opds.library.kiwix.org/catalog/v2/entries"
-    const val CATALOG_CATEGORIES_URL = "https://opds.library.kiwix.org/catalog/v2/categories"
-    const val CATALOG_LANGUAGES_URL = "https://opds.library.kiwix.org/catalog/v2/languages"
 
     const val DEFAULT_PAGE_SIZE = 50
     private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 24 hours
@@ -408,13 +405,6 @@ object KiwixCatalog {
         val dir = File(context.cacheDir, "kiwix_cache")
         dir.mkdirs()
         return File(dir, "feed_$hash.xml")
-    }
-
-    fun clearCache(context: Context) {
-        val dir = File(context.cacheDir, "kiwix_cache")
-        if (dir.exists()) {
-            dir.deleteRecursively()
-        }
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())

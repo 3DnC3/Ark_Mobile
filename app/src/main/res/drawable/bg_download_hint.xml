@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:bottom="7dp"
+        android:drawable="@drawable/bg_download_hint_body" />
+    <item
+        android:width="14dp"
+        android:height="8dp"
+        android:gravity="bottom|center_horizontal"
+        android:drawable="@drawable/ic_download_hint_tail" />
+</layer-list>

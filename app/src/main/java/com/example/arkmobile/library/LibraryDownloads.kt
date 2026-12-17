@@ -38,8 +38,4 @@ object LibraryDownloads {
         cancelRequested = false
         state.value = DownloadUi(running = true, title = title, message = "Starting download of $title")
     }
-
-    fun resetCancel() {
-        cancelRequested = false
-    }
 }

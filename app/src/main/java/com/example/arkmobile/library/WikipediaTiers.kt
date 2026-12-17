@@ -28,7 +28,6 @@ enum class WikipediaTier(
     val rank: Int get() = ordinal
 
     companion object {
-        fun byKey(key: String): WikipediaTier? = entries.firstOrNull { it.key == key }
         fun byFileName(fileName: String): WikipediaTier? =
             entries.firstOrNull { fileName.startsWith(it.filePrefix, ignoreCase = true) }
     }
@@ -55,7 +54,6 @@ data class WikipediaTierCard(
 
 object WikipediaTiers {
 
-    const val COLLECTION_ID = "wikipedia_en"
     const val LANGUAGE_ENG = "eng"
     const val CATALOG_CATEGORY = "wikipedia"
 

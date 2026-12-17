@@ -28,17 +28,6 @@ object MbTilesSql {
     const val SAMPLE = "SELECT tile_data FROM tiles LIMIT 1"
     const val LEGACY_SAMPLE =
         "SELECT images.tile_data FROM map JOIN images ON images.tile_id = map.tile_id LIMIT 1"
-    const val TILE =
-        "SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=? LIMIT 1"
-    const val COUNT_WINDOW =
-        "SELECT COUNT(*) FROM tiles WHERE zoom_level=? AND tile_column>=? AND tile_column<=? " +
-            "AND tile_row>=? AND tile_row<=?"
-    const val LEGACY_COUNT_WINDOW =
-        "SELECT COUNT(*) FROM map WHERE zoom_level=? AND tile_column>=? AND tile_column<=? " +
-            "AND tile_row>=? AND tile_row<=?"
-    const val LEGACY_TILE =
-        "SELECT images.tile_data FROM map JOIN images ON images.tile_id = map.tile_id " +
-            "WHERE map.zoom_level=? AND map.tile_column=? AND map.tile_row=? LIMIT 1"
 }
 
 object MbTilesCatalog {

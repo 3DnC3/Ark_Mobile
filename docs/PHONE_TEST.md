@@ -14,7 +14,7 @@ A line can contain timings, a status name, a passage count, a token count, a PSS
 
 | Metric | UNVALIDATED ESTIMATE | Measured |
 | --- | --- | --- |
-| Cards open, model not loaded | openMs maximum 500 | |
+| Cards open, model not loaded | openMs maximum 500 is still printed in the export header. The home screen does not write a cards line. | |
 | Search latency | ms maximum 2000 | |
 | Cold model load | ms maximum 5000 | |
 | Peak resident memory | pssKb maximum 3500000 | |
@@ -37,7 +37,7 @@ Do not uninstall. Do not clear data.
 
 1. Open Settings. Survival diagnostics is visible on a debug build. Leave Record timings off. Run a manual search. Export. The file should not gain a search line from that search.
 2. Turn Record timings on and close the dialog.
-3. From home, open one placeholder card. Export. Expect a `cards` line with `modelLoaded=false` and an `openMs` value.
+3. Skip the old placeholder-card check. Those cards were removed, and the home screen does not write a `cards` line. The export header can still list `cards openMs maximum=500`.
 4. Open Search manuals, search, and read the passages before asking for an answer. Export. Expect a `search` line with `ms`, `status`, and `passages`. The words you typed must not appear.
 5. Tap Write from these passages and wait until the answer replaces the loading line. Export. Expect a `load` line and a `generate` line with `tokens`, `ms`, `tokensPerSec`, and `pssKb`.
 6. While that load is on screen, and again after the answer appears, take the memory readings below.
@@ -92,6 +92,6 @@ Then search that output for `lmkd`, `lowmemorykiller`, `am_kill`, and `am_proc_d
 - `document_index.db` was not restored after the earlier uninstall.
 - DOCX and HTML extractors are not wired into the pack index. sqlite-vec is not used.
 - The sample core pack has no vectors. Keyword search still runs.
-- The `orgJson` catalog alias is unused. Production still uses Android `org.json`.
-- `mobilenet_v3_large.tflite` is gitignored and was not deleted.
+- Unit tests depend on `org.json:json` 20250517. Production still uses Android `org.json`.
+- `mobilenet_v3_large.tflite` was removed. Nothing in the app loaded it; photo labels come from ML Kit.
 - `app/release/` is untracked and is not part of the app.

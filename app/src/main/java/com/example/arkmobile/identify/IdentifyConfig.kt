@@ -130,9 +130,6 @@ object IdentifyConfig {
         File(LibraryStorageManager(context.applicationContext).modelsDir, VISION_MODEL_DIR_NAME)
             .resolve(VISION_MODEL_FILE_NAME)
 
-    fun isVisionModelInstalled(context: Context): Boolean =
-        visionModelFile(context).let { it.isFile && it.length() == VISION_MODEL_SIZE_BYTES }
-
     /** Working copy of the bundled BioCLIP ONNX model (assets are copied here
      *  once so ONNX Runtime can memory-map the file instead of a byte array). */
     fun bioClipModelFile(context: Context): File =

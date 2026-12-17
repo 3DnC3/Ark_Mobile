@@ -1,13 +1,11 @@
 package com.example.arkmobile.map
 
 import android.database.sqlite.SQLiteDatabase
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import java.io.Closeable
 import java.io.File
 
 /**
- * Opens an MBTiles SQLite database read-only and loads only the tiles needed for the current view.
+ * Opens an MBTiles SQLite database read-only and reads its metadata.
  */
 class MbTilesReader private constructor(
     private val database: SQLiteDatabase,
@@ -16,57 +14,6 @@ class MbTilesReader private constructor(
 
     private val lock = Any()
 
-    fun loadRasterWindow(zoom: Int, span: Int = 3): List<PlacedRasterTile> {
-        synchronized(lock) {
-        if (!database.isOpen || !info.raster) return emptyList()
-        val z = zoom.coerceIn(info.minZoom, info.maxZoom)
-        val center = info.center ?: info.bounds?.center ?: GeoPointData(0.0, 0.0)
-        val (centerX, centerY) = MbTilesCatalog.tileXY(center.longitude, center.latitude, z)
-        val half = span / 2
-        val tiles = ArrayList<PlacedRasterTile>(span * span)
-        for (dy in -half..half) {
-            for (dx in -half..half) {
-                val x = centerX + dx
-                val y = centerY + dy
-                val n = 1 shl z
-                if (x !in 0 until n || y !in 0 until n) continue
-                val blob = readTile(z, x, MbTilesCatalog.xyzRowToTms(y, z)) ?: continue
-                if (blob.size > MAX_TILE_BYTES) continue
-                val bitmap = BitmapFactory.decodeByteArray(blob, 0, blob.size) ?: continue
-                tiles += PlacedRasterTile(bitmap, dx + half, dy + half)
-            }
-        }
-        return tiles
-        }
-    }
-
-    /** How many stored tiles cover [bounds] at [zoom]. This does not decode features. */
-    fun countCovering(bounds: BoundingBoxData, zoom: Int): Long {
-        synchronized(lock) {
-            if (!database.isOpen) return 0L
-            val z = zoom.coerceIn(info.minZoom, info.maxZoom)
-            val (minX, yNorth) = WebMercator.tileXY(bounds.minLongitude, bounds.maxLatitude, z)
-            val (maxX, ySouth) = WebMercator.tileXY(bounds.maxLongitude, bounds.minLatitude, z)
-            val minTms = WebMercator.xyzRowToTms(ySouth, z)
-            val maxTms = WebMercator.xyzRowToTms(yNorth, z)
-            val sql = if (info.legacySchema) MbTilesSql.LEGACY_COUNT_WINDOW else MbTilesSql.COUNT_WINDOW
-            return database.rawQuery(
-                sql,
-                arrayOf(z.toString(), minX.toString(), maxX.toString(), minTms.toString(), maxTms.toString()),
-            ).use { cursor ->
-                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
-            }
-        }
-    }
-
-    private fun readTile(zoom: Int, column: Int, tmsRow: Int): ByteArray? {
-        val sql = if (info.legacySchema) MbTilesSql.LEGACY_TILE else MbTilesSql.TILE
-        database.rawQuery(sql, arrayOf(zoom.toString(), column.toString(), tmsRow.toString())).use { cursor ->
-            if (!cursor.moveToFirst() || cursor.isNull(0)) return null
-            return cursor.getBlob(0)
-        }
-    }
-
     override fun close() {
         synchronized(lock) {
             if (database.isOpen) database.close()
@@ -74,8 +21,6 @@ class MbTilesReader private constructor(
     }
 
     companion object {
-        const val MAX_TILE_BYTES = 8 * 1024 * 1024
-
         fun open(file: File): Result<MbTilesReader> {
             if (!file.isFile) {
                 return Result.failure(
@@ -150,9 +95,3 @@ class MbTilesReader private constructor(
         }
     }
 }
-
-data class PlacedRasterTile(
-    val bitmap: Bitmap,
-    val gridX: Int,
-    val gridY: Int,
-)

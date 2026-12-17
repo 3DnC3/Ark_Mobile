@@ -63,38 +63,12 @@ android {
         compose = true
         buildConfig = true
     }
-}
 
-// Placeholder cards live in src/debug/assets. A release build fails if one
-// is copied into the assets that ship to users. The action closes over File
-// paths only, so the configuration cache does not keep the build script.
-val checkNoPlaceholderCards = tasks.register("checkNoPlaceholderCards") {
-    val roots = listOf("src/main/assets", "src/release/assets").map { relative ->
-        layout.projectDirectory.dir(relative).asFile
-    }
-    inputs.files(roots).optional().withPathSensitivity(org.gradle.api.tasks.PathSensitivity.RELATIVE)
-    doLast {
-        val marker = Regex(""""placeholder"\s*:\s*true""")
-        val offenders = mutableListOf<String>()
-        for (root in roots) {
-            if (!root.isDirectory) continue
-            root.walkTopDown().filter { it.isFile }.forEach { candidate ->
-                if (marker.containsMatchIn(candidate.readText())) {
-                    offenders.add(candidate.path)
-                }
-            }
+    testOptions {
+        unitTests {
+            // Robolectric needs the merged resources to render host-side UI tests.
+            isIncludeAndroidResources = true
         }
-        if (offenders.isNotEmpty()) {
-            throw org.gradle.api.GradleException(
-                "Release cannot ship placeholder cards:\n" + offenders.joinToString("\n"),
-            )
-        }
-    }
-}
-
-tasks.configureEach {
-    if (name == "mergeReleaseAssets" || name == "assembleRelease" || name == "lintVitalRelease") {
-        dependsOn(checkNoPlaceholderCards)
     }
 }
 
@@ -125,6 +99,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.core)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.camera.core)
@@ -141,6 +117,13 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.androidx.exifinterface)
     testImplementation(libs.junit)
+    // JVM unit tests cannot call the android.jar org.json stubs.
+    testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit.ktx)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)

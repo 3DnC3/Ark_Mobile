@@ -434,8 +434,6 @@ internal const val HELP_LOCATION = "Where you store the item, such as 'Bug-out b
 internal const val HELP_EXPIRATION = "The date this item expires, if it has one. Locker checks daily and notifies you when an item is within 7 days of expiring. Tap the row or arrow to pick a date."
 internal const val HELP_NOTES = "Anything you want to remember about this item."
 internal const val HELP_EXCLUDE = "Excluded items do not count toward your readiness score or appear on the shopping list."
-internal const val HELP_CATEGORY = "The category this item belongs to. Choose an existing category, or type a new name below to create one when saving."
-internal const val HELP_NEW_CATEGORY = "Type a new category name here to create it and file this item under it instead of the selected category."
 
 @Composable
 internal fun HelpIcon(fieldName: String, help: String) {

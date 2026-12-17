@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.arkmobile.LibraryIdentifySearch
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.PhotoLabeler
+import com.example.arkmobile.library.PlantArticleMatch
 import com.example.arkmobile.library.rag.RagHit
 import com.example.arkmobile.library.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
@@ -383,9 +384,7 @@ data class IdentifyResult(
     val imagePath: String? = null,
     /** Article the picture was retrieved from (photo tap target). */
     val imageLink: com.example.arkmobile.SourceLink? = null,
-) {
-    val isMedical: Boolean get() = description?.looksLikeMedicine() == true
-}
+)
 
 /**
  * Offline identification orchestration:
@@ -393,8 +392,10 @@ data class IdentifyResult(
  * corroborated by the MobileNet visual index and ML Kit labels; Gemma
  * vision-language description demoted to a non-plant fallback when
  * already installed, then ML Kit) → hybrid text search over the local
- * library (RagRetriever: documents + ZIMs + Bible + maps) → confidence
- * tier → chat-ready message with sources and disclaimers.
+ * library. BioCLIP names are looked up directly in the installed plant ZIM
+ * ([PlantZimKnowledge]). Another library passage is quoted only when it
+ * names that same species.
+ * Confidence tier → chat-ready message with sources and disclaimers.
  *
  * Typed follow-ups ("I think it is a death cap, yellow spots") enter via
  * [identifyWithText] and are searched the same way.
@@ -547,6 +548,11 @@ class IdentifyUseCase(context: Context) {
         visualCandidates: List<VisualCandidate> = emptyList(),
         bioClipCandidates: List<BioClipCandidate> = emptyList(),
     ): IdentifyResult {
+        val requestedNames = bioClipCandidates.map { it.label }
+        val plantLookup = withContext(Dispatchers.IO) {
+            PlantZimKnowledge.lookup(appContext, libraryDir, requestedNames)
+        }
+        val plantArticles = plantLookup.articles
         suspend fun evaluate(
             roundQuery: String,
             roundDescription: VisionDescription?,
@@ -554,17 +560,40 @@ class IdentifyUseCase(context: Context) {
             requiredTaxon: String? = null,
         ): Triple<ConfidenceTier, List<ScoredHit>, List<String>> {
             val roundTerms = RagRetriever.termsOf(roundQuery)
-            val roundHits = if (roundTerms.isEmpty()) {
+            val retrieved = if (roundTerms.isEmpty()) {
                 emptyList()
             } else {
-                withContext(Dispatchers.IO) {
-                    RagRetriever.retrieve(appContext, libraryDir, roundQuery, maxHits = MAX_HITS)
+                try {
+                    withContext(Dispatchers.IO) {
+                        RagRetriever.retrieve(appContext, libraryDir, roundQuery, maxHits = MAX_HITS)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
                 }
             }
+            val direct = PlantZimKnowledge.hitsFor(
+                plantArticles,
+                requestedNames,
+                roundQuery,
+                requiredTaxon,
+            )
+            val directKeys = direct.mapTo(HashSet()) { (it.linkTarget ?: it.source).lowercase() }
+            val roundHits = PlantZimKnowledge.speciesEvidence(
+                direct,
+                retrieved,
+                requestedNames,
+                roundQuery,
+                requiredTaxon,
+            )
             val roundScored = roundHits
                 .map { ScoredHit(it, IdentifyScoring.coverageOf(it, roundTerms)) }
                 .filter { requiredTaxon == null || IdentifyScoring.taxonomicMatch(it.hit, requiredTaxon) }
-                .sortedByDescending { it.coverage }
+                .sortedWith(
+                    compareByDescending<ScoredHit> { it.coverage }
+                        .thenByDescending { (it.hit.linkTarget ?: it.hit.source).lowercase() in directKeys },
+                )
             val roundTier = IdentifyScoring.tierFor(
                 roundTerms, roundScored, roundDescription, requireNameForHigh,
             )
@@ -578,11 +607,11 @@ class IdentifyUseCase(context: Context) {
         var (tier, scored, terms) = evaluate(
             query, description, requireNameForHigh = false, requiredTaxon = initialTaxon,
         )
-        // The description whose candidate name produced the best tier so
-        // far; deepening rounds replace its name when they improve the
-        // tier, so the rendered "Identification:" follows the winner
-        // (e.g. a BioCLIP runner-up or MobileNet candidate) not round 1.
-        var bestDescription = description
+        // BioCLIP order stays the displayed species. A later round may add
+        // evidence for that same name. It does not replace the leader when
+        // another candidate has a better article.
+        val visualLeader = description
+        var bestDescription = visualLeader
         // Search deeper until the best achievable tier is reached: try
         // narrower/candidate-derived queries (name+imprint, candidate name
         // from the top hit, distinctive terms) so a high-probability match
@@ -626,6 +655,9 @@ class IdentifyUseCase(context: Context) {
             for (followUp in followUps) {
                 val followQuery = followUp.query
                 val candidateName = followUp.candidateName
+                val sameLeader = bioClipCandidates.isEmpty() ||
+                    PlantCandidateRanking.mayAdoptRound(visualLeader?.name, candidateName)
+                if (!sameLeader) continue
                 val roundDescription = if (
                     candidateName.isNullOrBlank() || candidateName == description?.name
                 ) {
@@ -645,7 +677,7 @@ class IdentifyUseCase(context: Context) {
                     tier = roundTier
                     scored = roundScored
                     terms = roundTerms
-                    bestDescription = roundDescription
+                    if (bioClipCandidates.isEmpty()) bestDescription = roundDescription
                 }
                 if (tier == maxTier) break
             }
@@ -670,19 +702,29 @@ class IdentifyUseCase(context: Context) {
         // an unrelated species that merely shares a word.
         val notInLibrary = bioClipCandidates.firstOrNull()?.label
             ?.takeIf { tier == ConfidenceTier.LOW }
+        val displayDescription = if (bioClipCandidates.isEmpty()) {
+            bestDescription
+        } else {
+            val name = PlantCandidateRanking.displayedSpecies(visualLeader?.name, bestDescription?.name)
+            if (name.isNullOrBlank() || name == bestDescription?.name) {
+                bestDescription
+            } else {
+                (bestDescription ?: visualLeader)?.copy(name = name)
+            }
+        }
         val hitsSummary = scored.take(3)
             .joinToString { "${it.hit.source}@${"%.2f".format(it.coverage)}" }
         IdentifyLog.write(
             appContext,
-            "tier=$tier source=${bestDescription?.source} kind=${bestDescription?.kind} " +
-                "name=${bestDescription?.name} terms=$terms hits=$hitsSummary",
+            "tier=$tier source=${displayDescription?.source} kind=${displayDescription?.kind} " +
+                "name=${displayDescription?.name} terms=$terms hits=$hitsSummary",
         )
         Timber.tag(TAG).i(
             "tier=%s source=%s kind=%s name=%s terms=%s topCoverage=%.2f hits=%s",
             tier,
-            bestDescription?.source,
-            bestDescription?.kind,
-            bestDescription?.name,
+            displayDescription?.source,
+            displayDescription?.kind,
+            displayDescription?.name,
             terms,
             scored.firstOrNull()?.coverage ?: 0.0,
             hitsSummary,
@@ -691,7 +733,7 @@ class IdentifyUseCase(context: Context) {
         val analyzed = if (tier == ConfidenceTier.LOW) {
             IdentifyScoring.AnalyzedInfo()
         } else {
-            IdentifyScoring.analyze(shown, bestDescription)
+            IdentifyScoring.analyze(shown, displayDescription)
         }
         val links = shown.mapNotNull { scoredHit ->
             val kind = scoredHit.hit.linkKind ?: return@mapNotNull null
@@ -701,10 +743,25 @@ class IdentifyUseCase(context: Context) {
         IdentifyLog.write(appContext, "links=${links.size} ${links.map { it.label + "->" + it.kind }}")
         return IdentifyResult(
             tier = tier,
-            description = bestDescription,
+            description = displayDescription,
             hits = scored,
             queryTerms = terms,
-            message = render(tier, bestDescription, shown, analyzed, notInLibrary),
+            message = render(
+                tier,
+                displayDescription,
+                shown,
+                analyzed,
+                notInLibrary,
+                archiveInstalled = plantLookup.installed,
+                speciesLookup = requestedNames.any { PlantArticleMatch.binomialTokens(it).size >= 2 },
+                alternativesNote = PlantCandidateRanking.alternativesNote(
+                    PlantCandidateRanking.alternatives(
+                        candidates = bioClipCandidates,
+                        displayedName = displayDescription?.name,
+                        articles = plantArticles.map { it.candidate to it.hit.source },
+                    ),
+                ),
+            ),
             links = links,
             imagePath = shown.firstOrNull { it.hit.imagePath != null }?.hit?.imagePath,
             imageLink = shown.firstOrNull { it.hit.imagePath != null }?.hit?.let { hit ->
@@ -721,6 +778,9 @@ class IdentifyUseCase(context: Context) {
         shown: List<ScoredHit>,
         analyzed: IdentifyScoring.AnalyzedInfo,
         notInLibrary: String? = null,
+        archiveInstalled: Boolean = false,
+        speciesLookup: Boolean = false,
+        alternativesNote: String? = null,
     ): String {
         val lines = mutableListOf<String>()
 
@@ -747,7 +807,11 @@ class IdentifyUseCase(context: Context) {
                 lines += LibraryIdentifySearch.COULD_NOT_IDENTIFY
                 if (notInLibrary != null) {
                     lines += ""
-                    lines += "Closest on-device guess: $notInLibrary. I could not find this species in your library."
+                    lines += if (speciesLookup) {
+                        PlantZimKnowledge.missingArticleNote(archiveInstalled, notInLibrary)
+                    } else {
+                        "Closest on-device guess: $notInLibrary. I could not find this species in your library."
+                    }
                 }
                 lines += ""
                 lines += "Tip: send a clearer close-up photo, or add color, size, location, markings, or a name you suspect, and I will search again."
@@ -772,6 +836,13 @@ class IdentifyUseCase(context: Context) {
                 lines += ""
                 lines += "Sources: " + shown.map { it.hit.source }.distinct().joinToString("; ")
             }
+            if (speciesLookup) {
+                PlantZimKnowledge.otherDocumentNote(archiveInstalled, shown.map { it.hit.source })
+                    ?.let { note ->
+                        lines += ""
+                        lines += note
+                    }
+            }
         }
 
         val topText = shown.firstOrNull()?.hit?.text.orEmpty()
@@ -785,6 +856,10 @@ class IdentifyUseCase(context: Context) {
         if (medical) {
             lines += ""
             lines += IdentifyConfig.MEDICAL_DISCLAIMER
+        }
+        if (!alternativesNote.isNullOrBlank()) {
+            lines += ""
+            lines += alternativesNote
         }
         return lines.joinToString("\n")
     }
