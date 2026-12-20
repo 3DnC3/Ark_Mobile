@@ -2,6 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.Context
 import com.example.arkmobile.ai.resource.AIResourceManager
+import com.example.arkmobile.ai.resource.ResourcePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,23 +16,25 @@ import java.io.File
  * up evaluating files through the same relationships + [DocumentIndexer]
  * pipeline, so indexing never depends on how a file arrived:
  *
- *  - downloads: LibraryDownloadService.publishSaved → ensureIndexed
- *  - SAF imports: FileImportManager registers + extracts inline
+ *  - downloads: LibraryDownloadService.publishSaved → IndexCoordinator
+ *  - SAF imports: FileImportManager extracts, then IndexCoordinator schedules
+ *    whatever is still incomplete
  *  - readers opening a document: ensureIndexed on open
  *  - files copied into library storage externally: [scanLibrary] below
- *    (invoked at app start). A changed file is extracted again. A deleted
+ *    (invoked at app start). A changed file is extracted again. The previous
+ *    extracted text stays until the new extract is published. A deleted
  *    path and a duplicate copy are dropped from the index. The user's
  *    own file is never deleted here. Ready document text is also stored
- *    as passages (file name, page, and section). ZIM packs are not copied
- *    into that passage index.
+ *    as passages (file name, page, and section). ZIM articles are stored in
+ *    that same passage index, one article at a time. The archive is not
+ *    copied out to ordinary files.
  *
- * ZIM/map archives need no extraction: they are searched natively
- * (ZimReference / map metadata readers) once present in the library.
+ * ZIM and map files are not extracted as documents. ZIM articles are indexed
+ * by ZimArticleIndexer. Map files stay with their own readers.
  */
 object FileIngestionManager {
 
     private const val TAG = "ArkLibraryIngest"
-    private const val MAX_SCAN_FILES = 200
 
     data class ScanSummary(
         val considered: Int,
@@ -40,29 +43,54 @@ object FileIngestionManager {
     )
 
     /**
-     * Finds indexable primary documents in the library that are not yet
-     * READY and indexes them (bounded, resumable: a later scan retries
-     * whatever is still pending). Defers entirely when the resource
-     * manager reports low-memory/emergency mode.
+     * Finds primary documents that still need keyword work and indexes a
+     * bounded batch. A finished source is not extracted again. The batch is
+     * smaller on battery. The scan pauses when storage is under the reserve
+     * or memory is low, and a later scan continues whatever is still pending.
      */
-    suspend fun scanLibrary(context: Context): ScanSummary = withContext(Dispatchers.IO) {
+    suspend fun scanLibrary(context: Context): ScanSummary {
         val appContext = context.applicationContext
         val libraryDir = com.example.arkmobile.LibraryStorageManager(appContext).libraryDir
+        return scanLibrary(appContext, libraryDir)
+    }
+
+    /** Same scan as [scanLibrary], using [libraryDir] instead of the app library. */
+    internal suspend fun scanLibrary(context: Context, libraryDir: File): ScanSummary =
+        withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
         if (!libraryDir.isDirectory) return@withContext ScanSummary(0, 0, deferred = false)
-        if (!AIResourceManager.shouldIndexNow(appContext, deferrable = true)) {
-            Timber.tag(TAG).i("scan deferred by resource policy (mode=%s)", AIResourceManager.mode(appContext))
+        val resources = AIResourceManager.snapshot(appContext)
+        val storageLow = IndexSchedule.storageLow(
+            resources.storageAvailableBytes,
+            resources.storageTotalBytes,
+        )
+        val memoryBlocked = !ResourcePolicy.indexingAllowed(ResourcePolicy.decide(resources))
+        val maxFiles = IndexSchedule.batchLimit(
+            charging = resources.charging,
+            storageLow = storageLow,
+            memoryBlocked = memoryBlocked,
+        )
+        if (maxFiles == 0) {
+            Timber.tag(TAG).i(
+                "scan paused (storageLow=%s memoryBlocked=%s charging=%s)",
+                storageLow,
+                memoryBlocked,
+                resources.charging,
+            )
             return@withContext ScanSummary(0, 0, deferred = true)
         }
         val present = presentPrimaryFiles(libraryDir)
         val presentByPath = present.associate { (path, file) -> path to file }
         var considered = 0
         var indexed = 0
+        var actions = emptyMap<String, LibraryIndexUpkeep.Action>()
         DocumentIndexRepository(appContext, libraryDir).use { repository ->
-            // One batch reset per scan instead of one per file.
-            runCatching { repository.resetInterruptedExtractions() }
-            val documents = runCatching { repository.listDocuments() }.getOrDefault(emptyList())
-            val documentsByPath = documents.associateBy { it.relativePath }
-            val actions = LibraryIndexUpkeep.decide(
+            LibraryAnalysisRepository(appContext, libraryDir).use { analysis ->
+                PassageIndexRepository(appContext, libraryDir).use { passages ->
+                    LibraryIndexRecovery.recover(libraryDir, repository, passages)
+                    val documents = runCatching { repository.listDocuments() }.getOrDefault(emptyList())
+                    val documentsByPath = documents.associateBy { it.relativePath }
+                    actions = LibraryIndexUpkeep.decide(
                 tracked = documents.map { row ->
                     LibraryIndexUpkeep.Tracked(row.relativePath, row.sizeBytes, row.lastModifiedMs)
                 },
@@ -71,11 +99,22 @@ object FileIngestionManager {
                 },
                 contentKey = { path ->
                     val file = presentByPath[path]
-                    if (file == null) path else runCatching { LibraryIndexUpkeep.contentKey(file) }.getOrElse { path }
+                    if (file == null) {
+                        path
+                    } else {
+                        val row = documentsByPath[path]
+                        val stored = row?.contentSha256
+                        if (!stored.isNullOrBlank() &&
+                            row.sizeBytes == file.length() &&
+                            row.lastModifiedMs == file.lastModified()
+                        ) {
+                            stored
+                        } else {
+                            runCatching { LibraryIndexUpkeep.contentKey(file) }.getOrElse { path }
+                        }
+                    }
                 },
             )
-            LibraryAnalysisRepository(appContext, libraryDir).use { analysis ->
-                PassageIndexRepository(appContext, libraryDir).use { passages ->
                     applyUpkeep(
                         repository,
                         analysis,
@@ -87,7 +126,7 @@ object FileIngestionManager {
                     )
                 }
                 for ((relative, file) in present) {
-                    if (considered >= MAX_SCAN_FILES) break
+                    if (considered >= maxFiles) break
                     if (!DocumentIndexer.isIndexable(file)) continue
                     val action = actions[relative]
                     if (action == LibraryIndexUpkeep.Action.REMOVE ||
@@ -103,34 +142,62 @@ object FileIngestionManager {
                     if (sidecarReady && action != LibraryIndexUpkeep.Action.REINDEX) continue
                     considered += 1
                     try {
-                        if (DocumentIndexer.ensureIndexed(
+                        val extracted = IndexCoordinator.withBackgroundSlot {
+                            DocumentIndexer.ensureIndexed(
                                 repository,
                                 appContext,
                                 libraryDir,
                                 file,
                                 indexPassages = false,
                             )
-                        ) {
-                            indexed += 1
                         }
+                        if (extracted) indexed += 1
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (throwable: Throwable) {
                         Timber.tag(TAG).w(throwable, "scan indexing failed for %s", file.name)
                     }
                 }
-                analyzeUnanalyzedFiles(appContext, libraryDir, present, actions, analysis)
+                analyzeUnanalyzedFiles(appContext, libraryDir, present, actions, analysis, maxFiles)
                 // Filing moves paths after [present] was captured. Read the
                 // library again so the new passage path is kept and the old
                 // one is dropped.
                 val filed = presentPrimaryFiles(libraryDir)
                 PassageIndexRepository(appContext, libraryDir).use { passages ->
-                    indexMissingPassages(libraryDir, filed, actions, repository, passages)
+                    indexMissingPassages(
+                        libraryDir,
+                        filed,
+                        actions,
+                        repository,
+                        passages,
+                        analysis,
+                        maxFiles,
+                    )
                 }
             }
         }
         if (considered > 0) {
             Timber.tag(TAG).i("scan considered=%s indexed=%s", considered, indexed)
+        }
+        try {
+            ZimArticleIndexer.maintain(
+                appContext,
+                libraryDir,
+                present,
+                charging = resources.charging,
+                archiveLimit = maxFiles,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Timber.tag(TAG).w(error, "zim article indexing failed")
+        }
+        try {
+            IndexCoordinator.enqueueEmbeddingBacklog(appContext, libraryDir, present, maxFiles)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Timber.tag(TAG).w(error, "embedding backlog was not queued")
         }
         ScanSummary(considered, indexed, deferred = false)
     }
@@ -148,10 +215,11 @@ object FileIngestionManager {
         present: List<Pair<String, File>>,
         actions: Map<String, LibraryIndexUpkeep.Action>,
         analysis: LibraryAnalysisRepository,
+        maxFiles: Int,
     ) {
         var analyzed = 0
         for ((relative, file) in present) {
-            if (analyzed >= MAX_SCAN_FILES) break
+            if (analyzed >= maxFiles) break
             val action = actions[relative]
             if (action == LibraryIndexUpkeep.Action.DUPLICATE ||
                 action == LibraryIndexUpkeep.Action.REMOVE
@@ -161,6 +229,7 @@ object FileIngestionManager {
             try {
                 val existing = analysis.find(relative)
                 if (existing != null &&
+                    existing.fullAnalysisDone &&
                     existing.searchTerms.isNotEmpty() &&
                     existing.matchesFile(file)
                 ) {
@@ -222,7 +291,7 @@ object FileIngestionManager {
                     LibraryIndexUpkeep.Action.DUPLICATE ->
                         if (dropIndexedCopy(repository, analysis, passages, libraryDir, document, path)) duplicates += 1
                     LibraryIndexUpkeep.Action.REINDEX ->
-                        if (markForReindex(repository, analysis, passages, libraryDir, document)) reindexed += 1
+                        if (markForReindex(repository, analysis, libraryDir, document)) reindexed += 1
                     LibraryIndexUpkeep.Action.UNCHANGED -> Unit
                 }
             } catch (cancelled: CancellationException) {
@@ -265,11 +334,13 @@ object FileIngestionManager {
         return document != null || analysisRemoved
     }
 
-    /** Marks a changed document for extraction and clears its search words. */
+    /**
+     * Marks a changed document for extraction. The previous sidecar and
+     * passages stay until the new extract is published.
+     */
     private fun markForReindex(
         repository: DocumentIndexRepository,
         analysis: LibraryAnalysisRepository,
-        passages: PassageIndexRepository,
         libraryDir: File,
         document: IndexedDocument?,
     ): Boolean {
@@ -277,17 +348,16 @@ object FileIngestionManager {
         var changed = false
         if (document.extractionStatus == DocumentExtractionStatus.READY) {
             if (!repository.markChanged(document.documentId)) return false
-            deleteGeneratedText(libraryDir, document)
+            SidecarCheckpoint.discardUncommitted(libraryDir, document.documentId)
             changed = true
         }
-        passages.remove(document.relativePath)
         if (analysis.invalidate(document.relativePath)) changed = true
         return changed
     }
 
     /**
      * Stores passages for ready documents that are not in the passage index
-     * yet, or whose saved stamp no longer matches. At most [MAX_SCAN_FILES]
+     * yet, or whose saved stamp no longer matches. At most [maxFiles]
      * documents per scan. ZIM packs are skipped.
      */
     private suspend fun indexMissingPassages(
@@ -296,14 +366,17 @@ object FileIngestionManager {
         actions: Map<String, LibraryIndexUpkeep.Action>,
         repository: DocumentIndexRepository,
         passages: PassageIndexRepository,
+        analysis: LibraryAnalysisRepository,
+        maxFiles: Int,
     ) {
         val presentPaths = present.map { it.first }.toHashSet()
-        for (path in passages.indexedPaths()) {
+        for (path in passages.indexedDocumentPaths()) {
+            if (ZimArticlePlan.isArticleKey(path)) continue
             if (path !in presentPaths) passages.remove(path)
         }
         var built = 0
         for ((relative, file) in present) {
-            if (built >= MAX_SCAN_FILES) break
+            if (built >= maxFiles) break
             yield()
             val action = actions[relative]
             if (action == LibraryIndexUpkeep.Action.REMOVE ||
@@ -315,10 +388,26 @@ object FileIngestionManager {
             val row = runCatching { repository.findByPath(relative) }.getOrNull() ?: continue
             if (row.extractionStatus != DocumentExtractionStatus.READY) continue
             if (file.length() != row.sizeBytes || file.lastModified() != row.lastModifiedMs) continue
-            if (passages.isCurrent(relative, row.sizeBytes, row.lastModifiedMs)) continue
+            // Completion is decided by the stored passage rows and stamp, not
+            // by an old index_complete flag. A misleading flag with no rows
+            // still falls through and rebuilds the passage index.
+            val passageCurrent = passages.isCurrent(
+                relative,
+                row.sizeBytes,
+                row.lastModifiedMs,
+            )
+            val passageComplete = row.indexComplete &&
+                row.passageIndexVersion == KnowledgeInventory.PASSAGE_INDEX_VERSION
+            val capped = !row.indexComplete &&
+                row.indexNote == PassageText.PASSAGE_CAP_NOTE
+            if (passageCurrent && (passageComplete || capped)) {
+                analysis.markPassagesIndexed(relative)
+                SidecarCheckpoint.discardBackup(libraryDir, row.documentId)
+                continue
+            }
             val sidecar = File(libraryDir, "documents/extracted/by-id/${row.documentId}.txt")
             if (!sidecar.isFile || sidecar.length() <= 0L) continue
-            PassageIndexer.writeSidecar(
+            val wrote = PassageIndexer.writeSidecar(
                 passages,
                 relative,
                 row.displayName,
@@ -326,6 +415,18 @@ object FileIngestionManager {
                 row.sizeBytes,
                 row.lastModifiedMs,
             )
+            if (!wrote.written) {
+                repository.recordAttemptError(row.documentId, wrote.note)
+                continue
+            }
+            repository.recordIndexResult(row.documentId, wrote.complete, wrote.note)
+            if (row.contentSha256.isNullOrBlank()) {
+                runCatching {
+                    repository.recordSourceHash(row.documentId, LibraryIndexUpkeep.contentKey(file))
+                }
+            }
+            SidecarCheckpoint.discardBackup(libraryDir, row.documentId)
+            analysis.markPassagesIndexed(relative)
             built += 1
         }
         if (built > 0) Timber.tag(TAG).i("passages built=%s", built)
@@ -344,6 +445,8 @@ object FileIngestionManager {
         val directory = File(File(File(libraryDir, "documents"), "extracted"), "by-id")
         File(directory, "$id.txt").delete()
         File(directory, "$id.txt.partial").delete()
+        File(directory, "$id.txt.backup").delete()
+        File(directory, "$id.txt.publishing").delete()
     }
 
     private fun isStaging(libraryDir: File, file: File): Boolean {

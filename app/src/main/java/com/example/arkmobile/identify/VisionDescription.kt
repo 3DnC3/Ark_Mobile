@@ -52,18 +52,6 @@ data class VisionDescription(
             .filter { it.isNotEmpty() }
             .joinToString(" ")
 
-    /** Human-readable feature lines for the result message. */
-    fun displayLines(): List<String> =
-        listOf(
-            "Name (tentative)" to name,
-            "Color" to color,
-            "Shape" to shape,
-            "Size" to size,
-            "Markings" to markings,
-            "Visible text" to text,
-        ).filter { it.second.isNotBlank() }
-            .map { (label, value) -> "$label: $value" }
-
     /** True when this looks like a pill/medicine (drives the medical disclaimer). */
     fun looksLikeMedicine(): Boolean {
         if (kind == SubjectKind.PILL) return true

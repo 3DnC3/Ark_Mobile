@@ -17,7 +17,23 @@ import javax.xml.parsers.SAXParserFactory
  */
 object DocxDocumentParser {
 
-    private const val CHUNK_CHARS = 1_500
+    private const val MIN_WORDS = 300
+    private const val TARGET_WORDS = 450
+    private const val MAX_WORDS = 600
+
+    private fun wordCount(text: CharSequence): Int {
+        var count = 0
+        var inWord = false
+        for (index in text.indices) {
+            if (text[index].isWhitespace()) {
+                inWord = false
+            } else if (!inWord) {
+                count += 1
+                inWord = true
+            }
+        }
+        return count
+    }
 
     fun parse(input: InputStream, onSection: (DocumentSection) -> Unit): Result<Int> {
         return try {
@@ -130,8 +146,16 @@ object DocxDocumentParser {
                 flush(clearHeading = false)
                 currentHeading = text.trim().ifBlank { null }
             } else {
+                val currentWords = wordCount(body)
+                val additionWords = wordCount(text)
+                if (body.isNotEmpty() &&
+                    currentWords >= MIN_WORDS &&
+                    currentWords + additionWords > MAX_WORDS
+                ) {
+                    flush(clearHeading = false)
+                }
                 body.append(text).append('\n')
-                if (body.length >= CHUNK_CHARS) {
+                if (wordCount(body) >= TARGET_WORDS) {
                     flush(clearHeading = false)
                 }
             }

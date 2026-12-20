@@ -28,7 +28,6 @@ enum class WikipediaTier(
     val rank: Int get() = ordinal
 
     companion object {
-        fun byKey(key: String): WikipediaTier? = entries.firstOrNull { it.key == key }
         fun byFileName(fileName: String): WikipediaTier? =
             entries.firstOrNull { fileName.startsWith(it.filePrefix, ignoreCase = true) }
     }
@@ -55,14 +54,13 @@ data class WikipediaTierCard(
 
 object WikipediaTiers {
 
-    const val COLLECTION_ID = "wikipedia_en"
     const val LANGUAGE_ENG = "eng"
     const val CATALOG_CATEGORY = "wikipedia"
 
     fun fileNameOf(entry: KiwixEntry): String =
         entry.downloadUrl.substringAfterLast('/').removeSuffix(".meta4").removeSuffix(".META4")
 
-    private val dateRegex = Regex("""_(\d{4}-\d{2})(?:-\d{2})?\.zim(?:\.meta4)?$""", RegexOption.IGNORE_CASE)
+    private val dateRegex = Regex("""_(\d{4}-\d{2}[a-z]?)(?:-\d{2})?\.zim(?:\.meta4)?$""", RegexOption.IGNORE_CASE)
 
     /** Publication date (`yyyy-MM`) embedded in a dated ZIM filename, or null. */
     fun dateOfFileName(fileName: String): String? =

@@ -24,6 +24,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.bible.BibleActivity
+import com.example.arkmobile.library.GutenbergEpubCatalog
 import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryFileAccess
 import com.example.arkmobile.library.ZimReaderActivity
@@ -40,9 +41,10 @@ private fun styledText(
     links: List<SourceLink> = emptyList(),
     linkColor: Int = WARNING_RED,
     onLinkClick: (SourceLink) -> Unit = {},
+    warningPrefixes: List<String> = WARNING_LINE_PREFIXES,
 ): CharSequence {
     val hasBold = raw.contains("**")
-    val hasWarning = WARNING_LINE_PREFIXES.any { raw.lineSequence().any { line -> line.startsWith(it) } }
+    val hasWarning = warningPrefixes.any { raw.lineSequence().any { line -> line.startsWith(it) } }
     if (!hasBold && !hasWarning && links.isEmpty()) return raw
     val out = SpannableStringBuilder()
     var last = 0
@@ -62,7 +64,7 @@ private fun styledText(
             if (plain[index] == '\n' || index == plain.lastIndex) {
                 val lineEnd = if (plain[index] == '\n') index else plain.length
                 val line = plain.substring(lineStart, lineEnd)
-                if (WARNING_LINE_PREFIXES.any { line.startsWith(it) }) {
+                if (warningPrefixes.any { line.startsWith(it) }) {
                     out.setSpan(
                         ForegroundColorSpan(WARNING_RED),
                         lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
@@ -144,10 +146,12 @@ class ChatAdapter(
         holder.tvMessage.movementMethod =
             if (msg.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
         holder.tvMessage.text = styledText(
-            msg.text,
+            displayText(msg, context),
             msg.sourceLinks,
             ContextCompat.getColor(context, R.color.field_green),
-        ) { link -> openSourceLink(holder.itemView.context, link) }
+            { link -> openSourceLink(holder.itemView.context, link) },
+            warningPrefixes(context),
+        )
         holder.tvMessage.setTextColor(accentColor)
         holder.tvSender.setTextColor(accentColor)
         bindPhoto(holder, msg)
@@ -181,13 +185,16 @@ class ChatAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
         if (payloads.contains(PAYLOAD_TEXT)) {
             val message = messages[position]
+            val context = holder.itemView.context
             holder.tvMessage.movementMethod =
                 if (message.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
             holder.tvMessage.text = styledText(
-                message.text,
+                displayText(message, context),
                 message.sourceLinks,
-                ContextCompat.getColor(holder.itemView.context, R.color.field_green),
-            ) { link -> openSourceLink(holder.itemView.context, link) }
+                ContextCompat.getColor(context, R.color.field_green),
+                { link -> openSourceLink(context, link) },
+                warningPrefixes(context),
+            )
             // Photo bubble may have been attached after the initial bind
             // (e.g. a picture found by retrieval for this answer).
             bindPhoto(holder, message)
@@ -197,6 +204,31 @@ class ChatAdapter(
     }
 
     override fun getItemCount(): Int = messages.size
+
+    private fun warningPrefixes(context: Context): List<String> =
+        WARNING_LINE_PREFIXES + context.getString(R.string.chat_gutenberg_caution)
+
+    /**
+     * Gutenberg EPUB citations keep a red caution on the last line of the
+     * assistant reply. The stored message text is left unchanged.
+     */
+    private fun displayText(message: ChatMessage, context: Context): String {
+        if (message.sender != MessageSender.AI) return message.text
+        val references = ArrayList<String?>(message.sourceLinks.size * 2 + 2)
+        for (link in message.sourceLinks) {
+            references += link.target
+            references += link.label
+        }
+        message.imageLink?.let { link ->
+            references += link.target
+            references += link.label
+        }
+        return GutenbergEpubCatalog.answerWithOldPublicationCaution(
+            message.text,
+            references,
+            context.getString(R.string.chat_gutenberg_caution),
+        )
+    }
 
     /**
      * Makes each cited source label in the message a link to the passage it

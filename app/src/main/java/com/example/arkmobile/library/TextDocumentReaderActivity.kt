@@ -77,7 +77,9 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             },
         )
         toolbar.addView(TextView(this).apply {
-            text = sourceFile.name
+            val wording = LibraryFileLabel.of(sourceFile)
+            text = wording.metadataSubject?.let { getString(R.string.library_metadata_for, it) }
+                ?: wording.title.ifBlank { sourceFile.name }
             textSize = 18f
             setTextColor(Color.WHITE)
             maxLines = 2
@@ -129,7 +131,16 @@ class TextDocumentReaderActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (extractedDocx) readDocxExtraction() else readBoundedText(sourceFile)
+                    val loaded = if (extractedDocx) readDocxExtraction() else readBoundedText(sourceFile)
+                    val pretty = if (!extractedDocx &&
+                        sourceFile.extension.equals("json", ignoreCase = true) &&
+                        loaded.text.length <= MAX_PRETTY_JSON_CHARS
+                    ) {
+                        JsonLite.prettyPrint(loaded.text)
+                    } else {
+                        null
+                    }
+                    if (pretty != null) loaded.copy(text = pretty) else loaded
                 }
             }
             if (isFinishing || isDestroyed) return@launch
@@ -238,6 +249,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
         private const val EXTRA_RELATIVE_PATH = "library_relative_path"
         private const val EXTRA_EXTRACTED_DOCX = "library_extracted_docx"
         private const val MAX_TEXT_CHARS = 2_000_000
+        private const val MAX_PRETTY_JSON_CHARS = 250_000
 
         fun createIntent(context: Context, relativePath: String, extractedDocx: Boolean): Intent =
             Intent(context, TextDocumentReaderActivity::class.java).apply {

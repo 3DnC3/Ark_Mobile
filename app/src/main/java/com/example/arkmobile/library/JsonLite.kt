@@ -7,6 +7,57 @@ internal object JsonLite {
 
     fun parse(text: String): Any? = Parser(text).parseValue()
 
+    /** Indented copy of a JSON document, or null when the text is not valid JSON. */
+    fun prettyPrint(text: String): String? = runCatching {
+        val value = parse(text)
+        StringBuilder(text.length + 64).also { write(it, value, 0) }.toString()
+    }.getOrNull()
+
+    private fun write(out: StringBuilder, value: Any?, depth: Int) {
+        when (value) {
+            null -> out.append("null")
+            is String -> out.append(quote(value))
+            is Boolean, is Number -> out.append(value.toString())
+            is List<*> -> writeList(out, value, depth)
+            is Map<*, *> -> writeMap(out, value, depth)
+            else -> out.append(quote(value.toString()))
+        }
+    }
+
+    private fun writeList(out: StringBuilder, items: List<*>, depth: Int) {
+        if (items.isEmpty()) {
+            out.append("[]")
+            return
+        }
+        out.append("[\n")
+        val inner = "  ".repeat(depth + 1)
+        items.forEachIndexed { index, item ->
+            out.append(inner)
+            write(out, item, depth + 1)
+            if (index < items.lastIndex) out.append(',')
+            out.append('\n')
+        }
+        out.append("  ".repeat(depth)).append(']')
+    }
+
+    private fun writeMap(out: StringBuilder, fields: Map<*, *>, depth: Int) {
+        if (fields.isEmpty()) {
+            out.append("{}")
+            return
+        }
+        out.append("{\n")
+        val inner = "  ".repeat(depth + 1)
+        var remaining = fields.size
+        for ((key, item) in fields) {
+            out.append(inner).append(quote(key.toString())).append(": ")
+            write(out, item, depth + 1)
+            remaining -= 1
+            if (remaining > 0) out.append(',')
+            out.append('\n')
+        }
+        out.append("  ".repeat(depth)).append('}')
+    }
+
     fun quote(value: String): String = buildString(value.length + 2) {
         append('"')
         for (ch in value) {

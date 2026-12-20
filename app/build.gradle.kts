@@ -34,12 +34,20 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.10.2"
+            version = "3.22.1"
         }
     }
 
+    val survivalDiagnostics = providers.gradleProperty("ark.survivalDiagnostics").orNull == "true"
+
     buildTypes {
+        debug {
+            // Present in debug, still off until the settings switch is on.
+            buildConfigField("boolean", "SURVIVAL_DIAGNOSTICS", "true")
+        }
         release {
+            // Omitted unless this build is assembled with -Park.survivalDiagnostics=true.
+            buildConfigField("boolean", "SURVIVAL_DIAGNOSTICS", survivalDiagnostics.toString())
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -53,6 +61,14 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric needs the merged resources to render host-side UI tests.
+            isIncludeAndroidResources = true
+        }
     }
 }
 
@@ -73,6 +89,8 @@ dependencies {
     implementation(libs.meshtastic.sdk.transport.ble)
     implementation(libs.kable.core)
     implementation(libs.pdfbox.android)
+    // FTS5 for packs and the library index. Other databases stay on the platform SQLite.
+    implementation(libs.sqlite.android)
     implementation(libs.maplibre.android)
     implementation(libs.meshtastic.sdk.storage)
     // Locker feature
@@ -81,6 +99,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.core)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.camera.core)
@@ -97,7 +117,13 @@ dependencies {
     implementation(libs.timber)
     implementation(libs.androidx.exifinterface)
     testImplementation(libs.junit)
+    // JVM unit tests cannot call the android.jar org.json stubs.
     testImplementation(libs.org.json)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.ext.junit.ktx)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)

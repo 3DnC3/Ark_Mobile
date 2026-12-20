@@ -89,6 +89,28 @@ internal object LibraryIndexUpkeep {
         return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
     }
 
+    /** A library file whose content hash is already stored. */
+    data class HashedCopy(
+        val path: String,
+        val hash: String,
+        val exists: Boolean,
+    )
+
+    /**
+     * Another stored copy of [hash] whose file is still on disk, excluding [exceptPath].
+     * Returns that library-relative path, or null when this content is new.
+     */
+    fun duplicatePath(hash: String, copies: List<HashedCopy>, exceptPath: String): String? {
+        val needle = hash.trim()
+        if (needle.isEmpty()) return null
+        val excluded = exceptPath.replace('\\', '/')
+        return copies.firstOrNull { copy ->
+            copy.hash.equals(needle, ignoreCase = true) &&
+                copy.exists &&
+                copy.path.replace('\\', '/') != excluded
+        }?.path
+    }
+
     private fun stampDiffers(tracked: Tracked, present: Present): Boolean =
         tracked.sizeBytes != present.sizeBytes || tracked.lastModifiedMs != present.lastModifiedMs
 }

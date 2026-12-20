@@ -4,6 +4,37 @@
     <string name="status_battery">BATTERY %1$d%%</string>
     <string name="logo_content_description">Ark Mobile Logo</string>
     <string name="btn_back_description">Back</string>
+    <string name="pack_search_hint">Words from a manual</string>
+    <string name="pack_search_button">Search</string>
+    <string name="pack_search_working">Searching…</string>
+    <string name="pack_search_missing">No offline manual pack is installed.</string>
+    <string name="pack_search_keyword_only">Keyword matches. The embedder file is not installed, so similar passages are not ranked.</string>
+    <string name="pack_search_no_vectors">Keyword matches. This pack has no passage vectors yet.</string>
+    <string name="pack_search_embed_failed">Keyword matches. The embedder did not return a vector for this search.</string>
+    <string name="pack_search_scan_no_embedder">Keyword matches by scanning passages. This device has no FTS5 module, and the embedder file is not installed, so similar passages are not ranked.</string>
+    <string name="pack_search_scan_no_vectors">Keyword matches by scanning passages. This device has no FTS5 module. This pack has no passage vectors yet.</string>
+    <string name="pack_search_scan_embed_failed">Keyword matches by scanning passages. This device has no FTS5 module. The embedder did not return a vector for this search.</string>
+    <string name="pack_search_none">No matching passages.</string>
+    <string name="pack_search_page">Page %1$d</string>
+    <string name="pack_search_source">Source: %1$s (%2$s)</string>
+    <string name="pack_embedder_missing">Similar-passage ranking needs the embedder files. Keyword search works without them.</string>
+    <string name="pack_embedder_installed">Embedder installed.</string>
+    <string name="pack_embedder_download">Download embedder</string>
+    <string name="pack_embedder_resume">Resume embedder download</string>
+    <string name="pack_embedder_sideload_model">Sideload model file</string>
+    <string name="pack_embedder_sideload_vocab">Sideload vocab file</string>
+    <string name="pack_core_sideload">Sideload manual pack</string>
+    <string name="pack_delivery_working">Checking the file…</string>
+    <string name="pack_storage_unavailable">App storage is not available.</string>
+    <string name="pack_answer_download">Download answer model</string>
+    <string name="pack_answer_resume">Resume answer model download</string>
+    <string name="pack_answer_sideload">Sideload answer model</string>
+    <string name="pack_answer_allow_large">Allow a larger answer model</string>
+    <string name="pack_answer_allow_large_on">Larger answer models are allowed</string>
+    <string name="pack_answer_write">Write from these passages</string>
+    <string name="pack_answer_working">Loading the answer model…</string>
+    <string name="pack_answer_not_found">Not found in your offline manuals.</string>
+    <string name="pack_answer_unverified">Unverified by library</string>
 
     <!-- Navigation Menu Items -->
     <string name="menu_ai_chat">AI CHAT</string>
@@ -11,11 +42,14 @@
     <string name="menu_comms">COMMS</string>
     <string name="menu_identify">IDENTIFY</string>
     <string name="identify_user_prompt">Identify this photo.</string>
+    <string name="identify_preprompt">Identify This Plant.</string>
+    <string name="identify_description_examples">Description Examples: Leaf shape &amp; Size, Leaf edges, Leaf arrangement, Surface color, Stems &amp; bark, Flowers/Fruit. Scent. Setting, Look-alike.</string>
     <string name="identify_no_camera">No camera app is available on this device.</string>
     <string name="identify_camera_button">Photo</string>
     <string name="identify_prompt_hint">Describe it, or tap Photo</string>
     <string name="identify_capture_button">Capture</string>
     <string name="plant_db_download_button">Download Plant Database, Approx: 9 GB</string>
+    <string name="plant_db_download_me">Download Me</string>
     <string name="ai_network_online">Online</string>
     <string name="ai_network_offline">Offline</string>
     <string name="plant_db_downloading">Downloading Plant Database…</string>
@@ -53,6 +87,27 @@
     <string name="library_file_type">%1$s file</string>
     <string name="library_file_row">%1$s, %2$s</string>
     <string name="library_file_row_selected">%1$s, %2$s, selected</string>
+    <string name="library_metadata_for">Metadata for %1$s</string>
+    <string name="library_kind_pdf">PDF document</string>
+    <string name="library_kind_epub">EPUB book</string>
+    <string name="library_kind_zim">ZIM archive</string>
+    <string name="library_kind_offline_map">Offline map</string>
+    <string name="library_kind_gps_map">GPS map</string>
+    <string name="library_kind_text">Text file</string>
+    <string name="library_kind_markdown">Markdown note</string>
+    <string name="library_kind_csv">CSV table</string>
+    <string name="library_kind_json">JSON data</string>
+    <string name="library_kind_xml">XML data</string>
+    <string name="library_kind_yaml">YAML data</string>
+    <string name="library_kind_web_page">Web page</string>
+    <string name="library_kind_word">Word document</string>
+    <string name="library_kind_image">Image</string>
+    <string name="library_kind_archive">Archive</string>
+    <string name="library_kind_audio">Audio</string>
+    <string name="library_kind_video">Video</string>
+    <string name="library_kind_android_package">Android app package</string>
+    <string name="library_kind_metadata">Metadata file</string>
+    <string name="library_kind_file">File</string>
 
     <!-- AI Chat Screen -->
     <string name="ai_menu_title">AI Options</string>
@@ -69,6 +124,7 @@
     <string name="ai_download_failed">Download failed: %1$s</string>
     <string name="pdf_zoom_percent">%1$d%%</string>
     <string name="label_local_ai_status">LOCAL AI MODEL STATUS</string>
+    <string name="ai_status_loading">Loading...</string>
     <string name="ai_status_loaded">Loaded</string>
     <string name="ai_status_unloaded">Unloaded</string>
     <string name="ai_greeting_reply">Hello! How can I help you today?</string>
@@ -294,6 +350,13 @@
     <string name="setting_display_title">Display &amp; Accessibility</string>
     <string name="setting_display_subtitle">Red filter and brightness.</string>
 
+    <string name="setting_diagnostics_title">Survival diagnostics</string>
+    <string name="setting_diagnostics_subtitle">Off until you turn it on. Timings only.</string>
+    <string name="setting_diagnostics_switch">Record timings</string>
+    <string name="setting_diagnostics_body">Records timings, memory, and retrieval scores. It does not record search text or manual text. Release builds omit this unless assembled with the diagnostics property.</string>
+    <string name="setting_diagnostics_export">Export</string>
+    <string name="setting_diagnostics_recall">Record retrieval check</string>
+
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
     <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>
@@ -338,11 +401,9 @@
     <string name="comms_name_saved">Name sent to the radio.</string>
     <string name="comms_notification_title">Mesh radio</string>
     <string name="comms_notification_channel">Mesh connection</string>
-    <string name="download_query_label">Internet Archive identifier or search</string>
-    <string name="download_lookup">Look Up</string>
     <string name="download_lookup_busy">Looking up…</string>
     <string name="download_curating_list">Curating list, please wait</string>
-    <string name="download_no_storable_files">That item has no files this app can store.</string>
+    <string name="download_curating_kiwix_list">Curating list for the first time. Please be patient, this can take several minutes.</string>
     <string name="download_category">Library category</string>
     <string name="download_category_files">Files in %1$s</string>
     <string name="download_category_empty">No files saved in this category yet.</string>
@@ -354,9 +415,9 @@
     <string name="library_branch_maps">Maps</string>
     <string name="library_filter_uncategorized">Uncategorized</string>
     <string name="library_file_location">%1$s · %2$s</string>
+    <string name="library_file_details">%1$s · %2$s · %3$s</string>
     <string name="download_start">Download</string>
     <string name="download_cancel">Cancel</string>
-    <string name="download_results_count">Matching items (%1$d of %2$d)</string>
     <string name="ia_download_button">Download (%1$s)</string>
     <string name="vault_categories_title">Categories</string>
     <string name="vault_visit_text">Visit T.REX ARMS</string>
@@ -370,15 +431,6 @@
     </plurals>
     <string name="ia_installed_detail">Installed</string>
     <string name="ia_loading_files">Loading files…</string>
-    <plurals name="ia_download_files_detail">
-        <item quantity="one">%1$d file · %2$s</item>
-        <item quantity="other">%1$d files · %2$s</item>
-    </plurals>
-    <string name="ia_downloaded_one">Downloaded %1$s.</string>
-    <plurals name="ia_downloaded_many">
-        <item quantity="one">Downloaded %1$s (%2$d file).</item>
-        <item quantity="other">Downloaded %1$s (%2$d files).</item>
-    </plurals>
     <string name="download_doc_note">DOC files are stored and listed. This app does not open the Word 97 document.</string>
     <string name="download_files">Files</string>
     <string name="download_size_unknown">Size unknown</string>
@@ -386,13 +438,23 @@
     <string name="download_already_saved">This file is already in the library and will not be overwritten.</string>
     <string name="download_resume">Resume download</string>
     <string name="download_resume_format">Unfinished download on this device: %1$s of %2$s. Starting it again resumes the file.</string>
-    <string name="download_no_direct_url">This item did not include a direct file address.</string>
     <string name="download_notification_title">Library download</string>
     <string name="download_notification_channel">Library downloads</string>
     <string name="download_provider_label">Content Provider</string>
-    <string name="download_provider_archive">Internet Archive</string>
     <string name="download_provider_kiwix">Kiwix ZIM Library</string>
     <string name="download_provider_vault">Field Manual Vault</string>
+    <string name="download_provider_gutenberg">Gutenberg epub</string>
+    <string name="gutenberg_caution">Caution: Older publications use only for general skills (Like knots, shelters, or fire), never as a sole authority on forging or firstaid. always verify plants and medical advice against current, region specific guides.</string>
+    <string name="chat_gutenberg_caution">Caution: Old Publication Information</string>
+    <string name="survivor_library_window">Survivor Library</string>
+    <plurals name="curated_zim_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="gutenberg_books_count">
+        <item quantity="one">%1$d book</item>
+        <item quantity="other">%1$d books</item>
+    </plurals>
     <string name="download_refresh_catalog">Refresh Catalog</string>
     <string name="download_storage_info">Available storage: %1$s</string>
     <string name="wiki_storage_panel">Storage — Total: %1$s · Free: %2$s · 5%% reserve: %3$s · Usable for downloads: %4$s</string>
@@ -415,8 +477,6 @@
     <string name="wiki_selected_summary">Selected: %1$s · Download size: %2$s · Usable remaining after: %3$s</string>
     <string name="wiki_no_selection">No tier selected. Tiers replace each other — only one Wikipedia archive is kept.</string>
     <string name="curated_title">Curated ZIM Library</string>
-    <string name="ia_curated_title">Internet Archive Library</string>
-    <string name="curated_loading">Loading curated library…</string>
     <string name="curated_no_selection">No library file selected.</string>
 
     <string name="map_tools">Map tools</string>

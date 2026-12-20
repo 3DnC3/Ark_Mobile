@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.importing.ImportActivity
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.DownloadCenterActivity
+import com.example.arkmobile.library.LibraryFileGroup
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryFileVisibility
@@ -105,15 +106,18 @@ class LibraryActivity : AppCompatActivity() {
         val filter = selectedFilter()
         // Listing and filtering walk the filesystem; keep that off the UI thread.
         lifecycleScope.launch {
-            val allFiles = withContext(Dispatchers.IO) {
-                LibraryFileQuery.listed(storageManager.getDownloadedFiles())
-                    .asSequence()
+            val groups = withContext(Dispatchers.IO) {
+                val listed = LibraryFileQuery.listed(storageManager.getDownloadedFiles())
                     .filter { file ->
-                        LibraryFileVisibility.isUserContent(storageManager.libraryDir, file) &&
-                            LibraryFileQuery.matchesFilter(storageManager.libraryDir, file, filter.id)
+                        LibraryFileVisibility.isUserContent(storageManager.libraryDir, file)
                     }
-                    .sortedBy { it.name.lowercase() }
-                    .toList()
+                LibraryFileQuery.applyGroups(
+                    libraryDir = storageManager.libraryDir,
+                    files = listed,
+                    query = "",
+                    filterId = filter.id,
+                    sort = LibraryFileQuery.Sort.NAME_ASC,
+                )
             }
             if (isFinishing || isDestroyed) return@launch
             val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
@@ -128,7 +132,7 @@ class LibraryActivity : AppCompatActivity() {
                 emptySubtitle.setText(R.string.library_empty_category_subtitle)
             }
 
-            if (allFiles.isEmpty()) {
+            if (groups.isEmpty()) {
                 emptyLayout.visibility = View.VISIBLE
                 recyclerView.visibility = View.GONE
                 fileAdapter = null
@@ -140,8 +144,8 @@ class LibraryActivity : AppCompatActivity() {
                     recyclerView.layoutManager = LinearLayoutManager(this@LibraryActivity)
                 }
                 val adapter = RepositoryAdapter(
-                    files = allFiles,
-                    onOpen = ::openFile,
+                    groups = groups,
+                    onOpen = ::openGroup,
                     onSelectionChanged = ::showSelection,
                 )
                 fileAdapter = adapter
@@ -196,8 +200,8 @@ class LibraryActivity : AppCompatActivity() {
         loadRepositories()
     }
 
-    private fun openFile(file: File) {
-        LibraryDocumentOpener.open(this, storageManager.libraryDir, file, isRedFilterActive)
+    private fun openGroup(group: LibraryFileGroup) {
+        LibraryDocumentOpener.openGroup(this, storageManager.libraryDir, group, isRedFilterActive)
     }
 
     private fun openDownloadCenter() {

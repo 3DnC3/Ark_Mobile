@@ -25,36 +25,6 @@ class RagPromptTest {
     }
 
     @Test
-    fun rankForChatPrefersTitleMatchesOverRawBm25() {
-        val hits = listOf(
-            RagHit(
-                "edibleplantdb.zim · Bauhinia forficata",
-                "Bauhinia forficata",
-                "An infusion of the leaves is used as a general tonic and blood purifier; soak the seeds in water.",
-                99.0,
-            ),
-            RagHit("wikipedia.zim · Purified water", "Purified water", "Water treatment removes impurities.", 1.0),
-        )
-        val ranked = RagRetriever.rankForChat(hits, "how do I purify water")
-        assertEquals("wikipedia.zim · Purified water", ranked.first().source)
-    }
-
-    @Test
-    fun limitPerSourceKeepsTheSourceMixBroad() {
-        val hits = listOf(
-            RagHit("plant.zim · A", "A", "", 10.0),
-            RagHit("plant.zim · B", "B", "", 9.0),
-            RagHit("plant.zim · C", "C", "", 8.0),
-            RagHit("wiki.zim · Water", "Water", "", 7.0),
-        )
-        val limited = RagRetriever.limitPerSource(hits, perSource = 2)
-        assertEquals(
-            listOf("plant.zim · A", "plant.zim · B", "wiki.zim · Water"),
-            limited.map { it.source },
-        )
-    }
-
-    @Test
     fun relevantOnlyDropsSingleTermMatches() {
         val hits = listOf(
             RagHit("plant.zim · Bauhinia", "Bauhinia", "A blood purifier used for fevers.", 10.0),
@@ -445,5 +415,203 @@ class RagPromptTest {
         assertTrue(prompt.contains("general knowledge"))
         assertTrue(prompt.contains("Do not invent library sources"))
         assertTrue(prompt.contains("Question: hello"))
+    }
+
+    @Test
+    fun plainHitEvidenceStaysOneLine() {
+        val hit = RagHit("boiling.pdf", "Boiling", "Purify water by boiling it.", 4.0)
+        assertEquals(
+            "[1] boiling.pdf \u2014 Boiling: Purify water by boiling it.",
+            RagRetriever.evidenceBlock(1, hit),
+        )
+    }
+
+    @Test
+    fun pdfEvidenceCitesThePage() {
+        val hit = RagHit(
+            source = "Guide.pdf",
+            locator = "Boiling",
+            text = "Boil water for one minute.",
+            score = 1.0,
+            linkKind = SourceLinkKind.DOCUMENT,
+            linkTarget = "02_DOCUMENTS/02_Medical_Health/Guide.pdf",
+            fileName = "Guide.pdf",
+            sourceId = "doc-1",
+            articleId = "41",
+            pageNumber = 4,
+            heading = "Boiling",
+        )
+        val links = RagRetriever.sourceCitations(listOf(hit))
+        assertEquals("Guide.pdf \u00b7 p. 4", links.single().label)
+        assertEquals(4, links.single().page)
+        assertEquals("02_DOCUMENTS/02_Medical_Health/Guide.pdf", links.single().target)
+        val (prompt, _) = RagRetriever.buildPrompt("How long do I boil water?", listOf(hit))
+        assertTrue(prompt.contains("page: 4"))
+        assertTrue(prompt.contains("file: Guide.pdf"))
+        assertTrue(prompt.contains("source: doc-1"))
+        assertTrue(prompt.contains("article: 41"))
+        assertTrue(prompt.contains("heading: Boiling"))
+        assertTrue(prompt.contains("Boil water for one minute."))
+        assertTrue(prompt.contains("Do not invent a citation"))
+        assertTrue(prompt.contains("[1] Guide.pdf"))
+    }
+
+    @Test
+    fun epubEvidenceCitesTheFileAndHeading() {
+        val hit = RagHit(
+            source = "recipes.epub",
+            locator = "Rice",
+            text = "Rinse the rice, then simmer it until the water is absorbed.",
+            score = 1.0,
+            linkKind = SourceLinkKind.DOCUMENT,
+            linkTarget = "02_DOCUMENTS/03_Food_Cooking/recipes.epub",
+            fileName = "recipes.epub",
+            sourceId = "doc-rice",
+            articleId = "12",
+            heading = "Rice",
+        )
+        val (prompt, _) = RagRetriever.buildPrompt("How do I cook rice?", listOf(hit))
+        assertTrue(prompt.contains("file: recipes.epub"))
+        assertTrue(prompt.contains("heading: Rice"))
+        assertTrue(prompt.contains("Rinse the rice, then simmer it until the water is absorbed."))
+        assertTrue(prompt.contains("[1] recipes.epub"))
+        assertFalse(prompt.contains("page:"))
+    }
+
+    @Test
+    fun zimEvidenceCitesTheArticleUrl() {
+        val target = "03_ZIM_ARCHIVES/02_Medical_Health/medicines.zim|A/Water"
+        val hit = RagHit(
+            source = "medicines.zim \u00b7 Water purification",
+            locator = "A/Water \u00b7 Boiling",
+            text = "Heat water until it rolls.",
+            score = 1.0,
+            linkKind = SourceLinkKind.ZIM_ARTICLE,
+            linkTarget = target,
+            fileName = "medicines.zim",
+            sourceId = "0123456789abcdef0123456789abcdef",
+            articleId = "A/Water",
+            heading = "Boiling",
+            zimUrl = "A/Water",
+        )
+        val links = RagRetriever.sourceCitations(listOf(hit))
+        assertEquals("medicines.zim \u00b7 Water purification", links.single().label)
+        assertNull(links.single().page)
+        assertEquals(target, links.single().target)
+        assertEquals(SourceLinkKind.ZIM_ARTICLE, links.single().kind)
+        val (prompt, _) = RagRetriever.buildPrompt("How do I purify water?", listOf(hit))
+        assertTrue(prompt.contains("zim: A/Water"))
+        assertTrue(prompt.contains("heading: Boiling"))
+        assertTrue(prompt.contains("Heat water until it rolls."))
+        assertTrue(prompt.contains("[1] medicines.zim"))
+        assertFalse(prompt.contains("http://"))
+        assertFalse(prompt.contains("https://"))
+    }
+
+    @Test
+    fun promptCombinesPdfAndZimEvidence() {
+        val hits = listOf(
+            RagHit(
+                source = "Guide.pdf",
+                locator = "Boiling",
+                text = "Boil water for one minute.",
+                score = 2.0,
+                linkKind = SourceLinkKind.DOCUMENT,
+                linkTarget = "documents/Guide.pdf",
+                fileName = "Guide.pdf",
+                pageNumber = 4,
+                heading = "Boiling",
+            ),
+            RagHit(
+                source = "medicines.zim \u00b7 Water purification",
+                locator = "A/Water \u00b7 Boiling",
+                text = "Heat water until it rolls.",
+                score = 1.0,
+                linkKind = SourceLinkKind.ZIM_ARTICLE,
+                linkTarget = "03_ZIM_ARCHIVES/02_Medical_Health/medicines.zim|A/Water",
+                fileName = "medicines.zim",
+                zimUrl = "A/Water",
+                heading = "Boiling",
+            ),
+        )
+        val (prompt, label) = RagRetriever.buildPrompt("How do I purify water?", hits)
+        assertTrue(prompt.contains("[1] Guide.pdf"))
+        assertTrue(prompt.contains("[2] medicines.zim"))
+        assertTrue(prompt.contains("page: 4"))
+        assertTrue(prompt.contains("zim: A/Water"))
+        assertEquals("Guide.pdf; medicines.zim \u00b7 Water purification", label)
+    }
+
+    @Test
+    fun conflictInstructionForbidsMergingContradictions() {
+        val hits = listOf(
+            RagHit("boiling.pdf", "Boiling", "Purify water by boiling it for one minute.", 4.0),
+            RagHit("filters.pdf", "Filters", "Purify water with a filter and do not boil it.", 3.0),
+        )
+        val (prompt, _) = RagRetriever.buildPrompt("how do I purify water", hits)
+        assertTrue(prompt.contains("Do not merge conflicting statements into one fact."))
+        assertTrue(prompt.contains("When sources disagree, say so and cite both."))
+        assertTrue(prompt.contains("Cite each claim by number or name like [1]."))
+        assertTrue(prompt.contains("[1] boiling.pdf"))
+        assertTrue(prompt.contains("[2] filters.pdf"))
+        assertTrue(prompt.contains("Purify water by boiling it for one minute."))
+        assertTrue(prompt.contains("Purify water with a filter and do not boil it."))
+    }
+
+    @Test
+    fun emptyHitsSayTheLibraryEvidenceIsInsufficient() {
+        val (prompt, label) = RagRetriever.buildPrompt("hello", emptyList())
+        assertNull(label)
+        assertTrue(prompt.contains("library evidence is insufficient"))
+        assertTrue(prompt.contains("No relevant passages were found"))
+        assertTrue(prompt.contains("does not come from the library"))
+        assertTrue(prompt.contains("general knowledge"))
+        assertTrue(prompt.contains("Do not invent library sources"))
+        assertTrue(prompt.contains("Question: hello"))
+    }
+
+    @Test
+    fun builtPromptDoesNotCallTheNetwork() {
+        val hit = RagHit(
+            source = "Guide.pdf",
+            locator = "Boiling",
+            text = "Boil water for one minute.",
+            score = 1.0,
+            fileName = "Guide.pdf",
+            sourceId = "doc-1",
+            articleId = "41",
+            pageNumber = 4,
+            heading = "Boiling",
+        )
+        val (prompt, _) = RagRetriever.buildPrompt("How long do I boil water?", listOf(hit))
+        assertFalse(prompt.contains("http://"))
+        assertFalse(prompt.contains("https://"))
+    }
+
+    @Test
+    fun chapterPhraseStaysBesideTheFullHeading() {
+        assertEquals("Chapter 3", RagRetriever.chapterOf("Chapter 3 Boiling"))
+        assertEquals("chapter 12b", RagRetriever.chapterOf("See chapter 12b for rice"))
+        assertNull(RagRetriever.chapterOf("Boiling"))
+        assertNull(RagRetriever.chapterOf(null))
+        val hit = RagHit(
+            source = "Guide.pdf",
+            locator = "Chapter 3 Boiling",
+            text = "Boil water for one minute.",
+            score = 1.0,
+            fileName = "Guide.pdf",
+            pageNumber = 9,
+            chapter = RagRetriever.chapterOf("Chapter 3 Boiling"),
+            heading = "Chapter 3 Boiling",
+        )
+        val block = RagRetriever.evidenceBlock(1, hit)
+        assertTrue(block.contains("chapter: Chapter 3"))
+        assertTrue(block.contains("heading: Chapter 3 Boiling"))
+        assertTrue(block.contains("page: 9"))
+        val links = RagRetriever.sourceCitations(
+            listOf(hit.copy(linkKind = SourceLinkKind.DOCUMENT, linkTarget = "documents/Guide.pdf")),
+        )
+        assertEquals("Guide.pdf \u00b7 p. 9", links.single().label)
+        assertEquals(9, links.single().page)
     }
 }

@@ -75,6 +75,22 @@ class LibraryIndexUpkeepTest {
         }
     }
 
+    @Test
+    fun duplicatePathMatchesOnlyAnotherExistingCopy() {
+        val copies = listOf(
+            LibraryIndexUpkeep.HashedCopy("documents/a.txt", "abc", exists = true),
+            LibraryIndexUpkeep.HashedCopy("documents/missing.txt", "abc", exists = false),
+            LibraryIndexUpkeep.HashedCopy("documents/other.txt", "zzz", exists = true),
+        )
+        assertEquals(
+            "documents/a.txt",
+            LibraryIndexUpkeep.duplicatePath("ABC", copies, "documents/new.txt"),
+        )
+        assertEquals(null, LibraryIndexUpkeep.duplicatePath("abc", copies, "documents/a.txt"))
+        assertEquals(null, LibraryIndexUpkeep.duplicatePath("abc", listOf(copies[1]), "documents/new.txt"))
+        assertEquals(null, LibraryIndexUpkeep.duplicatePath("", copies, "documents/new.txt"))
+    }
+
     private fun tracked(path: String, size: Long, modified: Long) =
         LibraryIndexUpkeep.Tracked(path, size, modified)
 

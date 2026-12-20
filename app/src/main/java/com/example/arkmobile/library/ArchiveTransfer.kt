@@ -22,6 +22,7 @@ object ArchiveTransfer {
         expectedBytes: Long?,
         extension: String,
         onProgress: (written: Long, total: Long) -> Unit,
+        skipFileTypeCheck: Boolean = false,
         cancelled: () -> Boolean,
     ): TransferResult {
         if (cancelled()) throw CancellationException("Download cancelled")
@@ -43,7 +44,7 @@ object ArchiveTransfer {
                 val completeSize = expectedBytes?.takeIf { it == already }
                     ?: rangeTotal(connection.getHeaderField("Content-Range"))?.takeIf { it == already }
                 if (completeSize != null) {
-                    return finish(partial, completeSize, extension)
+                    return finish(partial, completeSize, extension, skipFileTypeCheck)
                 }
             }
             if (code !in 200..299) {
@@ -124,7 +125,7 @@ object ArchiveTransfer {
                 announced != null && announced > 0L -> announced
                 else -> null
             }
-            return finish(partial, expected, extension)
+            return finish(partial, expected, extension, skipFileTypeCheck)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -137,7 +138,12 @@ object ArchiveTransfer {
         }
     }
 
-    private fun finish(partial: File, expected: Long?, extension: String): TransferResult {
+    private fun finish(
+        partial: File,
+        expected: Long?,
+        extension: String,
+        skipFileTypeCheck: Boolean,
+    ): TransferResult {
         val actual = partial.length()
         if (actual <= 0L) {
             return TransferResult.Failure("The download did not receive any data.", resumable = false)
@@ -152,10 +158,12 @@ object ArchiveTransfer {
             }
             return TransferResult.Failure(message, resumable = early)
         }
-        val magic = headerProblem(extension, partial)
-        if (magic != null) {
-            partial.delete()
-            return TransferResult.Failure(magic, resumable = false)
+        if (!skipFileTypeCheck) {
+            val magic = headerProblem(extension, partial)
+            if (magic != null) {
+                partial.delete()
+                return TransferResult.Failure(magic, resumable = false)
+            }
         }
         return TransferResult.Success(actual)
     }

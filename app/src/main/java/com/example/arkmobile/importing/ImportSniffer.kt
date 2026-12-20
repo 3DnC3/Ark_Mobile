@@ -27,7 +27,8 @@ data class SniffResult(
 object ImportSniffer {
 
     const val SUPPORTED_SUMMARY =
-        "Supported documents: TXT, Markdown, PDF, DOCX. Supported maps: MBTiles, GPX, KML. Supported archives: ZIM."
+        "Supported documents: TXT, Markdown, PDF, DOCX, EPUB, HTML, CSV, JSON, XML, and YAML. " +
+            "Supported maps: MBTiles, GPX, KML. Supported archives: ZIM."
 
     private val latin1: Charset = Charsets.ISO_8859_1
 
@@ -49,6 +50,16 @@ object ImportSniffer {
             } else {
                 corrupt("This file is named as a DOCX but is not a ZIP package.")
             }
+            "epub" -> if (kind == HeaderKind.ZIP) {
+                document(FileType.EPUB, "epub", "EPUB")
+            } else {
+                corrupt("This file is named as an EPUB but is not a ZIP package.")
+            }
+            "html", "htm" -> textDocument(FileType.HTML, ext, header)
+            "csv" -> textDocument(FileType.CSV, "csv", header)
+            "json" -> textDocument(FileType.JSON, "json", header)
+            "xml" -> textDocument(FileType.XML, "xml", header)
+            "yaml", "yml" -> textDocument(FileType.YAML, ext, header)
             "mbtiles" -> if (kind == HeaderKind.SQLITE) {
                 map(MapFileType.MBTILES, "mbtiles", "MBTiles")
             } else {
@@ -183,8 +194,8 @@ object ImportSniffer {
     }
 
     private val KNOWN_UNSUPPORTED = setOf(
-        "doc", "html", "htm", "epub", "rtf", "csv", "xml", "pptx", "xlsx",
-        "pmtiles", "gpkg", "osm", "pbf", "kmz", "geojson", "json", "shp", "tif", "tiff",
+        "doc", "rtf", "pptx", "xlsx",
+        "pmtiles", "gpkg", "osm", "pbf", "kmz", "geojson", "shp", "tif", "tiff",
         "dem", "hgt",
     )
 }

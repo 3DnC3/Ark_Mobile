@@ -18,8 +18,11 @@ import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -40,6 +43,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
+import com.example.arkmobile.identify.IdentifyEntry
 import com.example.arkmobile.identify.IdentifyScoring
 import com.example.arkmobile.identify.PlantDatabase
 import com.example.arkmobile.identify.PlantIntent
@@ -78,7 +82,15 @@ class AiChatActivity : AppCompatActivity() {
     private var zimSource: String? = null
     private var zimExcerptUsed = false
     private var identifyMode = false
+    private var showPlantDownloadHint = false
+    private var skipInitialCamera = false
     private var isModelCardExpanded = false
+    /**
+     * Photo captured for Identify that is already in the chat but is waiting
+     * for the user to add optional descriptive details before searching.
+     */
+    private var pendingIdentifyPhoto: String? = null
+    private var pendingIdentifyMessageIndex = -1
 
     private val messages = mutableListOf<ChatMessage>()
     private lateinit var chatAdapter: ChatAdapter
@@ -151,7 +163,7 @@ class AiChatActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK && !path.isNullOrBlank() &&
             File(path).let { it.isFile && it.length() > 0L }
         ) {
-            sendIdentification(path)
+            stageIdentificationPhoto(path)
         } else {
             showPhotoMissing()
         }
@@ -162,6 +174,7 @@ class AiChatActivity : AppCompatActivity() {
         setContentView(R.layout.activity_ai_chat)
 
         localAiManager = LocalAiManager.shared(this)
+        localAiManager.start()
         storageManager = LibraryStorageManager(this)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
         zimExcerpt = intent.getStringExtra(EXTRA_ZIM_EXCERPT)?.takeIf { it.isNotBlank() }
@@ -170,6 +183,8 @@ class AiChatActivity : AppCompatActivity() {
             intent.getBooleanExtra(EXTRA_IDENTIFY_MODE, false) ||
             (!intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()))
         isModelCardExpanded = savedInstanceState?.getBoolean(STATE_MODEL_CARD_EXPANDED) == true
+        pendingIdentifyPhoto = savedInstanceState?.getString(STATE_PENDING_IDENTIFY_PHOTO)
+        prepareIdentifyEntry(savedInstanceState)
 
         setupUI()
         // Load history before any photo identification starts: identification
@@ -179,10 +194,15 @@ class AiChatActivity : AppCompatActivity() {
             if (savedInstanceState == null) {
                 val photoPath = intent.getStringExtra(EXTRA_IDENTIFY_PHOTO)
                 if (!photoPath.isNullOrBlank()) {
-                    sendIdentification(photoPath)
-                } else if (identifyMode) {
+                    stageIdentificationPhoto(photoPath)
+                } else if (identifyMode && !skipInitialCamera) {
                     launchIdentifyCamera()
                 }
+            } else if (pendingIdentifyPhoto != null) {
+                pendingIdentifyMessageIndex = messages.indexOfLast {
+                    it.sender == MessageSender.USER && it.imagePath == pendingIdentifyPhoto
+                }
+                applyIdentifyPromptChrome()
             }
         }
         lifecycleScope.launch {
@@ -383,6 +403,29 @@ class AiChatActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_IDENTIFY_MODE, identifyMode)
         outState.putBoolean(STATE_MODEL_CARD_EXPANDED, isModelCardExpanded)
+        outState.putBoolean(STATE_PLANT_HINT, showPlantDownloadHint)
+        pendingIdentifyPhoto?.let { outState.putString(STATE_PENDING_IDENTIFY_PHOTO, it) }
+    }
+
+    /**
+     * First open stays on this screen so the plant repository can be downloaded.
+     * The preference is recorded immediately, so the next open starts the camera.
+     */
+    private fun prepareIdentifyEntry(savedInstanceState: Bundle?) {
+        val photoOnOpen = !intent.getStringExtra(EXTRA_IDENTIFY_PHOTO).isNullOrBlank()
+        if (savedInstanceState != null) {
+            showPlantDownloadHint = savedInstanceState.getBoolean(STATE_PLANT_HINT)
+            return
+        }
+        if (!identifyMode || photoOnOpen) return
+        val settings = SettingsManager(this)
+        val plantInstalled = PlantDatabase.isInstalled(this)
+        skipInitialCamera = IdentifyEntry.stayOnChat(settings.identifyToolOpened, plantInstalled)
+        showPlantDownloadHint = IdentifyEntry.showDownloadHint(
+            stayOnChat = skipInitialCamera,
+            plantDatabaseInstalled = plantInstalled,
+        )
+        settings.identifyToolOpened = true
     }
 
     private fun setupUI() {
@@ -425,17 +468,27 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.btn_download_plant_db)
             ?.setOnClickListener { startPlantDatabaseDownload() }
         refreshPlantDatabaseRow()
-        if (identifyMode) etInput.hint = getString(R.string.identify_prompt_hint)
+        applyIdentifyPromptChrome()
 
         btnSend.setOnClickListener {
             if (generating) {
                 if (!identifyMode) localAiManager.cancelGeneration()
                 return@setOnClickListener
             }
-            val promptText = etInput.text.toString().trim()
-            if (promptText.isNotEmpty()) {
-                etInput.setText("")
-                sendPrompt(promptText)
+            submitPromptFromInput()
+        }
+        etInput.setOnEditorActionListener { _, actionId, event ->
+            val imeSend = actionId == EditorInfo.IME_ACTION_SEND
+            val enterKey = event != null &&
+                event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                !event.isShiftPressed
+            if (identifyMode && (imeSend || enterKey)) {
+                if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                    submitPromptFromInput()
+                }
+                true
+            } else {
+                false
             }
         }
 
@@ -561,14 +614,15 @@ class AiChatActivity : AppCompatActivity() {
         saveChatHistory()
         messages.clear()
         chatAdapter.notifyDataSetChanged()
+        pendingIdentifyPhoto = null
+        pendingIdentifyMessageIndex = -1
         identifyMode = newIdentifyMode
         val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
-        val etInput = findViewById<EditText>(R.id.et_prompt_input)
         val btnCamera = findViewById<MaterialButton>(R.id.btn_identify_camera)
 
         tvHeader.text = getString(if (identifyMode) R.string.menu_identify else R.string.menu_ai_chat)
         btnCamera.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        etInput.hint = getString(if (identifyMode) R.string.identify_prompt_hint else R.string.prompt_hint)
+        applyIdentifyPromptChrome()
 
         showModelStatus(localAiManager.getModelStatus())
         findViewById<ImageView>(R.id.iv_toggle_model_card)?.rotation =
@@ -576,6 +630,16 @@ class AiChatActivity : AppCompatActivity() {
         // The engine is not started while in identify mode (see onCreate), so start
         // it when returning to chat. start() is a no-op when no model file is present
         // or the engine is already loading/loaded.
+        if (identifyMode) {
+            val settings = SettingsManager(this)
+            if (IdentifyEntry.stayOnChat(settings.identifyToolOpened, PlantDatabase.isInstalled(this))) {
+                showPlantDownloadHint = IdentifyEntry.showDownloadHint(
+                    stayOnChat = true,
+                    plantDatabaseInstalled = PlantDatabase.isInstalled(this),
+                )
+                settings.identifyToolOpened = true
+            }
+        }
         if (!identifyMode) localAiManager.start()
         refreshPlantDatabaseRow()
         loadChatHistoryAsync()
@@ -690,6 +754,10 @@ class AiChatActivity : AppCompatActivity() {
             downloading -> {
                 btnDownload.isEnabled = false
                 btnDownload.text = getString(R.string.btn_downloading_model)
+            }
+            status is AiModelStatus.Loading -> {
+                btnDownload.isEnabled = false
+                btnDownload.text = getString(R.string.ai_status_loading)
             }
             isSelectedActive -> {
                 btnDownload.isEnabled = false
@@ -859,12 +927,14 @@ class AiChatActivity : AppCompatActivity() {
                 if (!partialFile.renameTo(targetFile)) {
                     error("Could not save downloaded model file")
                 }
+                // Start loading immediately on the manager worker (not gated on
+                // the UI coroutine) so the first download always auto-loads.
+                localAiManager.switchModel(tier.modelFileName)
 
                 withContext(Dispatchers.Main) {
                     progressBar.visibility = View.GONE
                     tvProgress.visibility = View.GONE
                     Toast.makeText(this@AiChatActivity, "Downloaded ${tier.modelFileName}!", Toast.LENGTH_SHORT).show()
-                    localAiManager.switchModel(tier.modelFileName)
                     updateModelControls()
                 }
             } catch (_: CancellationException) {
@@ -913,13 +983,22 @@ class AiChatActivity : AppCompatActivity() {
         downloadLayout?.visibility = if (isModelCardExpanded) View.VISIBLE else View.GONE
 
         val isLoaded = status is AiModelStatus.Ready && status.isLoaded
+        val isLoading = status is AiModelStatus.Loading
         val indicatorColor = ContextCompat.getColor(
             this,
-            if (isLoaded) R.color.field_green else R.color.red_accent,
+            when {
+                isLoaded -> R.color.field_green
+                isLoading -> R.color.amber_accent
+                else -> R.color.red_accent
+            },
         )
         dotView?.backgroundTintList = ColorStateList.valueOf(indicatorColor)
         tvLoadState?.text = getString(
-            if (isLoaded) R.string.ai_status_loaded else R.string.ai_status_unloaded,
+            when {
+                isLoaded -> R.string.ai_status_loaded
+                isLoading -> R.string.ai_status_loading
+                else -> R.string.ai_status_unloaded
+            },
         )
         tvLoadState?.setTextColor(indicatorColor)
 
@@ -936,19 +1015,105 @@ class AiChatActivity : AppCompatActivity() {
         updateModelControls()
     }
 
-    private fun sendIdentification(photoPath: String) {
-        messages.add(ChatMessage(MessageSender.USER, getString(R.string.identify_user_prompt), photoPath))
+    private fun applyIdentifyPromptChrome() {
+        val prefix = findViewById<TextView>(R.id.tv_identify_preprompt) ?: return
+        val etInput = findViewById<EditText>(R.id.et_prompt_input) ?: return
+        val examples = findViewById<TextView>(R.id.tv_identify_examples)
+        prefix.visibility = if (identifyMode) View.VISIBLE else View.GONE
+        examples?.visibility = if (identifyMode && pendingIdentifyPhoto != null) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        etInput.hint = when {
+            !identifyMode -> getString(R.string.prompt_hint)
+            else -> getString(R.string.identify_prompt_hint)
+        }
+        etInput.imeOptions = if (identifyMode) {
+            EditorInfo.IME_ACTION_SEND
+        } else {
+            EditorInfo.IME_ACTION_NONE
+        }
+    }
+
+    private fun submitPromptFromInput() {
+        if (generating) return
+        val etInput = findViewById<EditText>(R.id.et_prompt_input) ?: return
+        val promptText = etInput.text.toString().trim()
+        if (identifyMode && pendingIdentifyPhoto != null) {
+            etInput.setText("")
+            submitStagedIdentification(promptText)
+            return
+        }
+        if (promptText.isNotEmpty()) {
+            etInput.setText("")
+            sendPrompt(promptText)
+        }
+    }
+
+    /**
+     * Puts the captured photo into the chat right away and waits for the
+     * user's optional description before running identification.
+     */
+    private fun stageIdentificationPhoto(photoPath: String) {
+        if (isDestroyed || !::chatAdapter.isInitialized) return
+        // A new picture replaces one that is still waiting for a description.
+        if (pendingIdentifyPhoto != null && pendingIdentifyMessageIndex in messages.indices) {
+            messages.removeAt(pendingIdentifyMessageIndex)
+            chatAdapter.notifyItemRemoved(pendingIdentifyMessageIndex)
+            pendingIdentifyMessageIndex = -1
+        }
+        messages.add(ChatMessage(MessageSender.USER, getString(R.string.identify_preprompt), photoPath))
+        pendingIdentifyPhoto = photoPath
+        pendingIdentifyMessageIndex = messages.lastIndex
+        chatAdapter.notifyItemInserted(pendingIdentifyMessageIndex)
+
+        val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
+        recyclerView.scrollToPosition(pendingIdentifyMessageIndex)
+        applyIdentifyPromptChrome()
+        focusDescriptionInput()
+    }
+
+    private fun focusDescriptionInput() {
+        val etInput = findViewById<EditText>(R.id.et_prompt_input) ?: return
+        etInput.post {
+            if (isDestroyed || isFinishing) return@post
+            etInput.requestFocus()
+            getSystemService(InputMethodManager::class.java)
+                ?.showSoftInput(etInput, 0)
+        }
+    }
+
+    private fun submitStagedIdentification(description: String) {
+        val photoPath = pendingIdentifyPhoto ?: return
+        val messageIndex = pendingIdentifyMessageIndex
+        val preprompt = getString(R.string.identify_preprompt)
+        val messageText = if (description.isBlank()) preprompt else "$preprompt $description"
+        if (messageIndex in messages.indices) {
+            messages[messageIndex].text = messageText
+            chatAdapter.notifyItemChanged(messageIndex)
+        }
+        pendingIdentifyPhoto = null
+        pendingIdentifyMessageIndex = -1
+        applyIdentifyPromptChrome()
+        startIdentification(photoPath, description)
+    }
+
+    private fun startIdentification(photoPath: String, description: String) {
         val aiMessageIndex = messages.size
         val aiMessage = ChatMessage(MessageSender.AI, "...")
         messages.add(aiMessage)
-        chatAdapter.notifyItemRangeInserted(aiMessageIndex - 1, 2)
+        chatAdapter.notifyItemInserted(aiMessageIndex)
 
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.scrollToPosition(aiMessageIndex)
         setSearching(active = true)
         lifecycleScope.launch(Dispatchers.Main) {
             try {
-                localAiManager.identifyPhoto(photoPath).collect { result ->
+                localAiManager.identifyPhoto(
+                    photoPath,
+                    description.takeIf { it.isNotBlank() },
+                ).collect { result ->
                     if (isDestroyed) return@collect
                     aiMessage.text = result.message
                     aiMessage.sourceLinks = result.links
@@ -1133,7 +1298,8 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun sendLibraryAnswer(prompt: String) {
-        messages.add(ChatMessage(MessageSender.USER, prompt))
+        val preprompt = getString(R.string.identify_preprompt)
+        messages.add(ChatMessage(MessageSender.USER, "$preprompt $prompt"))
         val aiMessageIndex = messages.size
         val aiMessage = ChatMessage(MessageSender.AI, "...")
         messages.add(aiMessage)
@@ -1201,18 +1367,28 @@ class AiChatActivity : AppCompatActivity() {
     private fun refreshPlantDatabaseRow(ui: DownloadUi? = null) {
         val layout = findViewById<View>(R.id.layout_plant_database) ?: return
         // Installed databases make the whole row disappear.
+        val hint = findViewById<View>(R.id.layout_plant_download_hint)
         if (PlantDatabase.isInstalled(this)) {
             layout.visibility = View.GONE
+            hint?.visibility = View.GONE
             return
         }
         layout.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        if (!identifyMode) return
+        if (!identifyMode) {
+            hint?.visibility = View.GONE
+            return
+        }
         val btn = findViewById<MaterialButton>(R.id.btn_download_plant_db) ?: return
         val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
         val status = findViewById<TextView>(R.id.tv_plant_db_status)
         val importing = plantImportJob?.isActive == true
         val downloading = (ui?.running == true && ui.title == PlantDatabase.FILE_NAME) ||
             plantWebJob?.isActive == true
+        hint?.visibility = if (showPlantDownloadHint && !importing && !downloading) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         when {
             importing -> {
                 btn.isEnabled = false
@@ -1386,6 +1562,8 @@ class AiChatActivity : AppCompatActivity() {
 
     private fun showPhotoMissing() {
         if (isDestroyed || !::chatAdapter.isInitialized) return
+        // Cancelling a retake keeps the photo already waiting in the chat.
+        if (pendingIdentifyPhoto != null) return
         messages.add(ChatMessage(MessageSender.AI, LibraryIdentifySearch.COULD_NOT_IDENTIFY))
         val index = messages.lastIndex
         chatAdapter.notifyItemInserted(index)
@@ -1642,6 +1820,8 @@ class AiChatActivity : AppCompatActivity() {
         private const val MAX_HISTORY_FILE_CHARS = 1_000_000
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
+        private const val STATE_PLANT_HINT = "state_plant_download_hint"
+        private const val STATE_PENDING_IDENTIFY_PHOTO = "state_pending_identify_photo"
         private const val EXTRA_ZIM_EXCERPT = "extra_zim_excerpt"
         private const val EXTRA_ZIM_SOURCE = "extra_zim_source"
 

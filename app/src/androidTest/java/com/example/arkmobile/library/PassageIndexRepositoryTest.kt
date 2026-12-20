@@ -62,6 +62,14 @@ class PassageIndexRepositoryTest {
     }
 
     @Test
+    fun emptyStampIsNotValidPassageEvidence() {
+        repository.replace("documents/empty.pdf", "empty.pdf", emptyList(), 100L, 1000L)
+
+        assertEquals(0, repository.passageCount("documents/empty.pdf"))
+        assertFalse(repository.isCurrent("documents/empty.pdf", 100L, 1000L))
+    }
+
+    @Test
     fun moveRenamesTheFileUsedBySearch() {
         repository.replace(
             "documents/cook.pdf",

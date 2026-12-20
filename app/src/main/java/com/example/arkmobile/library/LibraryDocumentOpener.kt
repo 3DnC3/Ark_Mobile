@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.appcompat.app.AppCompatActivity
 import com.example.arkmobile.R
@@ -55,6 +56,36 @@ object LibraryDocumentOpener {
             )
             else -> openExternally(activity, file)
         }
+    }
+
+    /**
+     * Open the best file under one title, or let the reader pick a format
+     * when the title bundles several extensions (for example PDF + EPUB).
+     */
+    fun openGroup(
+        activity: AppCompatActivity,
+        libraryDir: File,
+        group: LibraryFileGroup,
+        isRedFilterActive: Boolean,
+        page: Int? = null,
+    ) {
+        if (group.files.isEmpty()) return
+        if (group.files.size == 1) {
+            open(activity, libraryDir, group.primary, isRedFilterActive, page)
+            return
+        }
+        val labels = group.files.map { file ->
+            val kind = activity.getString(LibraryFileLabel.kindRes(file))
+            val size = LibraryDownloadService.formatBytes(file.length())
+            "$kind · $size · ${file.name}"
+        }.toTypedArray()
+        AlertDialog.Builder(activity, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(group.title.ifBlank { group.primary.name })
+            .setItems(labels) { _, which ->
+                open(activity, libraryDir, group.files[which], isRedFilterActive, page)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     fun openExternally(activity: AppCompatActivity, file: File) {

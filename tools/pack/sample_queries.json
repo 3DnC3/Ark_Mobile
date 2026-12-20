@@ -1,0 +1,28 @@
+{
+  "queries": [
+    {
+      "id": "critical-alpha",
+      "bucket": "critical",
+      "text": "placeholder alpha signal",
+      "relevantChunkIds": [1]
+    },
+    {
+      "id": "critical-bravo",
+      "bucket": "critical",
+      "text": "placeholder bravo signal",
+      "relevantChunkIds": [2]
+    },
+    {
+      "id": "general-shared",
+      "bucket": "general",
+      "text": "shared sample",
+      "relevantChunkIds": [3]
+    },
+    {
+      "id": "general-column",
+      "bucket": "general",
+      "text": "placeholder column one",
+      "relevantChunkIds": [4]
+    }
+  ]
+}

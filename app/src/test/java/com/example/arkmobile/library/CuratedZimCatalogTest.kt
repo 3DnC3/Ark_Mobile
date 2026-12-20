@@ -9,28 +9,62 @@ import org.junit.Test
 class CuratedZimCatalogTest {
 
     @Test
-    fun catalogHasThe36ZimEntries() {
-        assertEquals(36, CuratedZimCatalog.zimEntries.size)
+    fun catalogHasTheSheetEntries() {
+        assertEquals(200, CuratedZimCatalog.zimEntries.size)
         assertTrue(CuratedZimCatalog.zimEntries.all { it.url.endsWith(".zim") })
-        assertTrue(CuratedZimCatalog.zimEntries.all { it.url.startsWith("https://download.kiwix.org/zim/") })
+        assertTrue(CuratedZimCatalog.zimEntries.all { it.url.contains("/zim/") })
         assertEquals(
             CuratedZimCatalog.zimEntries.map { it.title }.distinct().size,
             CuratedZimCatalog.zimEntries.size,
         )
+        assertEquals(
+            listOf(
+                "Preparedness & Survival",
+                "Medical & Health",
+                "Food & Cooking",
+                "Engineering & Technology",
+                "General Reference",
+                "Nature, Outdoor & Geophagy",
+                "Science and Education",
+                "Security and Privacy",
+                "Other Interest",
+            ),
+            CuratedZimCatalog.categories,
+        )
+        assertEquals(23, CuratedZimCatalog.booksIn("Preparedness & Survival").size)
+        assertEquals(22, CuratedZimCatalog.listedIn("Preparedness & Survival").size)
+        assertTrue(
+            CuratedZimCatalog.booksIn("Preparedness & Survival")
+                .any { it.title == CuratedZimCatalog.SURVIVOR_LIBRARY_TITLE },
+        )
+        assertFalse(
+            CuratedZimCatalog.listedIn("Preparedness & Survival")
+                .any { it.title == CuratedZimCatalog.SURVIVOR_LIBRARY_TITLE },
+        )
+        assertEquals("01_Preparedness_Survival", CuratedZimCatalog.folderId("Preparedness & Survival"))
+        assertEquals("06_Nature_Outdoor_Geography", CuratedZimCatalog.folderId("Nature, Outdoor & Geophagy"))
+        assertEquals("09_Other_Interests", CuratedZimCatalog.folderId("Other Interest"))
+        val first = CuratedZimCatalog.zimEntries.first()
+        assertEquals("True prepper", first.title)
+        assertEquals("1.3 GB", first.sizeLabel)
     }
 
     @Test
     fun prefixFolderAndDateDerivation() {
-        val wikiMed = CuratedZimCatalog.zimEntries.first { it.title == "Wikipedia Medicine" }
-        assertEquals("wikipedia", wikiMed.folder)
-        assertEquals("wikipedia_en_medicine_maxi_", wikiMed.prefix)
-        assertEquals("2026-10", wikiMed.listedDate)
-        val gardening = CuratedZimCatalog.zimEntries.first { it.title == "Gardening Stack Exchange" }
-        assertEquals("stack_exchange", gardening.folder)
-        assertEquals("gardening.stackexchange.com_en_all_", gardening.prefix)
-        val knots = CuratedZimCatalog.zimEntries.first { it.title == "Library of Knots" }
-        assertEquals("other", knots.folder)
-        assertEquals("zimgit-knots_en_", knots.prefix)
+        val knots = CuratedZimCatalog.zimEntries.first { it.title == "Knots by Wikipedia" }
+        assertEquals("wikipedia", knots.folder)
+        assertEquals("wikipedia_en_knots_maxi_", knots.prefix)
+        assertEquals("2026-10", knots.listedDate)
+        val bricks = CuratedZimCatalog.zimEntries.first { it.title == "Bricks Q&A" }
+        assertEquals("stack_exchange", bricks.folder)
+        assertEquals("bricks.stackexchange.com_en_all_", bricks.prefix)
+        val urban = CuratedZimCatalog.zimEntries.first { it.title == "Urban Prepper" }
+        assertEquals("videos", urban.folder)
+        assertEquals("urban-prepper_en_all_", urban.prefix)
+        assertEquals("2026-11a", urban.listedDate)
+        val disaster = CuratedZimCatalog.zimEntries.first { it.title == "Post Disaster Resource Library" }
+        assertEquals("other", disaster.folder)
+        assertEquals("zimgit-post-disaster_en_", disaster.prefix)
     }
 
     @Test
@@ -50,12 +84,11 @@ class CuratedZimCatalogTest {
 
     @Test
     fun newestUrlFallsBackToListedUrlWhenIndexMisses() {
-        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Wikipedia Full" }
+        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Knots by Wikipedia" }
         assertEquals(entry.url, CuratedZimCatalog.newestUrlFor(entry, null))
-        val index = """<a href="wikipedia_en_all_nopic_2026-06.zim">x</a>"""
         assertEquals(
-            "https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_2026-06.zim",
-            CuratedZimCatalog.newestUrlFor(entry, index),
+            "https://download.kiwix.org/zim/wikipedia/wikipedia_en_knots_maxi_2026-12.zim",
+            CuratedZimCatalog.newestUrlFor(entry, """<a href="wikipedia_en_knots_maxi_2026-12.zim">x</a>"""),
         )
     }
 
@@ -82,6 +115,13 @@ class CuratedZimCatalogTest {
         )
     }
 
+    private fun sampleEntry() = CuratedZim(
+        title = "Based Cooking",
+        url = "https://download.kiwix.org/zim/zimit/based.cooking_en_all_2026-08.zim",
+        category = "Food & Cooking",
+        sizeLabel = "1 MB",
+    )
+
     private fun resolved(entry: CuratedZim, fileName: String, size: Long = 1_000L) = ResolvedCurated(
         entry = entry,
         resolvedFileName = fileName,
@@ -100,7 +140,7 @@ class CuratedZimCatalogTest {
 
     @Test
     fun evaluateInstalledUpdateAndAvailableStates() {
-        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Based Cooking" }
+        val entry = sampleEntry()
         val capacity = VolumeCapacity(totalBytes = 10_000L, availableBytes = 9_000L)
         val newest = resolved(entry, "based.cooking_en_all_2026-08.zim")
         assertEquals(
@@ -123,7 +163,7 @@ class CuratedZimCatalogTest {
 
     @Test
     fun evaluateGreyOutsWhenNewArchiveWouldBreachTheReserve() {
-        val entry = CuratedZimCatalog.zimEntries.first { it.title == "Based Cooking" }
+        val entry = sampleEntry()
         // usable = 200 - 50 = 150; file needs 1000 with the old edition present.
         val small = VolumeCapacity(totalBytes = 1_000L, availableBytes = 200L)
         val card = evaluate(entry, resolved(entry, "based.cooking_en_all_2026-08.zim"), listOf("based.cooking_en_all_2026-01.zim"), small)

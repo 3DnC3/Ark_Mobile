@@ -71,9 +71,47 @@ object LibraryFileQuery {
         return sortFiles(matched, sort)
     }
 
+    fun applyGroups(
+        libraryDir: File,
+        files: List<File>,
+        query: String,
+        filterId: String,
+        sort: Sort,
+    ): List<LibraryFileGroup> {
+        val needle = query.trim()
+        val groups = LibraryFileGroup.group(
+            files.filter { file -> matchesFilter(libraryDir, file, filterId) },
+        )
+        val matched = groups.filter { group ->
+            needle.isEmpty() ||
+                group.title.contains(needle, ignoreCase = true) ||
+                group.files.any { matchesQuery(it, needle) }
+        }
+        return sortGroups(matched, sort)
+    }
+
+    /** Sort grouped titles, using the whole bundle's size and newest/oldest times. */
+    fun sortGroups(groups: List<LibraryFileGroup>, sort: Sort): List<LibraryFileGroup> {
+        val byTitle = compareBy<LibraryFileGroup> { it.title.lowercase() }.thenBy { it.key }
+        return when (sort) {
+            Sort.NAME_ASC -> groups.sortedWith(byTitle)
+            Sort.NAME_DESC -> groups.sortedWith(byTitle.reversed())
+            Sort.LARGEST -> groups.sortedWith(compareByDescending<LibraryFileGroup> { it.sizeBytes }.then(byTitle))
+            Sort.SMALLEST -> groups.sortedWith(compareBy<LibraryFileGroup> { it.sizeBytes }.then(byTitle))
+            Sort.NEWEST -> groups.sortedWith(compareByDescending<LibraryFileGroup> { it.newestModifiedMs }.then(byTitle))
+            Sort.OLDEST -> groups.sortedWith(compareBy<LibraryFileGroup> { it.oldestModifiedMs }.then(byTitle))
+            Sort.TYPE -> groups.sortedWith(
+                compareBy<LibraryFileGroup> { it.primary.extension.lowercase() }.then(byTitle),
+            )
+        }
+    }
+
     fun matchesQuery(file: File, query: String): Boolean {
         if (query.isEmpty()) return true
-        return file.name.contains(query, ignoreCase = true)
+        if (file.name.contains(query, ignoreCase = true)) return true
+        // Rows show underscores as spaces, so let the query match that wording too.
+        return LibraryFileLabel.readableName(file.nameWithoutExtension)
+            .contains(query, ignoreCase = true)
     }
 
     fun matchesFilter(libraryDir: File, file: File, filterId: String): Boolean {

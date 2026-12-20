@@ -26,11 +26,15 @@ data class ArchiveItem(
     val server: String,
     val dir: String,
     val files: List<ArchiveFile>,
+    /** Other storage hosts the item metadata reports (`d1`, `d2`). */
+    val alternateServers: List<String> = emptyList(),
 )
 
 /**
  * Internet Archive metadata client.
- * File addresses are taken from each item's server and directory. They are not stored in the app.
+ * File addresses are resolved at download time from the item's server and
+ * directory, its alternate hosts, and the stable archive.org download
+ * endpoint. They are not stored in the app.
  */
 object InternetArchive {
 
@@ -109,14 +113,75 @@ object InternetArchive {
     fun directFileUrl(server: String, dir: String, name: String): String? {
         if (!serverPattern.matches(server)) return null
         if (dir.isBlank() || dir.contains("..") || dir.contains("://") || dir.any { it.isWhitespace() }) return null
-        if (name.isBlank() || name.contains("..") || name.contains('\\')) return null
+        val encoded = encodeRelativePath(name) ?: return null
         val directory = if (dir.startsWith("/")) dir else "/$dir"
+        return "https://$server$directory/$encoded"
+    }
+
+    /**
+     * Stable archive.org download endpoint. The Archive answers this by
+     * redirecting to a live storage host, so it keeps working when the
+     * metadata's `server`/`dir` fields point at a host or folder that no
+     * longer serves the item.
+     */
+    fun canonicalFileUrl(identifier: String, name: String): String? {
+        if (!isIdentifier(identifier)) return null
+        val encoded = encodeRelativePath(name) ?: return null
+        return "https://archive.org/download/$identifier/$encoded"
+    }
+
+    /** Every address that may serve [name] for [item], best first. */
+    fun candidateFileUrls(item: ArchiveItem, name: String): List<String> {
+        val urls = LinkedHashSet<String>()
+        val hosts = (listOf(item.server) + item.alternateServers)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        for (host in hosts) {
+            directFileUrl(host, item.dir, name)?.let { urls += it }
+        }
+        canonicalFileUrl(item.identifier, name)?.let { urls += it }
+        return urls.toList()
+    }
+
+    data class ResolvedFile(val url: String, val sizeBytes: Long)
+
+    /**
+     * Mirrors the curated ZIM resolver: the listed address is not trusted
+     * blindly. Each candidate is HEAD-verified (reachable, not an HTML error
+     * page, matching reported size) before the transfer starts, falling
+     * through stale storage hosts to the archive.org download endpoint.
+     */
+    fun resolveFileUrl(
+        item: ArchiveItem,
+        file: ArchiveFile,
+        head: (String) -> KiwixCatalog.HeadResult = { url ->
+            KiwixCatalog.headCheck(url, connectTimeoutMs = 8_000, readTimeoutMs = 12_000)
+        },
+    ): ResolvedFile? {
+        val candidates = candidateFileUrls(item, file.name)
+        if (candidates.isEmpty()) return null
+        for (url in candidates) {
+            val result = runCatching { head(url) }.getOrNull() ?: continue
+            if (result.contentType.equals("text/html", true) || result.contentType.equals("application/xhtml+xml", true)) {
+                continue
+            }
+            if (file.sizeBytes > 0L && result.sizeBytes > 0L && result.sizeBytes != file.sizeBytes) continue
+            return ResolvedFile(url, result.sizeBytes.takeIf { it > 0L } ?: file.sizeBytes)
+        }
+        // Nothing answered right now (offline or briefly down): keep the
+        // canonical archive.org endpoint and let the download service retry.
+        val fallback = canonicalFileUrl(item.identifier, file.name) ?: candidates.last()
+        return ResolvedFile(fallback, file.sizeBytes)
+    }
+
+    private fun encodeRelativePath(name: String): String? {
+        if (name.isBlank() || name.contains("..") || name.contains('\\')) return null
         val segments = name.split('/')
         if (segments.any { segment -> segment.isBlank() || segment == "." || segment == ".." }) return null
-        val encoded = segments.joinToString("/") { segment ->
+        return segments.joinToString("/") { segment ->
             URLEncoder.encode(segment, Charsets.UTF_8.name()).replace("+", "%20")
         }
-        return "https://$server$directory/$encoded"
     }
 
     fun parseSearch(json: String): List<ArchiveHit> = parseSearchPage(json).hits
@@ -162,12 +227,17 @@ object InternetArchive {
                 format = file["format"] as? String ?: "",
             )
         }
+        val server = (root["server"] as? String ?: "").trim()
+        val alternates = listOf("d1", "d2").mapNotNull { key ->
+            (root[key] as? String)?.trim()?.takeIf { it.isNotEmpty() && serverPattern.matches(it) }
+        }.distinct()
         return ArchiveItem(
             identifier = identifier,
             title = title,
-            server = root["server"] as? String ?: "",
+            server = server,
             dir = root["dir"] as? String ?: "",
             files = files,
+            alternateServers = alternates,
         )
     }
 

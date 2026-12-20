@@ -49,10 +49,7 @@ sealed class KiwixResult {
  */
 object KiwixCatalog {
 
-    const val CATALOG_ROOT_URL = "https://opds.library.kiwix.org/catalog/v2/root.xml"
     const val CATALOG_ENTRIES_URL = "https://opds.library.kiwix.org/catalog/v2/entries"
-    const val CATALOG_CATEGORIES_URL = "https://opds.library.kiwix.org/catalog/v2/categories"
-    const val CATALOG_LANGUAGES_URL = "https://opds.library.kiwix.org/catalog/v2/languages"
 
     const val DEFAULT_PAGE_SIZE = 50
     private const val CACHE_TTL_MS = 24 * 60 * 60 * 1000L // 24 hours
@@ -125,12 +122,16 @@ object KiwixCatalog {
      * when the server refuses HEAD. Throws on any network/HTTP failure so
      * the caller can record a diagnostic instead of downloading blind.
      */
-    fun headCheck(urlStr: String): HeadResult {
+    fun headCheck(
+        urlStr: String,
+        connectTimeoutMs: Int = 20_000,
+        readTimeoutMs: Int = 30_000,
+    ): HeadResult {
         require(urlStr.startsWith("https://")) { "The download address is not a secure link." }
         val connection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
-            connectTimeout = 20_000
-            readTimeout = 30_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             requestMethod = "HEAD"
             setRequestProperty("User-Agent", "ArkMobile/1.0")
         }
@@ -151,8 +152,8 @@ object KiwixCatalog {
         // HEAD refused: ask for the first byte and read the total from Content-Range.
         val range = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
-            connectTimeout = 20_000
-            readTimeout = 30_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
             setRequestProperty("Range", "bytes=0-0")
             setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("User-Agent", "ArkMobile/1.0")
@@ -408,13 +409,6 @@ object KiwixCatalog {
         val dir = File(context.cacheDir, "kiwix_cache")
         dir.mkdirs()
         return File(dir, "feed_$hash.xml")
-    }
-
-    fun clearCache(context: Context) {
-        val dir = File(context.cacheDir, "kiwix_cache")
-        if (dir.exists()) {
-            dir.deleteRecursively()
-        }
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())

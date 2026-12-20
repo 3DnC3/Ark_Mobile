@@ -1,5 +1,6 @@
 package com.example.arkmobile
 
+import android.content.Context
 import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
@@ -10,35 +11,51 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.library.LibraryDownloadService
+import com.example.arkmobile.library.LibraryFileGroup
+import com.example.arkmobile.library.LibraryFileLabel
 import com.example.arkmobile.library.LibraryPaths
 import com.google.android.material.card.MaterialCardView
 import java.io.File
 
+/**
+ * One row per [LibraryFileGroup]: files that share a name but differ by
+ * extension (and their metadata sidecars) read as a single library title.
+ */
 class RepositoryAdapter(
-    private val files: List<File>,
-    private val onOpen: (File) -> Unit,
+    private val groups: List<LibraryFileGroup>,
+    private val onOpen: (LibraryFileGroup) -> Unit,
     private val onSelectionChanged: (List<File>) -> Unit,
     initialSelection: Set<String> = emptySet(),
 ) : RecyclerView.Adapter<RepositoryAdapter.ViewHolder>() {
 
     private val selected = linkedSetOf<String>().apply {
-        val present = files.asSequence().map { it.absolutePath }.toSet()
-        addAll(initialSelection.intersect(present))
+        groups.forEach { group ->
+            if (group.files.isNotEmpty() &&
+                group.files.all { file -> file.absolutePath in initialSelection }
+            ) {
+                add(group.key)
+            }
+        }
     }
 
-    fun selectedFiles(): List<File> = files.filter { selected.contains(it.absolutePath) }
+    /** Every file inside the checked titles, so delete removes the whole bundle. */
+    fun selectedFiles(): List<File> =
+        groups.filter { it.key in selected }.flatMap { it.files }
+
+    /** True when every visible title is checked. */
+    fun allSelected(): Boolean = groups.isNotEmpty() && selected.size == groups.size
 
     fun selectAll() {
         selected.clear()
-        files.forEach { selected.add(it.absolutePath) }
-        notifyItemRangeChanged(0, files.size)
+        groups.forEach { selected.add(it.key) }
+        notifyItemRangeChanged(0, groups.size)
         onSelectionChanged(selectedFiles())
     }
 
     fun clearSelection() {
         if (selected.isEmpty()) return
         selected.clear()
-        notifyItemRangeChanged(0, files.size)
+        notifyItemRangeChanged(0, groups.size)
         onSelectionChanged(emptyList())
     }
 
@@ -58,21 +75,28 @@ class RepositoryAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        val file = files[position]
+        val group = groups[position]
+        val file = group.primary
         val context = holder.itemView.context
-        val selectedNow = selected.contains(file.absolutePath)
+        val selectedNow = selected.contains(group.key)
         val label = extensionLabel(file.extension)
         val ink = ContextCompat.getColor(context, extensionColor(file.extension))
         val accent = ContextCompat.getColor(context, R.color.amber_accent)
-        val sizeOnly = LibraryDownloadService.formatBytes(file.length())
+        val sizeOnly = LibraryDownloadService.formatBytes(group.sizeBytes)
         val branch = LibraryPaths.storageBranch(file)
+        val title = displayTitle(context, group)
+        val kind = group.kindResources()
+            .map { context.getString(it) }
+            .distinct()
+            .joinToString(", ")
         val sizeText = if (branch == null) {
-            sizeOnly
+            context.getString(R.string.library_file_location, kind, sizeOnly)
         } else {
             context.getString(
-                R.string.library_file_location,
-                context.getString(LibraryPaths.branchTitleRes(branch)),
+                R.string.library_file_details,
+                kind,
                 sizeOnly,
+                context.getString(LibraryPaths.branchTitleRes(branch)),
             )
         }
 
@@ -83,7 +107,7 @@ class RepositoryAdapter(
         holder.extension.text = label
         holder.extension.setTextColor(ink)
 
-        holder.name.text = file.name
+        holder.name.text = title
         holder.name.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
         holder.size.text = sizeText
         holder.size.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
@@ -95,29 +119,38 @@ class RepositoryAdapter(
         )
         holder.card.contentDescription = context.getString(
             if (selectedNow) R.string.library_file_row_selected else R.string.library_file_row,
-            file.name,
+            title,
             sizeText,
         )
 
         holder.check.isChecked = selectedNow
         holder.check.buttonTintList = ColorStateList.valueOf(accent)
-        holder.check.contentDescription = context.getString(R.string.library_select_file, file.name)
+        holder.check.contentDescription = context.getString(R.string.library_select_file, title)
         holder.check.setOnClickListener {
             toggle(holder.bindingAdapterPosition)
         }
-        holder.card.setOnClickListener { onOpen(file) }
+        holder.card.setOnClickListener { onOpen(group) }
         holder.card.setOnLongClickListener {
             toggle(holder.bindingAdapterPosition)
             true
         }
     }
 
-    override fun getItemCount(): Int = files.size
+    override fun getItemCount(): Int = groups.size
+
+    private fun displayTitle(context: Context, group: LibraryFileGroup): String {
+        if (group.metadataOnly) {
+            LibraryFileLabel.metadataSubject(group.primary)?.let { subject ->
+                return context.getString(R.string.library_metadata_for, subject)
+            }
+        }
+        return group.title.ifBlank { group.primary.name }
+    }
 
     private fun toggle(position: Int) {
         if (position == RecyclerView.NO_POSITION) return
-        val path = files[position].absolutePath
-        if (!selected.add(path)) selected.remove(path)
+        val key = groups[position].key
+        if (!selected.add(key)) selected.remove(key)
         notifyItemChanged(position)
         onSelectionChanged(selectedFiles())
     }

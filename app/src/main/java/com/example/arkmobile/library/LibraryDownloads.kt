@@ -9,7 +9,7 @@ data class DownloadUi(
     val title: String = "",
     val written: Long = 0L,
     val total: Long = 0L,
-    val message: String = "Look up an Internet Archive item, choose a file, then download it.",
+    val message: String = "Choose a library file, then download it.",
     val succeeded: Boolean = false,
     val failed: Boolean = false,
 )
@@ -37,9 +37,5 @@ object LibraryDownloads {
     fun begin(title: String) {
         cancelRequested = false
         state.value = DownloadUi(running = true, title = title, message = "Starting download of $title")
-    }
-
-    fun resetCancel() {
-        cancelRequested = false
     }
 }

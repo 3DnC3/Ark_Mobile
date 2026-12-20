@@ -7,7 +7,8 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 
 /**
- * Identifies offline map file formats from content:// and file:// URIs using name extensions, MIME types, and header magic bytes.
+ * Reads the display name, size, and MIME type of a content:// or file:// URI.
+ * Format classification is done by [com.example.arkmobile.importing.ImportSniffer].
  */
 class MapFileTypeDetector(private val context: Context) {
 
@@ -52,73 +53,5 @@ class MapFileTypeDetector(private val context: Context) {
         }
 
         return MapUriInfo(displayName = name, sizeBytes = size, mimeType = mime)
-    }
-
-    /**
-     * Detects MapFileType by Extension, MIME type, and magic bytes.
-     */
-    fun detectMapFileType(uri: Uri): MapFileType {
-        val info = queryUriInfo(uri)
-        val ext = getExtensionFromName(info.displayName)
-
-        val extType = MapFileType.fromExtension(ext)
-        if (extType != MapFileType.UNKNOWN) {
-            val magicType = detectByMagicBytes(uri, ext)
-            if (magicType != MapFileType.UNKNOWN) {
-                return magicType
-            }
-            return extType
-        }
-
-        val magicType = detectByMagicBytes(uri, ext)
-        if (magicType != MapFileType.UNKNOWN) {
-            return magicType
-        }
-
-        return MapFileType.UNKNOWN
-    }
-
-    private fun detectByMagicBytes(uri: Uri, filenameExt: String): MapFileType {
-        return try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val header = ByteArray(64)
-                val read = stream.read(header, 0, header.size)
-                if (read < 4) return MapFileType.UNKNOWN
-
-                val headerStr = String(header, 0, read, Charsets.UTF_8)
-
-                // 1. SQLite Header: "SQLite format 3\0"
-                if (headerStr.startsWith("SQLite format 3")) {
-                    return if (filenameExt.equals("gpkg", ignoreCase = true)) MapFileType.GPKG else MapFileType.MBTILES
-                }
-
-                // 2. PMTiles Header: "PMTiles" (first 7 bytes)
-                if (headerStr.startsWith("PMTiles")) {
-                    return MapFileType.PMTILES
-                }
-
-                // 3. XML Formats (<gpx or <kml)
-                if (headerStr.contains("<gpx", ignoreCase = true)) return MapFileType.GPX
-                if (headerStr.contains("<kml", ignoreCase = true)) return MapFileType.KML
-
-                // 4. GeoJSON
-                if (headerStr.contains("FeatureCollection", ignoreCase = true) ||
-                    (headerStr.contains("\"type\"") && headerStr.contains("\"coordinates\""))
-                ) {
-                    return MapFileType.GEOJSON
-                }
-
-                MapFileType.UNKNOWN
-            } ?: MapFileType.UNKNOWN
-        } catch (_: Exception) {
-            MapFileType.UNKNOWN
-        }
-    }
-
-    private fun getExtensionFromName(name: String): String {
-        val idx = name.lastIndexOf('.')
-        return if (idx != -1 && idx < name.length - 1) {
-            name.substring(idx + 1).lowercase()
-        } else ""
     }
 }

@@ -5,19 +5,25 @@ import android.database.sqlite.SQLiteDatabase
 import com.example.arkmobile.SourceLink
 import com.example.arkmobile.SourceLinkKind
 import com.example.arkmobile.ai.resource.AIResourceManager
+import com.example.arkmobile.ai.resource.ResourcePolicy
 import com.example.arkmobile.bible.BibleDatabaseInstaller
 import com.example.arkmobile.document.extractors.EpubBookParser
 import com.example.arkmobile.library.DocumentExtractionStatus
 import com.example.arkmobile.library.DocumentIndexRepository
+import com.example.arkmobile.library.HybridHit
+import com.example.arkmobile.library.HybridSearch
 import com.example.arkmobile.library.IndexedDocument
 import com.example.arkmobile.library.LibraryAnalysisRepository
 import com.example.arkmobile.library.LibraryFileAccess
+import com.example.arkmobile.library.LibraryPassage
 import com.example.arkmobile.library.PassageIndexRepository
 import com.example.arkmobile.library.PassageText
 import com.example.arkmobile.library.ScoredAnalysisFile
 import com.example.arkmobile.library.ZimArchive
+import com.example.arkmobile.library.ZimArticlePlan
 import com.example.arkmobile.library.ZimReference
 import com.example.arkmobile.library.ZimText
+import com.example.arkmobile.pack.OnnxPassageEmbedder
 import kotlinx.coroutines.CancellationException
 import java.io.File
 import kotlin.math.ln
@@ -32,6 +38,16 @@ data class RagHit(
     val linkTarget: String? = null,
     /** Optional display picture extracted from the source (cache file path). */
     val imagePath: String? = null,
+    /** Vector-only or neighbor passage. Term coverage does not drop it. */
+    val semantic: Boolean = false,
+    /** Set only when the prompt should show the extra evidence lines. */
+    val fileName: String? = null,
+    val sourceId: String? = null,
+    val articleId: String? = null,
+    val pageNumber: Int? = null,
+    val chapter: String? = null,
+    val heading: String? = null,
+    val zimUrl: String? = null,
 )
 
 /**
@@ -45,15 +61,16 @@ data class RagHit(
  * Opened sources:
  *  - document passages from the persistent index (file name, page, section),
  *    with the extracted sidecar used only until that index has the file,
- *  - ZIM archives via libzim search (`ZimReference`), not copied into the passage index,
+ *  - indexed passages, including ZIM articles, plus libzim search (`ZimReference`),
  *  - Bible verses (KJV FTS) plus the user's bookmarks/highlights/notes,
  *  - map metadata (MBTiles `metadata` table, GPX/KML text).
  *
  * Scoring is BM25-style term frequency with document-frequency weighting
- * and a filename/title boost — no network, no embeddings yet. The
- * `scoreChunks` seam is where a future embedding/vector stage
- * (EmbeddingGemma/MiniLM + sqlite-vec) can slot in: chunks, citations and
- * prompt assembly stay unchanged. Everything is capped (chunk count,
+ * and a filename/title boost. Passage search fuses keyword rank with local
+ * vectors when the embedder is installed and memory allows. No network, and
+ * search does not load the chat model. The prompt keeps only the selected
+ * passages and adds file, page, heading, and ZIM article fields when they
+ * are known. Everything is capped (chunk count,
  * chars per file, total prompt chars) for the small on-device context
  * window (~3k tokens) and to bound work per question.
  */
@@ -100,7 +117,13 @@ object RagRetriever {
             "Cite each claim by number or name like [1]. " +
             "Say what the sources do not cover. " +
             "Use short headings for distinct aspects the question touches. " +
-            "Do not invent facts, and do not summarize every source."
+            "Do not invent facts, and do not summarize every source. " +
+            "Use the numbered passages as library evidence. " +
+            "Do not merge conflicting statements into one fact. " +
+            "Keep the page number, heading, and ZIM article URL shown with each passage. " +
+            "Do not invent a citation, page number, or ZIM article. " +
+            "If the passages do not cover the question, say the library evidence is insufficient. " +
+            "Label any added remark that is not in the passages as general knowledge."
 
     /**
      * Sent to the model when the library has nothing relevant, so a general
@@ -109,6 +132,7 @@ object RagRetriever {
      */
     private const val NO_LIBRARY_MATCH_INSTRUCTION =
         "No relevant passages were found in the user's downloaded library for this question. " +
+            "The library evidence is insufficient for this question. " +
             "Say that no library source covers it. Label any further answer as general knowledge, " +
             "and state that it does not come from the library. Do not invent library sources."
 
@@ -125,6 +149,7 @@ object RagRetriever {
 
     private val inflections = setOf("s", "es", "ed", "ing", "er", "ers")
     private val citedPagePattern = Regex("""(?:\bp\.|\bpage)\s*(\d+)\b""", RegexOption.IGNORE_CASE)
+    private val chapterPattern = Regex("""(?i)\bchapter\s+[0-9]+[a-z]?\b""")
 
     /**
      * [maxHits] defaults to the current resource mode's passage budget so
@@ -139,7 +164,7 @@ object RagRetriever {
                 repository.searchAnalysis(terms)
             }
         }.getOrDefault(emptyList())
-        val passageHits = passageHits(context, libraryDir, terms)
+        val passageHits = passageHits(context, libraryDir, question)
         val coveredPaths = passageHits.mapNotNull { it.linkTarget }.toSet()
         val hits = mutableListOf<RagHit>()
         hits += passageHits
@@ -280,8 +305,19 @@ object RagRetriever {
 
     private fun citedPage(hit: RagHit): Int? {
         if (hit.linkKind != SourceLinkKind.DOCUMENT) return null
-        val match = citedPagePattern.find(hit.locator) ?: citedPagePattern.find(hit.source)
+        return hit.pageNumber?.takeIf { it > 0 } ?: parsedPage(hit.locator, hit.source)
+    }
+
+    private fun parsedPage(locator: String, source: String): Int? {
+        val match = citedPagePattern.find(locator) ?: citedPagePattern.find(source)
         return match?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    /** Chapter phrase inside a section title. The rest of the heading stays. */
+    internal fun chapterOf(section: String?): String? {
+        val title = section?.trim().orEmpty()
+        if (title.isEmpty()) return null
+        return chapterPattern.find(title)?.value
     }
 
     private fun citationLabel(hit: RagHit, page: Int?): String {
@@ -323,7 +359,7 @@ object RagRetriever {
         val included = mutableListOf<RagHit>()
         val room = contextRoom(maxPromptChars, priorExchange)
         for (hit in hits) {
-            val block = "[${included.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
+            val block = evidenceBlock(included.size + 1, hit)
             if (contextText.length + block.length > room && included.isNotEmpty()) break
             if (contextText.isNotEmpty()) contextText.append("\n\n")
             contextText.append(block)
@@ -360,30 +396,6 @@ object RagRetriever {
     }
 
     /**
-     * Reranks [hits] for general chat: passages whose title/locator contains
-     * a question term first, then raw term coverage, then BM25. BM25 alone
-     * lets one huge archive dominate (a plant article mentioning "water"
-     * outranked the water article for "how do I purify water").
-     */
-    fun rankForChat(hits: List<RagHit>, question: String): List<RagHit> {
-        val terms = termsOf(question)
-        if (terms.isEmpty()) return hits
-        fun titleMatches(hit: RagHit): Int {
-            val title = hit.source.substringAfter("·", hit.source)
-            return terms.count { containsTerm(title, it) }
-        }
-        fun coverage(hit: RagHit): Int {
-            val haystack = "${hit.source} ${hit.locator} ${hit.text}"
-            return terms.count { containsTerm(haystack, it) }
-        }
-        return hits.sortedWith(
-            compareByDescending<RagHit> { titleMatches(it) }
-                .thenByDescending { coverage(it) }
-                .thenByDescending { it.score },
-        )
-    }
-
-    /**
      * Strict relevance gate: keeps only passages that genuinely cover the
      * question, weighted by how rare each term is in the candidate set, so a
      * common word ("red", "water") cannot carry an unrelated passage.
@@ -400,6 +412,7 @@ object RagRetriever {
         if (total <= 0.0) return emptyList()
         val required = minOf(2, terms.size)
         return hits.filter { hit ->
+            if (hit.semantic && hit.text.isNotBlank()) return@filter true
             val body = haystackOf(hit)
             val heading = headingOf(hit)
             val matched = terms.filter { containsTerm(body, it) }
@@ -427,7 +440,15 @@ object RagRetriever {
         val total = weights.values.sum()
         if (total <= 0.0) return hits
         return hits
-            .map { hit -> hit to relevanceOf(hit, terms, weights, total) }
+            .map { hit ->
+                val termScore = relevanceOf(hit, terms, weights, total)
+                val blended = if (hit.semantic) {
+                    maxOf(termScore, hit.score.coerceIn(0.0, 1.0))
+                } else {
+                    termScore
+                }
+                hit to blended
+            }
             .sortedWith(
                 compareByDescending<Pair<RagHit, Double>> { it.second }
                     .thenByDescending { it.first.score },
@@ -496,11 +517,6 @@ object RagRetriever {
         return token.substring(term.length) in inflections
     }
 
-    /**
-     * Keeps at most [perSource] hits per archive (the source prefix before
-     * " · "), preserving order. For general chat this stops one huge archive
-     * from filling the whole prompt with its own passages.
-     */
     private fun earlierBlock(priorExchange: String?): String {
         val earlier = priorExchange?.trim()?.take(560).orEmpty()
         return if (earlier.isEmpty()) "" else "Earlier in this conversation:\n$earlier\n\n"
@@ -539,32 +555,45 @@ object RagRetriever {
         return kept
     }
 
+    /**
+     * One evidence block. A hit with no structured fields stays the old
+     * one-line form, so an existing prompt budget keeps the same length.
+     */
+    fun evidenceBlock(number: Int, hit: RagHit): String {
+        val lead = "[$number] ${hit.source} — ${hit.locator}: ${hit.text}"
+        if (!hasEvidenceFields(hit)) return lead
+        val details = buildList {
+            hit.fileName?.takeIf { it.isNotBlank() }?.let { add("file: $it") }
+            hit.sourceId?.takeIf { it.isNotBlank() }?.let { add("source: $it") }
+            hit.articleId?.takeIf { it.isNotBlank() }?.let { add("article: $it") }
+            hit.pageNumber?.takeIf { it > 0 }?.let { add("page: $it") }
+            hit.chapter?.takeIf { it.isNotBlank() }?.let { add("chapter: $it") }
+            hit.heading?.takeIf { it.isNotBlank() }?.let { add("heading: $it") }
+            hit.zimUrl?.takeIf { it.isNotBlank() }?.let { add("zim: $it") }
+        }
+        return if (details.isEmpty()) lead else "$lead\n${details.joinToString("\n")}"
+    }
+
+    private fun hasEvidenceFields(hit: RagHit): Boolean =
+        !hit.fileName.isNullOrBlank() ||
+            !hit.sourceId.isNullOrBlank() ||
+            !hit.articleId.isNullOrBlank() ||
+            ((hit.pageNumber ?: 0) > 0) ||
+            !hit.chapter.isNullOrBlank() ||
+            !hit.heading.isNullOrBlank() ||
+            !hit.zimUrl.isNullOrBlank()
+
     private fun passagesThatFit(hits: List<RagHit>, room: Int): List<RagHit> {
         val kept = mutableListOf<RagHit>()
         var used = 0
         for (hit in hits) {
-            val block = "[${kept.size + 1}] ${hit.source} — ${hit.locator}: ${hit.text}"
+            val block = evidenceBlock(kept.size + 1, hit)
             val separator = if (used > 0) 2 else 0
             if (used + separator + block.length > room) continue
             used += separator + block.length
             kept += hit
         }
         return kept
-    }
-
-    fun limitPerSource(hits: List<RagHit>, perSource: Int): List<RagHit> {
-        if (perSource <= 0) return hits
-        val counts = HashMap<String, Int>()
-        return hits.filter { hit ->
-            val key = hit.source.substringBefore(" · ")
-            val seen = counts[key] ?: 0
-            if (seen >= perSource) {
-                false
-            } else {
-                counts[key] = seen + 1
-                true
-            }
-        }
     }
 
     /**
@@ -660,26 +689,138 @@ object RagRetriever {
         }
     }
 
-    private fun passageHits(context: Context, libraryDir: File, terms: List<String>): List<RagHit> {
-        val passages = runCatching {
+    private fun passageHits(context: Context, libraryDir: File, question: String): List<RagHit> {
+        val limits = HybridSearch.Limits()
+        val query = HybridSearch.parse(question)
+        if (query.terms.isEmpty() && query.phrases.isEmpty()) return emptyList()
+        return runCatching {
             PassageIndexRepository(context.applicationContext, libraryDir).use { index ->
-                index.search(terms, limit = 40)
+                val embedder = OnnxPassageEmbedder(context.applicationContext)
+                try {
+                    val first = collectPassages(index, embedder, context, query, limits)
+                    val followUp = HybridSearch.secondQuery(query, first, limits)
+                    val selected = if (followUp == null) {
+                        first
+                    } else {
+                        val second = collectPassages(
+                            index,
+                            embedder,
+                            context,
+                            HybridSearch.parse(followUp),
+                            limits,
+                        )
+                        HybridSearch.mergePasses(first, second, limits.results)
+                    }
+                    val nearby = buildList {
+                        for (hit in selected) {
+                            if (hit.context) continue
+                            addAll(
+                                runCatching {
+                                    index.adjacentPassages(
+                                        hit.passage.relativePath,
+                                        hit.passage.ordinal,
+                                        limits.neighborSpan,
+                                    )
+                                }.getOrDefault(emptyList()),
+                            )
+                        }
+                    }
+                    val expanded = HybridSearch.expand(selected, nearby, limits)
+                    val paths = expanded.map { it.passage.relativePath }
+                    val documentIds = runCatching { index.documentIds(paths) }.getOrDefault(emptyMap())
+                    val archiveIds = paths.mapNotNull { ZimArticlePlan.archiveIdOf(it) }
+                    val archives = runCatching { index.archivePaths(archiveIds) }.getOrDefault(emptyMap())
+                    expanded.map { toRagHit(it, documentIds, archives) }
+                } finally {
+                    embedder.close()
+                }
             }
         }.getOrDefault(emptyList())
-        return passages.map { passage ->
+    }
+
+    private fun collectPassages(
+        index: PassageIndexRepository,
+        embedder: OnnxPassageEmbedder,
+        context: Context,
+        query: HybridSearch.Query,
+        limits: HybridSearch.Limits,
+    ): List<HybridHit> {
+        val keyword = runCatching {
+            index.keywordCandidates(query.terms, query.phrases, limits.keywordCandidates)
+        }.getOrDefault(emptyList())
+        val semantic = semanticCandidates(index, embedder, context, query, limits.semanticCandidates)
+        return HybridSearch.fuse(keyword, semantic, query, limits)
+    }
+
+    private fun semanticCandidates(
+        index: PassageIndexRepository,
+        embedder: OnnxPassageEmbedder,
+        context: Context,
+        query: HybridSearch.Query,
+        limit: Int,
+    ): List<LibraryPassage> {
+        if (limit <= 0 || !embedder.isInstalled()) return emptyList()
+        val mode = ResourcePolicy.decide(AIResourceManager.snapshot(context))
+        if (!ResourcePolicy.indexingAllowed(mode)) return emptyList()
+        val vector = embedder.embedQuery(query.text) ?: return emptyList()
+        return runCatching { index.semanticPassages(vector, limit) }.getOrDefault(emptyList())
+    }
+
+    private fun toRagHit(
+        hit: HybridHit,
+        documentIds: Map<String, String>,
+        archivePaths: Map<String, String>,
+    ): RagHit {
+        val passage = hit.passage
+        val citation = HybridSearch.citation(passage)
+        val semantic = (hit.fromSemantic && !hit.fromKeyword) || hit.context
+        val text = passage.text.trim().take(1400)
+        return if (citation != null) {
+            val archiveId = ZimArticlePlan.archiveIdOf(passage.relativePath)
+            val archivePath = archiveId?.let { archivePaths[it] }?.takeIf { it.isNotBlank() }
+            val archiveName = archivePath?.let { fileNameOf(it) }?.takeIf { it.isNotBlank() }
+            val locator = listOfNotNull(citation.url, citation.sectionTitle).joinToString(" · ")
+            val section = citation.sectionTitle?.takeIf { it.isNotBlank() }
+            RagHit(
+                source = if (archiveName != null) "$archiveName · ${citation.title}" else citation.title,
+                locator = locator.ifBlank { citation.url },
+                text = text,
+                score = hit.score,
+                linkKind = SourceLinkKind.ZIM_ARTICLE,
+                linkTarget = if (archivePath != null) "$archivePath|${citation.url}" else passage.relativePath,
+                semantic = semantic,
+                fileName = archiveName ?: passage.fileName,
+                sourceId = archiveId,
+                articleId = citation.url,
+                chapter = chapterOf(section),
+                heading = section,
+                zimUrl = citation.url,
+            )
+        } else {
+            val section = passage.sectionTitle?.trim()?.takeIf { it.isNotEmpty() }
             val locator = PassageText.locator(passage.sectionTitle, passage.pageNumber)
                 .ifBlank { passage.fileName }
             RagHit(
                 source = passage.fileName,
                 locator = locator,
-                text = passage.text.trim().take(1400),
-                score = terms.count { term ->
-                    PassageText.accepts("${passage.fileName} ${passage.sectionTitle.orEmpty()} ${passage.text}", term)
-                }.toDouble(),
+                text = text,
+                score = hit.score,
                 linkKind = SourceLinkKind.DOCUMENT,
                 linkTarget = passage.relativePath,
+                semantic = semantic,
+                fileName = passage.fileName,
+                sourceId = documentIds[passage.relativePath],
+                articleId = passage.passageId.toString(),
+                pageNumber = passage.pageNumber?.takeIf { it > 0 },
+                chapter = chapterOf(section),
+                heading = section,
             )
         }
+    }
+
+    private fun fileNameOf(path: String): String {
+        val slashPath = path.replace('\\', '/')
+        return slashPath.substringAfterLast('/').ifBlank { path.trim() }
     }
 
     private fun documentHits(
@@ -786,12 +927,18 @@ object RagRetriever {
             if (count >= maxPerSource) continue
             perSource[chunk.source] = count + 1
             results += RagHit(
-                chunk.source,
-                chunk.locator,
-                chunk.text.trim().take(1400),
-                score,
+                source = chunk.source,
+                locator = chunk.locator,
+                text = chunk.text.trim().take(1400),
+                score = score,
                 linkKind = if (chunk.linkTarget != null) SourceLinkKind.DOCUMENT else null,
                 linkTarget = chunk.linkTarget,
+                fileName = chunk.source.takeIf { it.isNotBlank() },
+                sourceId = chunk.linkTarget?.takeIf { it.isNotBlank() },
+                pageNumber = parsedPage(chunk.locator, chunk.source),
+                heading = chunk.locator.takeIf { locator ->
+                    locator.isNotBlank() && !locator.equals(chunk.source, ignoreCase = true)
+                },
             )
         }
         return results
@@ -828,14 +975,22 @@ object RagRetriever {
             (titlePassages + passages)
                 .distinctBy { it.articlePath }
                 .mapIndexed { index, passage ->
+                    val archivePath = relativePathOf(libraryDir, passage.archiveFile)
+                    val article = passage.articlePath
+                    val heading = passage.source.substringAfter(" · ", "").trim().ifBlank { null }
                     RagHit(
-                        passage.source,
-                        passage.source,
-                        passage.text.take(1200),
-                        80.0 - index * 10.0,
+                        source = passage.source,
+                        locator = passage.source,
+                        text = passage.text.take(1200),
+                        score = 80.0 - index * 10.0,
                         linkKind = SourceLinkKind.ZIM_ARTICLE,
-                        linkTarget = "${relativePathOf(libraryDir, passage.archiveFile)}|${passage.articlePath}",
+                        linkTarget = "$archivePath|$article",
                         imagePath = passage.imageFiles.firstOrNull()?.absolutePath,
+                        fileName = passage.archiveFile.name,
+                        sourceId = archivePath,
+                        articleId = article,
+                        heading = heading,
+                        zimUrl = article,
                     )
                 }
         }.getOrDefault(emptyList())
@@ -870,14 +1025,22 @@ object RagRetriever {
                         while (cursor.moveToNext()) {
                             val bookId = cursor.getInt(0)
                             val book = bookNames[bookId] ?: "Book $bookId"
-                            val locator = "$book ${cursor.getInt(1)}:${cursor.getInt(2)} (KJV)"
+                            val chapter = cursor.getInt(1)
+                            val verse = cursor.getInt(2)
+                            val locator = "$book $chapter:$verse (KJV)"
+                            val target = "KJV:$bookId:$chapter:$verse"
                             hits += RagHit(
-                                "Bible (KJV)",
-                                locator,
-                                cursor.getString(3).take(500),
-                                55.0 - rank * 5.0,
+                                source = "Bible (KJV)",
+                                locator = locator,
+                                text = cursor.getString(3).take(500),
+                                score = 55.0 - rank * 5.0,
                                 linkKind = SourceLinkKind.BIBLE,
-                                linkTarget = "KJV:$bookId:${cursor.getInt(1)}:${cursor.getInt(2)}",
+                                linkTarget = target,
+                                fileName = "Bible (KJV)",
+                                sourceId = "KJV",
+                                articleId = target,
+                                chapter = "Chapter $chapter",
+                                heading = locator,
                             )
                             rank += 1
                         }
@@ -941,13 +1104,19 @@ object RagRetriever {
                         append(verseText)
                         if (note.isNotBlank()) append("\nYour note: ").append(note)
                     }
+                    val target = "$translation:$bookId:$chapter:$verse"
                     hits += RagHit(
-                        "Bible (KJV)",
-                        locator,
-                        combined.take(700),
-                        40.0 + matched * 3.0,
+                        source = "Bible (KJV)",
+                        locator = locator,
+                        text = combined.take(700),
+                        score = 40.0 + matched * 3.0,
                         linkKind = SourceLinkKind.BIBLE,
-                        linkTarget = "$translation:$bookId:$chapter:$verse",
+                        linkTarget = target,
+                        fileName = "Bible (KJV)",
+                        sourceId = translation,
+                        articleId = target,
+                        chapter = "Chapter $chapter",
+                        heading = locator,
                     )
                 }
             }

@@ -166,24 +166,6 @@ class LocalAiManager(context: Context) {
         openEngineIfPresent()
     }
 
-    /**
-     * Unloads the active conversation and engine so an installed model file can be deleted safely,
-     * runs [action] on the LiteRT worker, and refreshes status (loading any remaining model if present).
-     */
-    fun unloadAndRun(action: () -> Unit) {
-        if (disposed.get()) return
-        worker().execute {
-            if (disposed.get()) return@execute
-            if (phase == Phase.Generating) return@execute
-            closeConversationOnce()
-            closeEngineOnce()
-            phase = Phase.Idle
-            errorMessage = null
-            action()
-            invalidateModelFileCache()
-            openEngineIfPresent()
-        }
-    }
 
     fun generateResponseStream(prompt: String): Flow<AiResponseEvent> = callbackFlow {
         if (disposed.get()) {
@@ -379,25 +361,6 @@ class LocalAiManager(context: Context) {
         worker.execute { requestCancel(activeGeneration) }
     }
 
-    /**
-     * Leaves AI Chat. Cancels an in-flight generation, then closes the conversation and engine
-     * once the generation has stopped. An engine whose initialize() failed is not closed.
-     */
-    fun dispose() {
-        if (!disposed.compareAndSet(false, true)) return
-        val worker = synchronized(executorLock) { executor } ?: return
-        worker.execute {
-            if (phase == Phase.Generating) {
-                requestCancel(activeGeneration)
-                return@execute
-            }
-            closeConversationOnce()
-            closeEngineOnce()
-            phase = Phase.Closed
-            publish()
-            shutdownWorker()
-        }
-    }
 
     /**
      * Frees the engine when the system reports memory pressure, without
@@ -417,8 +380,8 @@ class LocalAiManager(context: Context) {
 
     private val identifyUseCase: IdentifyUseCase by lazy { IdentifyUseCase(appContext) }
 
-    fun identifyPhoto(path: String): Flow<IdentifyResult> = flow {
-        emit(identifyUseCase.identifyPhoto(path))
+    fun identifyPhoto(path: String, description: String? = null): Flow<IdentifyResult> = flow {
+        emit(identifyUseCase.identifyPhoto(path, description))
     }.flowOn(Dispatchers.IO)
 
     /** Looks up a typed description in the offline library. Does not start the chat model. */

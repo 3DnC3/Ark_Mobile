@@ -117,7 +117,6 @@ class TiltSensor(ctx: Context) : SensorEventListener {
 
 val FLAT_AXES: (Tilt) -> List<Float> = { listOf(it.pitch, it.roll) }
 val PLUMB_AXIS: (Tilt) -> List<Float> = { listOf(it.plumb) }
-val PITCH_AXIS: (Tilt) -> List<Float> = { listOf(it.pitch) }
 
 fun f(v: Float, d: Int = 1) = "%.${d}f°".format(v)
 

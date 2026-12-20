@@ -3,11 +3,17 @@ package com.example.arkmobile.importing
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.library.DocumentIndexRepository
+import com.example.arkmobile.library.DocumentIndexer
+import com.example.arkmobile.library.IndexCoordinator
+import com.example.arkmobile.library.LibraryAnalysisRepository
 import com.example.arkmobile.library.LibraryAnalysisService
+import com.example.arkmobile.library.LibraryFileAccess
 import com.example.arkmobile.library.LibraryFileIndex
+import com.example.arkmobile.library.LibraryIndexUpkeep
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.library.ZimArchive
 import com.example.arkmobile.document.DocumentContent
@@ -15,6 +21,10 @@ import com.example.arkmobile.document.DocumentExtractionManager
 import com.example.arkmobile.document.FileType
 import com.example.arkmobile.document.FileTypeDetector
 import com.example.arkmobile.document.SectionSink
+import com.example.arkmobile.library.PassageText
+import com.example.arkmobile.pack.OnnxPassageEmbedder
+import com.example.arkmobile.pack.PackImporter
+import com.example.arkmobile.pack.PackSearcher
 import com.example.arkmobile.map.MapFileType
 import com.example.arkmobile.map.OfflineMapManager
 import kotlinx.coroutines.CancellationException
@@ -33,11 +43,17 @@ import kotlin.coroutines.coroutineContext
  * Imports many content:// or file:// URIs. Each file is copied in 8 KB chunks, then read by
  * the document or map subsystem. One failure does not stop the rest of the batch.
  */
-class FileImportManager(context: Context) {
+class FileImportManager(
+    context: Context,
+    private val libraryOverride: File? = null,
+) {
 
     private val appContext = context.applicationContext
     private val storage = LibraryStorageManager(appContext)
+    private val libraryRoot: File
+        get() = libraryOverride ?: storage.libraryDir
     private val names = FileTypeDetector(appContext)
+    private val packExtensions = setOf("pdf", "txt", "md", "markdown", "epub")
     private val documents = DocumentExtractionManager(appContext)
     private val maps = OfflineMapManager(appContext)
 
@@ -51,10 +67,10 @@ class FileImportManager(context: Context) {
         var repository: DocumentIndexRepository? = null
         var collector: kotlinx.coroutines.Job? = null
         try {
-            val batchRepository = DocumentIndexRepository(appContext, storage.libraryDir)
+            val batchRepository = DocumentIndexRepository(appContext, libraryRoot)
             repository = batchRepository
             ImportCategorization.installAndroidLog()
-            ImportCategorization.recoverPending(storage.libraryDir, RepositoryCategoryIndex(batchRepository))
+            ImportCategorization.recoverPending(libraryRoot, RepositoryCategoryIndex(batchRepository))
             collector = launch(Dispatchers.Main.immediate) {
                 for (job in updates) onUpdate(job)
             }
@@ -91,7 +107,7 @@ class FileImportManager(context: Context) {
                     "Unable to open this file. The content provider returned no data.",
                 )
             coroutineContext.ensureActive()
-            when (val sniff = ImportSniffer.classify(displayName, header)) {
+            val job = when (val sniff = ImportSniffer.classify(displayName, header)) {
                 else -> when (sniff.disposition) {
                     ImportDisposition.DOCUMENT ->
                         importDocument(index, uri, displayName, info.sizeBytes, sniff, repository, report)
@@ -102,6 +118,16 @@ class FileImportManager(context: Context) {
                         failed(index, displayName, sniff.message)
                 }
             }
+            if (job.status == ImportStatus.SUCCESS && !job.outputPath.isNullOrBlank()) {
+                try {
+                    IndexCoordinator.scheduleIfNeeded(appContext, libraryRoot, File(job.outputPath))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The import already succeeded. A missed schedule is retried by the startup scan.
+                }
+            }
+            job
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -120,7 +146,7 @@ class FileImportManager(context: Context) {
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
         val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
-        val directory = ImportPlacement.directory(storage.libraryDir, activeCategory, extension)
+        val directory = ImportPlacement.directory(libraryRoot, activeCategory, extension)
             ?: return failed(index, safeName, "This file type cannot be stored.")
         if (skipDuplicates() && File(directory, safeName).isFile) {
             return skipped(index, safeName)
@@ -137,7 +163,7 @@ class FileImportManager(context: Context) {
         var failureMessage: String? = null
         try {
             val staleIndexError = LibraryFileIndex.recoverStaleDocument(
-                storage.libraryDir,
+                libraryRoot,
                 dest,
                 repository,
             )
@@ -157,10 +183,34 @@ class FileImportManager(context: Context) {
             if (copied <= 0L) {
                 return failed(index, safeName, "$safeName is empty.")
             }
+            val sourceHash = runCatching { LibraryIndexUpkeep.contentKey(dest) }.getOrNull()
+            if (sourceHash != null && skipDuplicates()) {
+                val relative = runCatching {
+                    LibraryFileAccess.relativePath(libraryRoot, dest)
+                }.getOrNull()
+                if (relative != null) {
+                    val match = LibraryIndexUpkeep.duplicatePath(
+                        sourceHash,
+                        repository.hashedCopies(),
+                        relative,
+                    )
+                    if (match != null) {
+                        if (dest.delete()) ownsDestination = false
+                        return skipped(index, safeName)
+                    }
+                }
+            }
 
             val indexedDocument = repository.registerDocument(dest, sniff.fileType?.mimeType)
+            if (sourceHash != null) {
+                repository.recordSourceHash(indexedDocument.documentId, sourceHash)
+            }
             registeredDocumentId = indexedDocument.documentId
-            finalSidecar = storage.extractedSidecarFile(indexedDocument.documentId)
+            finalSidecar = if (libraryOverride != null) {
+                DocumentSidecarPaths.sidecarFile(libraryOverride, indexedDocument.documentId)
+            } else {
+                storage.extractedSidecarFile(indexedDocument.documentId)
+            }
             temporarySidecar = File(
                 finalSidecar.parentFile,
                 "${indexedDocument.documentId}.txt.partial",
@@ -213,11 +263,11 @@ class FileImportManager(context: Context) {
             keepFile = true
             val filing = try {
                 ImportCategorization.categorizeImported(
-                    library = storage.libraryDir,
+                    library = libraryRoot,
                     documentId = indexedDocument.documentId,
                     source = dest,
                     extension = indexedDocument.extension,
-                    fullText = content.fullText,
+                    fullText = LibraryAnalysisService.sampleSidecar(published),
                     explicitCategory = activeCategory,
                     index = RepositoryCategoryIndex(repository),
                 )
@@ -229,18 +279,48 @@ class FileImportManager(context: Context) {
             } else {
                 null
             }
+            val packNote = manualSearchNote(
+                extension = extension,
+                documentId = indexedDocument.documentId,
+                title = content.metadata.title.ifBlank { filing.file.name },
+                file = filing.file,
+                sidecar = published,
+            )
             val filedSummary = buildString {
+                if (packNote.isNotBlank()) {
+                    append(packNote)
+                    append("\n\n")
+                }
                 append(summary)
                 if (categoryLabel != null) append(" · ").append(categoryLabel)
                 if (!filing.filed && !filing.note.isNullOrBlank()) append(" · ").append(filing.note)
             }
             LibraryAnalysisService.analyzeFile(
                 context = appContext,
-                libraryDir = storage.libraryDir,
+                libraryDir = libraryRoot,
                 file = filing.file,
                 fileIntoCategory = false,
-                knownText = content.fullText,
+                sidecar = published,
             )
+            val passagesIndexed = try {
+                DocumentIndexer.indexReadyPassages(appContext, libraryRoot, filing.file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (passagesIndexed) {
+                val relative = runCatching {
+                    LibraryFileAccess.relativePath(libraryRoot, filing.file)
+                }.getOrNull()
+                if (relative != null) {
+                    runCatching {
+                        LibraryAnalysisRepository(appContext, libraryRoot).use { analysis ->
+                            analysis.markPassagesIndexed(relative)
+                        }
+                    }
+                }
+            }
             return success(
                 index = index,
                 name = filing.file.name,
@@ -327,7 +407,7 @@ class FileImportManager(context: Context) {
         folderId: String,
         report: (ImportJob) -> Unit,
     ): ImportJob {
-        val directory = ImportPlacement.directory(storage.libraryDir, folderId, extension)
+        val directory = ImportPlacement.directory(libraryRoot, folderId, extension)
             ?: return failed(index, safeName, "This file type cannot be stored.")
         if (skipDuplicates() && File(directory, safeName).isFile) {
             return skipped(index, safeName)
@@ -402,7 +482,7 @@ class FileImportManager(context: Context) {
             job.outputPath?.let { path ->
                 LibraryAnalysisService.analyzeFile(
                     context = appContext,
-                    libraryDir = storage.libraryDir,
+                    libraryDir = libraryRoot,
                     file = File(path),
                     fileIntoCategory = false,
                 )
@@ -420,7 +500,7 @@ class FileImportManager(context: Context) {
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
         val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
-        val directory = ImportPlacement.directory(storage.libraryDir, activeCategory, extension)
+        val directory = ImportPlacement.directory(libraryRoot, activeCategory, extension)
             ?: return failed(index, safeName, "This file type cannot be stored.")
         if (skipDuplicates() && File(directory, safeName).isFile) {
             return skipped(index, safeName)
@@ -435,7 +515,7 @@ class FileImportManager(context: Context) {
             ?: return failed(index, metadata.fileName, "The map was copied but its local path is missing.")
         LibraryAnalysisService.analyzeFile(
             context = appContext,
-            libraryDir = storage.libraryDir,
+            libraryDir = libraryRoot,
             file = File(path),
             fileIntoCategory = activeCategory.isEmpty() || activeCategory == LibraryPaths.AUTO_CATEGORY,
         )
@@ -473,6 +553,44 @@ class FileImportManager(context: Context) {
                 }
             }
         } ?: 0L
+    }
+
+    private fun manualSearchNote(
+        extension: String,
+        documentId: String,
+        title: String,
+        file: File,
+        sidecar: File,
+    ): String {
+        if (libraryOverride != null) return ""
+        if (extension.lowercase() !in packExtensions) return ""
+        return try {
+            val extracted = if (extension.equals("epub", ignoreCase = true)) {
+                PackImporter.epubText(file) ?: readLimited(sidecar)
+            } else {
+                readLimited(sidecar)
+            }
+            PackImporter.index(
+                packFile = PackSearcher.userPackFile(appContext),
+                embedder = OnnxPassageEmbedder(appContext),
+                documentId = documentId,
+                title = title,
+                sourceName = file.name,
+                source = file.absolutePath,
+                extracted = extracted,
+            ).message
+        } catch (e: Exception) {
+            "Not added to manual search. ${e.message ?: "The pack could not be written."}"
+        }
+    }
+
+    private fun readLimited(file: File): String {
+        if (!file.isFile) return ""
+        file.bufferedReader(Charsets.UTF_8).use { reader ->
+            val buffer = CharArray(PassageText.MAX_READ_CHARS)
+            val count = reader.read(buffer)
+            return if (count <= 0) "" else String(buffer, 0, count)
+        }
     }
 
     private fun documentSummary(content: DocumentContent): String {

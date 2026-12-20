@@ -2,6 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.ContentValues
 import android.content.Context
+import com.example.arkmobile.sqlite.SearchDb
 import java.io.Closeable
 import java.io.File
 import kotlin.math.min
@@ -22,6 +23,10 @@ data class StoredAnalysis(
     val searchTerms: List<String> = emptyList(),
     val sourceSizeBytes: Long = 0L,
     val sourceModifiedMs: Long = 0L,
+    /** True when this row was built from the extracted sidecar, not a short preview. */
+    val fullAnalysisDone: Boolean = false,
+    /** True when passage rows for this path were written successfully. */
+    val passagesIndexed: Boolean = false,
 )
 
 data class ScoredAnalysisFile(
@@ -57,12 +62,14 @@ internal class LibraryAnalysisRepository(
         profile: LibraryContentProfile,
         sourceSizeBytes: Long = 0L,
         sourceModifiedMs: Long = 0L,
+        fullAnalysisDone: Boolean = false,
     ): StoredAnalysis {
         val path = DocumentIndexRules.normalizeRelativePath(relativePath)
         val analyzedAt = System.currentTimeMillis()
         val existing = find(path)
         val interactionCount = existing?.interactionCount ?: 0
         val lastRetrievedAt = existing?.lastRetrievedAtMs ?: 0L
+        val passagesIndexed = existing?.passagesIndexed ?: false
 
         val values = ContentValues().apply {
             put(DocumentIndexDatabase.COL_ANALYSIS_PATH, path)
@@ -88,12 +95,14 @@ internal class LibraryAnalysisRepository(
             )
             put(DocumentIndexDatabase.COL_ANALYSIS_SOURCE_SIZE, sourceSizeBytes)
             put(DocumentIndexDatabase.COL_ANALYSIS_SOURCE_MODIFIED, sourceModifiedMs)
+            put(DocumentIndexDatabase.COL_ANALYSIS_FULL, if (fullAnalysisDone) 1 else 0)
+            put(DocumentIndexDatabase.COL_ANALYSIS_PASSAGES, if (passagesIndexed) 1 else 0)
         }
         dbHelper.writableDatabase.insertWithOnConflict(
             DocumentIndexDatabase.TABLE_FILE_ANALYSIS,
             null,
             values,
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
+            SearchDb.CONFLICT_REPLACE,
         )
         return StoredAnalysis(
             relativePath = path,
@@ -110,6 +119,8 @@ internal class LibraryAnalysisRepository(
             searchTerms = profile.searchTerms,
             sourceSizeBytes = sourceSizeBytes,
             sourceModifiedMs = sourceModifiedMs,
+            fullAnalysisDone = fullAnalysisDone,
+            passagesIndexed = passagesIndexed,
         )
     }
 
@@ -120,11 +131,30 @@ internal class LibraryAnalysisRepository(
             .getOrNull() ?: return false
         val values = ContentValues().apply {
             put(DocumentIndexDatabase.COL_ANALYSIS_SEARCH_TERMS, "")
+            put(DocumentIndexDatabase.COL_ANALYSIS_FULL, 0)
+            put(DocumentIndexDatabase.COL_ANALYSIS_PASSAGES, 0)
         }
         return dbHelper.writableDatabase.update(
             DocumentIndexDatabase.TABLE_FILE_ANALYSIS,
             values,
             "${DocumentIndexDatabase.COL_ANALYSIS_PATH} = ?",
+            arrayOf(path),
+        ) > 0
+    }
+
+    /** Records that passage rows for this path were written. A missing row is left for the next scan. */
+    @Synchronized
+    fun markPassagesIndexed(relativePath: String): Boolean {
+        val path = runCatching { DocumentIndexRules.normalizeRelativePath(relativePath) }
+            .getOrNull() ?: return false
+        val values = ContentValues().apply {
+            put(DocumentIndexDatabase.COL_ANALYSIS_PASSAGES, 1)
+        }
+        return dbHelper.writableDatabase.update(
+            DocumentIndexDatabase.TABLE_FILE_ANALYSIS,
+            values,
+            "${DocumentIndexDatabase.COL_ANALYSIS_PATH} = ? AND " +
+                "${DocumentIndexDatabase.COL_ANALYSIS_PASSAGES} = 0",
             arrayOf(path),
         ) > 0
     }
@@ -310,7 +340,15 @@ internal class LibraryAnalysisRepository(
             searchTerms = searchTermsColumn(cursor),
             sourceSizeBytes = longColumn(cursor, DocumentIndexDatabase.COL_ANALYSIS_SOURCE_SIZE),
             sourceModifiedMs = longColumn(cursor, DocumentIndexDatabase.COL_ANALYSIS_SOURCE_MODIFIED),
+            fullAnalysisDone = flagColumn(cursor, DocumentIndexDatabase.COL_ANALYSIS_FULL),
+            passagesIndexed = flagColumn(cursor, DocumentIndexDatabase.COL_ANALYSIS_PASSAGES),
         )
+    }
+
+    private fun flagColumn(cursor: android.database.Cursor, column: String): Boolean {
+        val index = cursor.getColumnIndex(column)
+        if (index < 0 || cursor.isNull(index)) return false
+        return cursor.getInt(index) != 0
     }
 
     private fun longColumn(cursor: android.database.Cursor, column: String): Long {

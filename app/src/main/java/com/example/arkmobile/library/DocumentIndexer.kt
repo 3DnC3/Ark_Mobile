@@ -2,7 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.Context
 import android.net.Uri
-import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.document.DocumentExtractionManager
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +41,11 @@ object DocumentIndexer {
         return DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
             // Standalone call (reader open, download): recover work left
             // EXTRACTING by a process that died before finishing.
-            runCatching { repository.resetInterruptedExtractions() }
+            PassageIndexRepository(context.applicationContext, libraryDir).use { passages ->
+                runCatching {
+                    LibraryIndexRecovery.recover(libraryDir, repository, passages)
+                }
+            }
             ensureIndexed(repository, context, libraryDir, file, deferrable)
         }
     }
@@ -68,22 +72,63 @@ object DocumentIndexer {
             val relativePath = runCatching {
                 LibraryFileAccess.relativePath(libraryDir, file)
             }.getOrNull() ?: return@withContext false
-            val storage = LibraryStorageManager(context.applicationContext)
             val existing = runCatching { repository.findByPath(relativePath) }.getOrNull()
+            val priorExtractedSize = existing?.extractedSizeBytes ?: 0L
+            val hadPrevious = if (existing == null) {
+                false
+            } else {
+                val priorSidecar = DocumentSidecarPaths.sidecarFile(libraryDir, existing.documentId)
+                KnowledgeInventory.previousIndexIntact(
+                    priorExtractedSize,
+                    if (priorSidecar.isFile) priorSidecar.length() else -1L,
+                )
+            }
             if (existing != null && existing.extractionStatus == DocumentExtractionStatus.READY) {
-                val sidecar = storage.extractedSidecarFile(existing.documentId)
+                val sidecar = DocumentSidecarPaths.sidecarFile(libraryDir, existing.documentId)
                 val sidecarReady = sidecar.isFile &&
                     sidecar.length() == existing.extractedSizeBytes &&
                     sidecar.length() > 0L
                 val fileChanged = file.length() != existing.sizeBytes ||
                     file.lastModified() != existing.lastModifiedMs
-                if (sidecarReady && !fileChanged) return@withContext true
+                if (sidecarReady && !fileChanged) {
+                    if (existing.contentSha256.isNullOrBlank()) {
+                        rememberSourceHash(repository, existing.documentId, file)
+                    }
+                    if (!indexPassages) return@withContext true
+                    val passagesCurrent = PassageIndexRepository(
+                        context.applicationContext,
+                        libraryDir,
+                    ).use { passages ->
+                        passages.isCurrent(relativePath, file.length(), file.lastModified())
+                    }
+                    val passageComplete = existing.indexComplete &&
+                        existing.passageIndexVersion == KnowledgeInventory.PASSAGE_INDEX_VERSION
+                    val capped = !existing.indexComplete &&
+                        existing.indexNote == PassageText.PASSAGE_CAP_NOTE
+                    if (passagesCurrent && (passageComplete || capped)) {
+                        return@withContext true
+                    }
+                    val written = PassageIndexer.writeSidecar(
+                        context.applicationContext,
+                        libraryDir,
+                        relativePath,
+                        existing.displayName,
+                        sidecar,
+                        existing.sizeBytes,
+                        existing.lastModifiedMs,
+                    )
+                    if (!written.written) {
+                        repository.recordAttemptError(existing.documentId, written.note)
+                        return@withContext false
+                    }
+                    rememberIndexResult(repository, existing.documentId, written)
+                    return@withContext true
+                }
                 if (fileChanged && !repository.markChanged(existing.documentId)) {
                     return@withContext false
                 }
                 if (fileChanged) {
-                    sidecar.delete()
-                    File(sidecar.parentFile, existing.documentId + ".txt.partial").delete()
+                    SidecarCheckpoint.discardUncommitted(libraryDir, existing.documentId)
                     runCatching {
                         LibraryAnalysisRepository(context.applicationContext, libraryDir).use { analysis ->
                             analysis.invalidate(relativePath)
@@ -97,7 +142,7 @@ object DocumentIndexer {
                 return@withContext runCatching { repository.findById(document.documentId) }
                     .getOrNull()?.extractionStatus == DocumentExtractionStatus.READY
             }
-            val finalSidecar = storage.extractedSidecarFile(document.documentId)
+            val finalSidecar = DocumentSidecarPaths.sidecarFile(libraryDir, document.documentId)
             finalSidecar.parentFile?.mkdirs()
             val tempSidecar = File(finalSidecar.parentFile, document.documentId + ".txt.partial")
             tempSidecar.delete()
@@ -119,40 +164,197 @@ object DocumentIndexer {
                     tempSidecar.delete()
                     return@withContext false
                 }
-                if (finalSidecar.exists()) finalSidecar.delete()
-                val moved = tempSidecar.renameTo(finalSidecar) || run {
-                    tempSidecar.copyTo(finalSidecar, overwrite = true)
+                val published = SidecarCheckpoint.publish(tempSidecar, finalSidecar)
+                if (!published) {
+                    repository.markExtractionFailed(
+                        document.documentId,
+                        "Could not publish extracted text.",
+                    )
                     tempSidecar.delete()
-                    true
-                }
-                if (!moved) {
-                    repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
                     return@withContext false
                 }
-                val ready = repository.markExtractionReady(document.documentId, finalSidecar.length())
-                if (!ready) {
-                    repository.markExtractionFailed(document.documentId, "Could not publish extracted text.")
-                } else if (file.length() == observedSize && file.lastModified() == observedModified) {
-                    repository.updateFileStamp(document.documentId, observedSize, observedModified)
-                    if (indexPassages) {
-                        PassageIndexer.writeSidecar(
-                            context.applicationContext,
-                            libraryDir,
-                            relativePath,
-                            file.name,
-                            finalSidecar,
+                if (indexPassages) {
+                    val written = PassageIndexer.writeSidecar(
+                        context.applicationContext,
+                        libraryDir,
+                        relativePath,
+                        file.name,
+                        finalSidecar,
+                        observedSize,
+                        observedModified,
+                    )
+                    if (!written.written) {
+                        if (hadPrevious) {
+                            SidecarCheckpoint.restoreBackup(
+                                libraryDir,
+                                document.documentId,
+                                priorExtractedSize,
+                            )
+                            repository.markExtractionFailed(
+                                document.documentId,
+                                written.note ?: "Passage write failed.",
+                            )
+                            return@withContext false
+                        }
+                        val textReady = repository.markExtractionReady(
+                            document.documentId,
+                            finalSidecar.length(),
+                        )
+                        if (!textReady) {
+                            repository.markExtractionFailed(
+                                document.documentId,
+                                written.note ?: "Passage write failed.",
+                            )
+                            return@withContext false
+                        }
+                        if (file.length() == observedSize && file.lastModified() == observedModified) {
+                            repository.updateFileStamp(
+                                document.documentId,
+                                observedSize,
+                                observedModified,
+                            )
+                            rememberSourceHash(repository, document.documentId, file)
+                        }
+                        repository.recordAttemptError(document.documentId, written.note)
+                        SidecarCheckpoint.discardBackup(libraryDir, document.documentId)
+                        return@withContext false
+                    }
+                    val passagesReady = repository.markExtractionReady(
+                        document.documentId,
+                        finalSidecar.length(),
+                    )
+                    if (!passagesReady) {
+                        repository.markExtractionFailed(
+                            document.documentId,
+                            "Could not publish extracted text.",
+                        )
+                        return@withContext false
+                    }
+                    if (file.length() == observedSize && file.lastModified() == observedModified) {
+                        repository.updateFileStamp(
+                            document.documentId,
                             observedSize,
                             observedModified,
                         )
+                        rememberSourceHash(repository, document.documentId, file)
+                        rememberIndexResult(repository, document.documentId, written)
                     }
+                    SidecarCheckpoint.discardBackup(libraryDir, document.documentId)
+                    return@withContext true
                 }
+                val ready = repository.markExtractionReady(document.documentId, finalSidecar.length())
+                if (!ready) {
+                    if (hadPrevious) {
+                        SidecarCheckpoint.restoreBackup(
+                            libraryDir,
+                            document.documentId,
+                            priorExtractedSize,
+                        )
+                    }
+                    repository.markExtractionFailed(
+                        document.documentId,
+                        "Could not publish extracted text.",
+                    )
+                    return@withContext false
+                }
+                if (file.length() == observedSize && file.lastModified() == observedModified) {
+                    val stampChanged = existing == null ||
+                        existing.sizeBytes != observedSize ||
+                        existing.lastModifiedMs != observedModified
+                    repository.updateFileStamp(
+                        document.documentId,
+                        observedSize,
+                        observedModified,
+                        resetCompleteness = stampChanged && hadPrevious,
+                    )
+                    rememberSourceHash(repository, document.documentId, file)
+                }
+                SidecarCheckpoint.discardBackup(libraryDir, document.documentId)
                 ready
             } catch (e: Exception) {
-                runCatching {
-                    repository.markExtractionFailed(document.documentId, e.message)
+                val stillExtracting = runCatching {
+                    repository.findById(document.documentId)?.extractionStatus ==
+                        DocumentExtractionStatus.EXTRACTING
+                }.getOrDefault(false)
+                if (stillExtracting && hadPrevious) {
+                    SidecarCheckpoint.restoreBackup(
+                        libraryDir,
+                        document.documentId,
+                        priorExtractedSize,
+                    )
+                }
+                if (stillExtracting) {
+                    runCatching {
+                        repository.markExtractionFailed(document.documentId, e.message)
+                    }
                 }
                 tempSidecar.delete()
                 false
             }
         }
+
+    /**
+     * Writes passages for a document that is already extracted. Does not extract
+     * again. Returns false when the sidecar is missing or the passage write fails.
+     */
+    internal suspend fun indexReadyPassages(
+        context: Context,
+        libraryDir: File,
+        file: File,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!file.isFile) return@withContext false
+        if (!PassageText.isPassageSource(file.extension)) return@withContext true
+        val relativePath = runCatching {
+            LibraryFileAccess.relativePath(libraryDir, file)
+        }.getOrNull() ?: return@withContext false
+        DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
+            val row = runCatching { repository.findByPath(relativePath) }.getOrNull()
+                ?: return@use false
+            if (row.extractionStatus != DocumentExtractionStatus.READY) return@use false
+            val sidecar = runCatching {
+                DocumentSidecarPaths.sidecarFile(libraryDir, row.documentId)
+            }.getOrNull() ?: return@use false
+            val written = PassageIndexer.writeSidecar(
+                context.applicationContext,
+                libraryDir,
+                relativePath,
+                row.displayName,
+                sidecar,
+                row.sizeBytes,
+                row.lastModifiedMs,
+            )
+            if (!written.written) {
+                repository.recordAttemptError(row.documentId, written.note)
+                return@use false
+            }
+            if (row.contentSha256.isNullOrBlank()) {
+                rememberSourceHash(repository, row.documentId, file)
+            }
+            rememberIndexResult(repository, row.documentId, written)
+            true
+        }
+    }
+
+    private fun rememberSourceHash(
+        repository: DocumentIndexRepository,
+        documentId: String,
+        file: File,
+    ) {
+        val hash = runCatching { LibraryIndexUpkeep.contentKey(file) }.getOrNull() ?: return
+        runCatching { repository.recordSourceHash(documentId, hash) }
+    }
+
+    private fun rememberIndexResult(
+        repository: DocumentIndexRepository,
+        documentId: String,
+        written: PassageWriteResult,
+    ) {
+        runCatching {
+            repository.recordIndexResult(
+                documentId,
+                complete = written.written && written.complete,
+                note = written.note,
+            )
+        }
+    }
 }

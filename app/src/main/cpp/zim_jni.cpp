@@ -12,12 +12,17 @@
 #include <cctype>
 #include <cstdint>
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
 
+// A full article becomes one Java byte array. The cap stays so the reader
+// and chat cannot pull a multi-megabyte page into the heap beside a model.
+// Plant identification uses nativeReadPrefix for a bounded leading slice.
 constexpr std::uint64_t kMaxItemBytes = 4u * 1024u * 1024u;
+constexpr std::uint64_t kPrefixCap = 512u * 1024u;
 
 class JString {
  public:
@@ -196,6 +201,132 @@ std::string metadataText(const zim::Archive& archive) {
         }
     }
     return joined;
+}
+
+// Path-order article filter. Keep this aligned with ZimArticlePlan.acceptsArticlePath.
+// Archive::findByPath(string) is a prefix range, so resume uses getEntryByPath(index).
+bool acceptsArticlePath(const std::string& path) {
+    if (path.empty() || path.find('\0') != std::string::npos || path.find('\\') != std::string::npos) {
+        return false;
+    }
+    const std::size_t cut = path.find_first_of("?#");
+    const std::string bare = cut == std::string::npos ? path : path.substr(0, cut);
+    if (bare.empty()) return false;
+    std::string head;
+    std::string last;
+    bool skippedEmpty = false;
+    std::size_t start = 0;
+    int segmentCount = 0;
+    while (start <= bare.size()) {
+        const std::size_t slash = bare.find('/', start);
+        const std::string segment = bare.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+        const bool terminal = slash == std::string::npos;
+        if (segment.empty()) {
+            if (!terminal) skippedEmpty = true;
+        } else {
+            if (segment == "." || segment == "..") return false;
+            if (segmentCount == 0) head = segment;
+            last = segment;
+            segmentCount += 1;
+        }
+        if (terminal) break;
+        start = slash + 1;
+    }
+    if (skippedEmpty || head.empty() || last.empty()) return false;
+    if (head.size() == 1) {
+        const char ns = head[0];
+        if (ns == 'M' || ns == 'X' || ns == 'W' || ns == 'I' || ns == 'U' || ns == 'V' || ns == '-') {
+            return false;
+        }
+    }
+    std::string root = head;
+    for (char& ch : root) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (root == "meta" || root == "skin") return false;
+    const std::size_t dot = last.rfind('.');
+    if (dot != std::string::npos && dot + 1 < last.size()) {
+        std::string ext = last.substr(dot + 1);
+        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        static const char* blocked[] = {
+            "css", "js", "mjs", "png", "jpg", "jpeg", "gif", "webp", "svg", "ico",
+            "bmp", "tif", "tiff", "woff", "woff2", "ttf", "otf", "eot",
+            "mp3", "ogg", "oga", "mp4", "webm", "wav", "flac", "pdf",
+            "bin", "zip", "gz", "wasm", nullptr,
+        };
+        for (int index = 0; blocked[index] != nullptr; ++index) {
+            if (ext == blocked[index]) return false;
+        }
+    }
+    return true;
+}
+
+bool takeArticle(const zim::Entry& entry, std::string& path) {
+    if (entry.isRedirect()) return false;
+    try {
+        const zim::Item item = entry.getItem(false);
+        if (!isArticleMime(item.getMimetype())) return false;
+        path = entry.getPath();
+        if (path.empty()) path = item.getPath();
+        return acceptsArticlePath(path);
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+std::string entryPathAt(const zim::Archive& archive, zim::entry_index_type index) {
+    return archive.getEntryByPath(index).getPath();
+}
+
+zim::entry_index_type firstPathAfter(
+    const zim::Archive& archive,
+    const std::string& after,
+    zim::entry_index_type count) {
+    if (after.empty() || count == 0) return 0;
+    zim::entry_index_type low = 0;
+    zim::entry_index_type high = count;
+    while (low < high) {
+        const zim::entry_index_type mid = low + (high - low) / 2;
+        std::string path;
+        try {
+            path = entryPathAt(archive, mid);
+        } catch (const std::exception&) {
+            low = mid + 1;
+            continue;
+        }
+        if (path <= after) low = mid + 1;
+        else high = mid;
+    }
+    bool ordered = true;
+    try {
+        if (low < count && entryPathAt(archive, low) <= after) ordered = false;
+        if (low > 0 && entryPathAt(archive, low - 1) > after) ordered = false;
+    } catch (const std::exception&) {
+        ordered = false;
+    }
+    if (!ordered) {
+        low = 0;
+        while (low < count) {
+            try {
+                if (entryPathAt(archive, low) > after) break;
+            } catch (const std::exception&) {
+            }
+            low += 1;
+        }
+    }
+    return low;
+}
+
+jobjectArray batchResult(JNIEnv* env, jobjectArray paths, bool reachedEnd) {
+    if (paths == nullptr) return nullptr;
+    jclass objectType = env->FindClass("java/lang/Object");
+    jobjectArray row = env->NewObjectArray(2, objectType, nullptr);
+    if (row == nullptr) return nullptr;
+    jclass booleanType = env->FindClass("java/lang/Boolean");
+    jmethodID valueOf = env->GetStaticMethodID(booleanType, "valueOf", "(Z)Ljava/lang/Boolean;");
+    jobject boxed = env->CallStaticObjectMethod(booleanType, valueOf, static_cast<jboolean>(reachedEnd));
+    if (boxed == nullptr) return nullptr;
+    env->SetObjectArrayElement(row, 0, paths);
+    env->SetObjectArrayElement(row, 1, boxed);
+    return row;
 }
 
 void searchSuggestions(const zim::Archive& archive, const std::string& query, int limit, std::vector<std::string>& hits) {
@@ -415,6 +546,81 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_Zim
     }
 }
 
+// Leading slice of one article. Does not change nativeGet, and never
+// allocates more than kPrefixCap on the Java heap.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeReadPrefix(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jstring path,
+    jint maxBytes) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) {
+        return nullptr;
+    }
+    JString text(env, path);
+    if (env->ExceptionCheck() || text.empty()) {
+        return nullptr;
+    }
+    const std::uint64_t requested = maxBytes < 1 ? 1 : static_cast<std::uint64_t>(maxBytes);
+    const std::uint64_t bounded = requested > kPrefixCap ? kPrefixCap : requested;
+    try {
+        zim::Entry entry = archive->getEntryByPath(text.str());
+        zim::Item item = entry.getItem(true);
+        const std::uint64_t size = item.getSize();
+        const std::uint64_t take = size < bounded ? size : bounded;
+        jbyteArray bytes = env->NewByteArray(0);
+        if (bytes == nullptr || env->ExceptionCheck()) {
+            return nullptr;
+        }
+        if (take > 0) {
+            const zim::Blob blob = item.getData(0, static_cast<zim::size_type>(take));
+            const std::uint64_t copied = blob.size() < take ? blob.size() : take;
+            if (copied > 0 && blob.data() != nullptr) {
+                env->DeleteLocalRef(bytes);
+                bytes = env->NewByteArray(static_cast<jsize>(copied));
+                if (bytes == nullptr || env->ExceptionCheck()) {
+                    return nullptr;
+                }
+                env->SetByteArrayRegion(
+                    bytes,
+                    0,
+                    static_cast<jsize>(copied),
+                    reinterpret_cast<const jbyte*>(blob.data()));
+            }
+        }
+        jclass objectType = env->FindClass("java/lang/Object");
+        jobjectArray row = env->NewObjectArray(5, objectType, nullptr);
+        if (row == nullptr) {
+            return nullptr;
+        }
+        jstring itemPath = toJString(env, item.getPath());
+        jstring title = toJString(env, item.getTitle());
+        jstring mime = toJString(env, item.getMimetype());
+        jclass booleanType = env->FindClass("java/lang/Boolean");
+        jmethodID valueOf = env->GetStaticMethodID(booleanType, "valueOf", "(Z)Ljava/lang/Boolean;");
+        jobject boxed = env->CallStaticObjectMethod(
+            booleanType, valueOf, static_cast<jboolean>(size > take));
+        if (itemPath == nullptr || title == nullptr || mime == nullptr || boxed == nullptr) {
+            return nullptr;
+        }
+        env->SetObjectArrayElement(row, 0, itemPath);
+        env->SetObjectArrayElement(row, 1, title);
+        env->SetObjectArrayElement(row, 2, mime);
+        env->SetObjectArrayElement(row, 3, bytes);
+        env->SetObjectArrayElement(row, 4, boxed);
+        return row;
+    } catch (const zim::EntryNotFound&) {
+        return nullptr;
+    } catch (const std::exception& error) {
+        throwIo(env, error.what());
+        return nullptr;
+    } catch (...) {
+        throwIo(env, "Could not read that ZIM entry.");
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeSearch(
     JNIEnv* env,
     jclass,
@@ -449,4 +655,102 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_Zim
     } catch (const std::exception&) {
         return nullptr;
     }
+}
+
+// Title-index prefix lookup. libzim walks a sorted title list by dichotomy,
+// so this does not scan the archive and does not use the full-text search cap.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeFindByTitle(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jstring prefix,
+    jint limit) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) {
+        return nullptr;
+    }
+    JString text(env, prefix);
+    if (env->ExceptionCheck() || text.empty()) {
+        return asStrings(env, {});
+    }
+    const int bounded = limit < 1 ? 1 : (limit > 16 ? 16 : limit);
+    std::vector<std::string> hits;
+    try {
+        auto range = archive->findByTitle(text.str());
+        for (const auto& entry : range) {
+            if (static_cast<int>(hits.size() / 3) >= bounded) {
+                break;
+            }
+            addHit(hits, bounded, entry.getPath(), entry.getTitle(), "");
+        }
+    } catch (const std::exception&) {
+        return asStrings(env, hits);
+    }
+    return asStrings(env, hits);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeArchiveUuid(
+    JNIEnv* env,
+    jclass,
+    jlong handle) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) return toJString(env, "");
+    try {
+        return toJString(env, static_cast<std::string>(archive->getUuid()));
+    } catch (const std::exception&) {
+        return toJString(env, "");
+    }
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeArchiveLanguage(
+    JNIEnv* env,
+    jclass,
+    jlong handle) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) return toJString(env, "");
+    try {
+        std::string value = archive->getMetadata("Language");
+        if (value.size() > 64 || value.find('\0') != std::string::npos) return toJString(env, "");
+        while (!value.empty() && (value.back() == ' ' || value.back() == '\n' || value.back() == '\r')) {
+            value.pop_back();
+        }
+        return toJString(env, value);
+    } catch (const std::exception&) {
+        return toJString(env, "");
+    }
+}
+
+// Path-ordered article slice. afterPath empty starts at the first entry.
+// reachedEnd is true only when the path index is exhausted.
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_example_arkmobile_library_ZimArchive_nativeArticleBatch(
+    JNIEnv* env,
+    jclass,
+    jlong handle,
+    jstring afterPath,
+    jint limit) {
+    zim::Archive* archive = archiveFrom(handle);
+    if (archive == nullptr) return nullptr;
+    JString after(env, afterPath);
+    if (env->ExceptionCheck()) return nullptr;
+    const int bounded = limit < 1 ? 1 : limit;
+    std::vector<std::string> paths;
+    bool reachedEnd = true;
+    try {
+        const zim::entry_index_type count = archive->getEntryCount();
+        zim::entry_index_type index = firstPathAfter(*archive, after.str(), count);
+        for (; index < count && static_cast<int>(paths.size()) < bounded; ++index) {
+            try {
+                const zim::Entry entry = archive->getEntryByPath(index);
+                std::string path;
+                if (takeArticle(entry, path)) paths.push_back(path);
+            } catch (const std::out_of_range&) {
+                break;
+            } catch (const std::exception&) {
+            }
+        }
+        reachedEnd = index >= count;
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+    return batchResult(env, asStrings(env, paths), reachedEnd);
 }

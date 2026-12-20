@@ -13,13 +13,15 @@ import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 
 /**
- * Deferred library maintenance: indexes files copied into library storage
- * (USB/computer/SAF) that no arrival path tagged, then resumes the
- * plant-photo visual index.
+ * Startup reconciliation for the library, then the plant-photo visual index.
  *
- * This used to run in a process-scoped coroutine on every app launch,
- * alongside an eager LLM preload. WorkManager runs it only while charging
- * and not under memory pressure, and survives process death.
+ * The scan compares files on disk with the index and extracts only sources
+ * that still need keyword work. Finished sources are not rebuilt. Scheduled
+ * from the application, not an activity. The unique name is kept, so a second
+ * startup does not enqueue a duplicate. Work runs while charging and the
+ * battery is not low, and it survives process death. One unfinished source
+ * can also resume through LibraryIndexWorker. Neither worker loads the
+ * chat model or an embedding model.
  */
 class LibraryMaintenanceWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {

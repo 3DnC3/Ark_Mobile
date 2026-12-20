@@ -100,6 +100,11 @@ class SettingsManager(context: Context) {
         get() = prefs.getString(KEY_SELECTED_AI_MODEL, "").orEmpty()
         set(value) = prefs.edit { putString(KEY_SELECTED_AI_MODEL, value) }
 
+    /** True after Identify has been opened once. The next open starts on the camera. */
+    var identifyToolOpened: Boolean
+        get() = prefs.getBoolean(KEY_IDENTIFY_TOOL_OPENED, false)
+        set(value) = prefs.edit { putBoolean(KEY_IDENTIFY_TOOL_OPENED, value) }
+
     fun windowBrightness(redFilterActive: Boolean): Float {
         return if (redFilterActive) redFilterBrightness else screenBrightness
     }
@@ -117,5 +122,6 @@ class SettingsManager(context: Context) {
         private const val KEY_STORAGE_SORT = "key_storage_sort"
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
         private const val KEY_SELECTED_AI_MODEL = "key_selected_ai_model"
+        private const val KEY_IDENTIFY_TOOL_OPENED = "key_identify_tool_opened"
     }
 }

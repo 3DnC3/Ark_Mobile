@@ -3,6 +3,7 @@ package com.example.arkmobile.library
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
+import com.example.arkmobile.sqlite.SearchDb
 import android.webkit.MimeTypeMap
 import java.io.Closeable
 import java.io.File
@@ -62,6 +63,15 @@ data class IndexedDocument(
     val extractedSizeBytes: Long,
     val extractedAtMs: Long?,
     val errorMessage: String?,
+    val contentSha256: String? = null,
+    val indexComplete: Boolean = false,
+    val indexNote: String? = null,
+    val addedAtMs: Long = 0L,
+    val extractionVersion: Int = 0,
+    val passageIndexVersion: Int = 0,
+    val embeddingVersion: Int = 0,
+    val lastSuccessAtMs: Long? = null,
+    val lastError: String? = null,
 )
 
 /**
@@ -98,6 +108,18 @@ class DocumentIndexRepository(
             put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
             putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
             putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+            putNull(DocumentIndexDatabase.COL_CONTENT_SHA256)
+            put(DocumentIndexDatabase.COL_INDEX_COMPLETE, 0)
+            putNull(DocumentIndexDatabase.COL_INDEX_NOTE)
+            put(
+                DocumentIndexDatabase.COL_ADDED_AT_MS,
+                KnowledgeInventory.addedAtMillis(System.currentTimeMillis()),
+            )
+            put(DocumentIndexDatabase.COL_EXTRACTION_VERSION, 0)
+            put(DocumentIndexDatabase.COL_PASSAGE_INDEX_VERSION, 0)
+            put(DocumentIndexDatabase.COL_EMBEDDING_VERSION, 0)
+            putNull(DocumentIndexDatabase.COL_LAST_SUCCESS_AT_MS)
+            putNull(DocumentIndexDatabase.COL_LAST_ERROR)
         }
         return inTransaction { db ->
             db.insertOrThrow(DocumentIndexDatabase.TABLE_DOCUMENTS, null, values)
@@ -137,7 +159,9 @@ class DocumentIndexRepository(
 
     /**
      * A READY document whose file changed. Returns it to PENDING so extraction
-     * can run again. An extraction that is already running is left alone.
+     * can run again. The previous sidecar, passages, hash, and completeness
+     * stay until a new extract is published. An extraction that is already
+     * running is left alone.
      */
     fun markChanged(documentId: String): Boolean = withExtractionDeletion {
         synchronized(this) {
@@ -145,8 +169,6 @@ class DocumentIndexRepository(
             inTransaction { db ->
                 val values = ContentValues().apply {
                     put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.PENDING.name)
-                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
                     putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
                 }
                 db.update(
@@ -159,12 +181,25 @@ class DocumentIndexRepository(
         }
     }
 
-    /** Records the file size and time that the current extraction represents. */
+    /**
+     * Records the file size and time that the current extraction represents.
+     * [resetCompleteness] clears a success flag that belonged to the previous bytes.
+     */
     @Synchronized
-    fun updateFileStamp(documentId: String, sizeBytes: Long, lastModifiedMs: Long): Boolean {
+    fun updateFileStamp(
+        documentId: String,
+        sizeBytes: Long,
+        lastModifiedMs: Long,
+        resetCompleteness: Boolean = false,
+    ): Boolean {
         val values = ContentValues().apply {
             put(DocumentIndexDatabase.COL_SIZE_BYTES, sizeBytes)
             put(DocumentIndexDatabase.COL_LAST_MODIFIED_MS, lastModifiedMs)
+            if (resetCompleteness) {
+                put(DocumentIndexDatabase.COL_INDEX_COMPLETE, 0)
+                putNull(DocumentIndexDatabase.COL_INDEX_NOTE)
+                putNull(DocumentIndexDatabase.COL_CONTENT_SHA256)
+            }
         }
         return dbHelper.writableDatabase.update(
             DocumentIndexDatabase.TABLE_DOCUMENTS,
@@ -197,14 +232,90 @@ class DocumentIndexRepository(
         }
     }
 
+    /** Stores the SHA-256 of the source file. The file itself is not modified. */
+    @Synchronized
+    fun recordSourceHash(documentId: String, hash: String) {
+        if (hash.isBlank()) return
+        val values = ContentValues().apply {
+            put(DocumentIndexDatabase.COL_CONTENT_SHA256, hash)
+        }
+        dbHelper.writableDatabase.update(
+            DocumentIndexDatabase.TABLE_DOCUMENTS,
+            values,
+            "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ?",
+            arrayOf(documentId),
+        )
+    }
+
+    /**
+     * Records whether the passage index covers the sidecar.
+     * A complete result clears the note. A partial result keeps a short note.
+     */
+    @Synchronized
+    fun recordIndexResult(documentId: String, complete: Boolean, note: String?) {
+        val values = ContentValues().apply {
+            put(DocumentIndexDatabase.COL_INDEX_COMPLETE, if (complete) 1 else 0)
+            val stored = PassageText.storedIndexNote(complete, note)
+            if (stored == null) {
+                putNull(DocumentIndexDatabase.COL_INDEX_NOTE)
+            } else {
+                put(DocumentIndexDatabase.COL_INDEX_NOTE, stored)
+            }
+            if (complete) {
+                put(DocumentIndexDatabase.COL_EXTRACTION_VERSION, KnowledgeInventory.EXTRACTION_VERSION)
+                put(
+                    DocumentIndexDatabase.COL_PASSAGE_INDEX_VERSION,
+                    KnowledgeInventory.PASSAGE_INDEX_VERSION,
+                )
+                // Keyword completion does not mean vectors exist. Embedding
+                // writes the required version after the passages have vectors.
+                put(DocumentIndexDatabase.COL_EMBEDDING_VERSION, 0)
+                put(DocumentIndexDatabase.COL_LAST_SUCCESS_AT_MS, System.currentTimeMillis())
+                putNull(DocumentIndexDatabase.COL_LAST_ERROR)
+            }
+        }
+        dbHelper.writableDatabase.update(
+            DocumentIndexDatabase.TABLE_DOCUMENTS,
+            values,
+            "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ?",
+            arrayOf(documentId),
+        )
+    }
+
+    /** Records a failed attempt without clearing a previous successful index. */
+    @Synchronized
+    fun recordAttemptError(documentId: String, message: String?) {
+        val stored = KnowledgeInventory.storedError(message) ?: return
+        val values = ContentValues().apply {
+            put(DocumentIndexDatabase.COL_LAST_ERROR, stored)
+        }
+        dbHelper.writableDatabase.update(
+            DocumentIndexDatabase.TABLE_DOCUMENTS,
+            values,
+            "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ?",
+            arrayOf(documentId),
+        )
+    }
+
+    /** Stored content hashes for duplicate detection. Missing files are reported and not treated as copies. */
+    @Synchronized
+    internal fun hashedCopies(): List<LibraryIndexUpkeep.HashedCopy> {
+        return listDocuments().mapNotNull { row ->
+            val hash = row.contentSha256?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            LibraryIndexUpkeep.HashedCopy(
+                path = row.relativePath,
+                hash = hash,
+                exists = File(root, row.relativePath).isFile,
+            )
+        }
+    }
+
     /** Starts extraction only from PENDING or FAILED. */
     fun markExtractionStarted(documentId: String): Boolean = withExtractionDeletion {
         synchronized(this) {
             val started = inTransaction { db ->
                 val values = ContentValues().apply {
                     put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.EXTRACTING.name)
-                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
                     putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
                 }
                 db.update(
@@ -252,6 +363,8 @@ class DocumentIndexRepository(
                 put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, extractedSizeBytes)
                 put(DocumentIndexDatabase.COL_EXTRACTED_AT_MS, System.currentTimeMillis())
                 putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                putNull(DocumentIndexDatabase.COL_LAST_ERROR)
+                put(DocumentIndexDatabase.COL_EXTRACTION_VERSION, KnowledgeInventory.EXTRACTION_VERSION)
             }
             db.update(
                 DocumentIndexDatabase.TABLE_DOCUMENTS,
@@ -267,16 +380,56 @@ class DocumentIndexRepository(
         return ready
     }
 
-    /** Fails only an in-progress extraction. */
+    /**
+     * Fails only an in-progress extraction. When the previous sidecar is still
+     * intact, the row returns to READY and that index stays complete.
+     */
     fun markExtractionFailed(documentId: String, errorMessage: String?): Boolean = withExtractionDeletion {
         synchronized(this) {
             val failed = inTransaction { db ->
-                val values = ContentValues().apply {
-                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.FAILED.name)
-                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
-                    if (errorMessage == null) putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
-                    else put(DocumentIndexDatabase.COL_ERROR_MESSAGE, errorMessage)
+                val document = queryById(db, documentId) ?: return@inTransaction false
+                if (document.extractionStatus != DocumentExtractionStatus.EXTRACTING) {
+                    return@inTransaction false
+                }
+                val sidecar = sidecarFile(document)
+                val sidecarBytes = if (sidecar.isFile) sidecar.length() else -1L
+                val keep = KnowledgeInventory.previousIndexIntact(
+                    document.extractedSizeBytes,
+                    sidecarBytes,
+                )
+                val stored = KnowledgeInventory.storedError(errorMessage)
+                val values = if (keep) {
+                    ContentValues().apply {
+                        put(
+                            DocumentIndexDatabase.COL_EXTRACTION_STATUS,
+                            DocumentExtractionStatus.READY.name,
+                        )
+                        putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                        put(
+                            DocumentIndexDatabase.COL_LAST_ERROR,
+                            stored ?: "Text extraction failed.",
+                        )
+                    }
+                } else {
+                    ContentValues().apply {
+                        put(
+                            DocumentIndexDatabase.COL_EXTRACTION_STATUS,
+                            DocumentExtractionStatus.FAILED.name,
+                        )
+                        put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                        putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                        if (stored == null) {
+                            putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                        } else {
+                            put(DocumentIndexDatabase.COL_ERROR_MESSAGE, stored)
+                        }
+                        put(
+                            DocumentIndexDatabase.COL_LAST_ERROR,
+                            stored ?: "Text extraction failed.",
+                        )
+                        put(DocumentIndexDatabase.COL_INDEX_COMPLETE, 0)
+                        putNull(DocumentIndexDatabase.COL_INDEX_NOTE)
+                    }
                 }
                 db.update(
                     DocumentIndexDatabase.TABLE_DOCUMENTS,
@@ -310,18 +463,61 @@ class DocumentIndexRepository(
                     }
                 }
                 val selectionArgs = arrayOf(DocumentExtractionStatus.EXTRACTING.name, *activeIds.toTypedArray())
-                val values = ContentValues().apply {
-                    put(DocumentIndexDatabase.COL_EXTRACTION_STATUS, DocumentExtractionStatus.PENDING.name)
-                    put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
-                    putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
-                    putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
-                }
-                db.update(
+                val stuck = ArrayList<IndexedDocument>()
+                db.query(
                     DocumentIndexDatabase.TABLE_DOCUMENTS,
-                    values,
+                    null,
                     statusSelection,
                     selectionArgs,
-                )
+                    null,
+                    null,
+                    null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) stuck += parse(cursor)
+                }
+                var recovered = 0
+                for (document in stuck) {
+                    val sidecar = sidecarFile(document)
+                    val sidecarBytes = if (sidecar.isFile) sidecar.length() else -1L
+                    val restore = KnowledgeInventory.recoverInterrupt(
+                        document.extractedSizeBytes,
+                        sidecarBytes,
+                    ) == InterruptRecovery.RESTORE_PREVIOUS
+                    val values = if (restore) {
+                        ContentValues().apply {
+                            put(
+                                DocumentIndexDatabase.COL_EXTRACTION_STATUS,
+                                DocumentExtractionStatus.READY.name,
+                            )
+                            if (document.lastError.isNullOrBlank()) {
+                                put(
+                                    DocumentIndexDatabase.COL_LAST_ERROR,
+                                    KnowledgeInventory.INTERRUPTED_NOTE,
+                                )
+                            }
+                        }
+                    } else {
+                        ContentValues().apply {
+                            put(
+                                DocumentIndexDatabase.COL_EXTRACTION_STATUS,
+                                DocumentExtractionStatus.PENDING.name,
+                            )
+                            put(DocumentIndexDatabase.COL_EXTRACTED_SIZE_BYTES, 0L)
+                            putNull(DocumentIndexDatabase.COL_EXTRACTED_AT_MS)
+                            putNull(DocumentIndexDatabase.COL_ERROR_MESSAGE)
+                            put(DocumentIndexDatabase.COL_INDEX_COMPLETE, 0)
+                            putNull(DocumentIndexDatabase.COL_INDEX_NOTE)
+                        }
+                    }
+                    recovered += db.update(
+                        DocumentIndexDatabase.TABLE_DOCUMENTS,
+                        values,
+                        "${DocumentIndexDatabase.COL_DOCUMENT_ID} = ? AND " +
+                            "${DocumentIndexDatabase.COL_EXTRACTION_STATUS} = ?",
+                        arrayOf(document.documentId, DocumentExtractionStatus.EXTRACTING.name),
+                    )
+                }
+                recovered
             }
         }
     }
@@ -389,7 +585,7 @@ class DocumentIndexRepository(
     )
 
     private fun queryById(
-        db: android.database.sqlite.SQLiteDatabase,
+        db: SearchDb,
         id: String,
     ): IndexedDocument? {
         db.query(
@@ -433,6 +629,10 @@ class DocumentIndexRepository(
             val index = cursor.getColumnIndexOrThrow(column)
             return if (cursor.isNull(index)) null else cursor.getLong(index)
         }
+        fun flag(column: String): Boolean {
+            val index = cursor.getColumnIndexOrThrow(column)
+            return !cursor.isNull(index) && cursor.getInt(index) != 0
+        }
 
         return IndexedDocument(
             documentId = string(DocumentIndexDatabase.COL_DOCUMENT_ID),
@@ -451,13 +651,28 @@ class DocumentIndexRepository(
             ),
             extractedAtMs = nullableLong(DocumentIndexDatabase.COL_EXTRACTED_AT_MS),
             errorMessage = nullableString(DocumentIndexDatabase.COL_ERROR_MESSAGE),
+            contentSha256 = nullableString(DocumentIndexDatabase.COL_CONTENT_SHA256),
+            indexComplete = flag(DocumentIndexDatabase.COL_INDEX_COMPLETE),
+            indexNote = nullableString(DocumentIndexDatabase.COL_INDEX_NOTE),
+            addedAtMs = cursor.getLong(cursor.getColumnIndexOrThrow(DocumentIndexDatabase.COL_ADDED_AT_MS)),
+            extractionVersion = cursor.getInt(
+                cursor.getColumnIndexOrThrow(DocumentIndexDatabase.COL_EXTRACTION_VERSION),
+            ),
+            passageIndexVersion = cursor.getInt(
+                cursor.getColumnIndexOrThrow(DocumentIndexDatabase.COL_PASSAGE_INDEX_VERSION),
+            ),
+            embeddingVersion = cursor.getInt(
+                cursor.getColumnIndexOrThrow(DocumentIndexDatabase.COL_EMBEDDING_VERSION),
+            ),
+            lastSuccessAtMs = nullableLong(DocumentIndexDatabase.COL_LAST_SUCCESS_AT_MS),
+            lastError = nullableString(DocumentIndexDatabase.COL_LAST_ERROR),
         )
     }
 
     // No KTX transaction{} exists for the framework SQLiteDatabase (only Room's
     // SupportSQLiteDatabase has one); manual transaction handling is intentional.
     @android.annotation.SuppressLint("UseKtx")
-    private fun <T> inTransaction(block: (android.database.sqlite.SQLiteDatabase) -> T): T {
+    private fun <T> inTransaction(block: (SearchDb) -> T): T {
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         val result = try {

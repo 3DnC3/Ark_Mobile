@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
 import com.example.arkmobile.storage.StorageCapacity
@@ -31,6 +32,7 @@ class LibraryDownloadService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    @Volatile private var completionPosted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,7 +73,8 @@ class LibraryDownloadService : Service() {
             } catch (e: Exception) {
                 finishFailure(e.message ?: "Download failed.", deletePartial = null)
             } finally {
-                stopForeground(STOP_FOREGROUND_DETACH)
+                // DETACH would leave the animated download arrow in the status bar.
+                if (!completionPosted) stopForeground(STOP_FOREGROUND_REMOVE)
                 // Only stop for the start this download belongs to; a newer
                 // onStartCommand (e.g. cancel) must keep the service alive.
                 stopSelf(startId)
@@ -374,6 +377,15 @@ class LibraryDownloadService : Service() {
             .getOrElse { file.name }
     }
 
+    private fun extractedSidecar(libraryDir: File, relativePath: String): File? =
+        runCatching {
+            DocumentIndexRepository(applicationContext, libraryDir).use { repository ->
+                val row = repository.findByPath(relativePath) ?: return@use null
+                DocumentSidecarPaths.sidecarFile(libraryDir, row.documentId)
+                    .takeIf { it.isFile && it.length() > 0L }
+            }
+        }.getOrNull()
+
     private fun catalogEntry(spec: DownloadSpec, placed: LibraryPaths.Placed, bytes: Long) = CatalogEntry(
         id = spec.identifier,
         filename = placed.fileName,
@@ -393,13 +405,37 @@ class LibraryDownloadService : Service() {
         scope.launch {
             runCatching {
                 val libraryDir = LibraryStorageManager(applicationContext).libraryDir
-                DocumentIndexer.ensureIndexed(applicationContext, libraryDir, destination)
+                // A tap on Download is user-started. Incomplete, unverified,
+                // and ZIM files are not extracted. Chat reads the passages.
+                val indexed = IndexCoordinator.indexVerifiedDownload(
+                    context = applicationContext,
+                    libraryDir = libraryDir,
+                    file = destination,
+                    expectedBytes = bytes,
+                )
+                val relative = runCatching {
+                    LibraryFileAccess.relativePath(libraryDir, destination)
+                }.getOrNull()
+                val sidecar = if (indexed && relative != null) extractedSidecar(libraryDir, relative) else null
                 val analysis = LibraryAnalysisService.analyzeFile(
                     applicationContext,
                     libraryDir,
                     destination,
                     fileIntoCategory = true,
+                    sidecar = sidecar,
                 )
+                val savedPath = analysis?.relativePath ?: relative
+                if (indexed && savedPath != null) {
+                    val savedFile = File(libraryDir, savedPath)
+                    val current = savedFile.isFile && PassageIndexRepository(applicationContext, libraryDir).use { passages ->
+                        passages.isCurrent(savedPath, savedFile.length(), savedFile.lastModified())
+                    }
+                    if (current) {
+                        LibraryAnalysisRepository(applicationContext, libraryDir).use { repository ->
+                            repository.markPassagesIndexed(savedPath)
+                        }
+                    }
+                }
                 val label = analysis?.let { LibraryPaths.labelFor(it.categoryId) }
                 if (label != null) {
                     val filedMessage = "Saved $fileName · $label"
@@ -447,7 +483,10 @@ class LibraryDownloadService : Service() {
     }
 
     private fun startInForeground(text: String) {
-        val notification = baseNotification(text).setOngoing(true).build()
+        val notification = baseNotification(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
+            .setOngoing(true)
+            .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -456,13 +495,22 @@ class LibraryDownloadService : Service() {
     }
 
     private fun notifyDone(text: String) {
-        val notification = baseNotification(text).setOngoing(false).build()
+        val notification = baseNotification(text)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = false))
+            .setOngoing(false)
+            .setProgress(0, 0, false)
+            .setAutoCancel(true)
+            .build()
+        // Remove the foreground notification before posting the static icon.
+        // Otherwise the status bar keeps the animated download arrow.
+        stopForeground(STOP_FOREGROUND_REMOVE)
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        completionPosted = true
     }
 
     private fun baseNotification(text: String): NotificationCompat.Builder {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(DownloadStatusIcons.smallIcon(inProgress = true))
             .setContentTitle(getString(R.string.download_notification_title))
             .setContentText(text)
             .setOnlyAlertOnce(true)

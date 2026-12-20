@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.LibraryDownloadService
+import com.example.arkmobile.library.LibraryFileGroup
 import com.example.arkmobile.library.LibraryFileIndex
 import com.example.arkmobile.library.LibraryFileVisibility
 import com.example.arkmobile.library.LibraryDocumentOpener
@@ -112,7 +113,14 @@ class LibraryFilesActivity : AppCompatActivity() {
         val sort = (findViewById<Spinner>(R.id.spinner_library_sort).selectedItem as? ListOption)
             ?.let { runCatching { LibraryFileQuery.Sort.valueOf(it.id) }.getOrNull() }
             ?: settings.libraryListSort
-        val visible = LibraryFileQuery.apply(storage.libraryDir, cached, query, filterId, sort)
+        val visibleGroups = LibraryFileQuery.applyGroups(
+            libraryDir = storage.libraryDir,
+            files = cached,
+            query = query,
+            filterId = filterId,
+            sort = sort,
+        )
+        val visible = visibleGroups.flatMap { it.files }
 
         val shownLabel = resources.getQuantityString(R.plurals.library_file_count, visible.size, visible.size)
         val totalLabel = resources.getQuantityString(R.plurals.library_file_count, cached.size, cached.size)
@@ -134,7 +142,7 @@ class LibraryFilesActivity : AppCompatActivity() {
 
         val empty = findViewById<TextView>(R.id.tv_library_empty)
         val recycler = findViewById<RecyclerView>(R.id.rv_library_files)
-        if (visible.isEmpty()) {
+        if (visibleGroups.isEmpty()) {
             empty.visibility = View.VISIBLE
             empty.setText(if (cached.isEmpty()) R.string.library_files_empty else R.string.library_files_no_match)
             recycler.adapter = null
@@ -146,8 +154,8 @@ class LibraryFilesActivity : AppCompatActivity() {
         empty.visibility = View.GONE
         val kept = fileAdapter?.selectedFiles()?.asSequence()?.map { it.absolutePath }?.toSet().orEmpty()
         val adapter = RepositoryAdapter(
-            files = visible,
-            onOpen = ::openFile,
+            groups = visibleGroups,
+            onOpen = ::openGroup,
             onSelectionChanged = ::showSelection,
             initialSelection = kept,
         )
@@ -164,7 +172,7 @@ class LibraryFilesActivity : AppCompatActivity() {
         val total = fileAdapter?.itemCount ?: 0
         val selectAll = findViewById<MaterialButton>(R.id.btn_select_all)
         selectAll.isEnabled = total > 0
-        val allChosen = ((total > 0) && (selected.size == total))
+        val allChosen = fileAdapter?.allSelected() == true
         selectAll.text = getString(
             if (allChosen) R.string.library_clear_selection else R.string.library_select_all,
         )
@@ -173,7 +181,7 @@ class LibraryFilesActivity : AppCompatActivity() {
     private fun toggleSelectAll() {
         val adapter = fileAdapter ?: return
         if (adapter.itemCount == 0) return
-        if (adapter.selectedFiles().size == adapter.itemCount) {
+        if (adapter.allSelected()) {
             adapter.clearSelection()
         } else {
             adapter.selectAll()
@@ -218,8 +226,8 @@ class LibraryFilesActivity : AppCompatActivity() {
         reload()
     }
 
-    private fun openFile(file: File) {
-        LibraryDocumentOpener.open(this, storage.libraryDir, file, isRedFilterActive)
+    private fun openGroup(group: LibraryFileGroup) {
+        LibraryDocumentOpener.openGroup(this, storage.libraryDir, group, isRedFilterActive)
     }
 
     private fun bindSpinner(

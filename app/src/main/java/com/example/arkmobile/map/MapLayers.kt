@@ -45,10 +45,6 @@ object MapLayers {
         return tracks.filter { it.layer in visible }
     }
 
-    fun filterWaypoints(waypoints: List<WaypointData>, visible: Set<MapLayer>): List<WaypointData> {
-        return waypoints.filter { it.layer in visible }
-    }
-
     private fun hasWord(text: String, vararg words: String): Boolean {
         return words.any { word -> containsWord(text, word) }
     }

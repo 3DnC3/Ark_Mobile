@@ -2,7 +2,7 @@ package com.example.arkmobile.library
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.document.extractors.EpubBookParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Reads a library file, analyzes its content, persists the profile, and
@@ -32,8 +33,10 @@ object LibraryAnalysisService {
      * @param fileIntoCategory move the file out of a staging folder into the
      * analyzed category (downloads, external copies). Imports keep the native
      * publication result and pass false.
-     * @param knownText text already extracted by the caller, so imports do not
-     * read and extract the same document twice.
+     * @param knownText text already extracted by the caller. This is not treated
+     * as a finished analysis, because import previews are only the first sections.
+     * @param sidecar published extracted text. When present, analysis reads this
+     * file instead of [knownText].
      */
     suspend fun analyzeFile(
         context: Context,
@@ -41,6 +44,7 @@ object LibraryAnalysisService {
         file: File,
         fileIntoCategory: Boolean,
         knownText: String? = null,
+        sidecar: File? = null,
     ): StoredAnalysis? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val appContext = context.applicationContext
@@ -49,7 +53,21 @@ object LibraryAnalysisService {
             if (!LibraryPaths.isInside(library, file)) return@withLock null
             try {
                 var target = file
-                val text = knownText ?: readText(appContext, library, target)
+                val sidecarText = if (sidecar != null && sidecar.isFile && sidecar.length() > 0L) {
+                    sampleSidecar(sidecar)
+                } else {
+                    null
+                }
+                val text = when {
+                    !sidecarText.isNullOrEmpty() -> sidecarText
+                    knownText != null -> knownText
+                    else -> readText(appContext, library, target)
+                }
+                val fullAnalysisDone = when {
+                    !sidecarText.isNullOrEmpty() -> true
+                    knownText != null -> false
+                    else -> text.isNotBlank()
+                }
                 val profile = LibraryContentAnalyzer.analyze(target.name, text, target.extension)
                 if (fileIntoCategory) {
                     target = moveIntoCategory(appContext, library, target, profile.categoryId) ?: target
@@ -58,7 +76,13 @@ object LibraryAnalysisService {
                     LibraryFileAccess.relativePath(library, target)
                 }.getOrNull() ?: return@withLock null
                 LibraryAnalysisRepository(appContext, library).use { repository ->
-                    repository.save(relative, profile, target.length(), target.lastModified())
+                    repository.save(
+                        relative,
+                        profile,
+                        target.length(),
+                        target.lastModified(),
+                        fullAnalysisDone = fullAnalysisDone,
+                    )
                 }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
@@ -83,7 +107,13 @@ object LibraryAnalysisService {
             }.getOrNull() ?: return@withLock null
             runCatching {
                 LibraryAnalysisRepository(context.applicationContext, library).use { repository ->
-                    repository.save(relative, profile, file.length(), file.lastModified())
+                    repository.save(
+                        relative,
+                        profile,
+                        file.length(),
+                        file.lastModified(),
+                        fullAnalysisDone = true,
+                    )
                 }
             }.getOrNull()
         }
@@ -107,11 +137,11 @@ object LibraryAnalysisService {
                 DocumentIndexRepository(context, library).use { repository ->
                     val relative = LibraryFileAccess.relativePath(library, file)
                     val row = repository.findByPath(relative) ?: return@runCatching null
-                    LibraryStorageManager(context).extractedSidecarFile(row.documentId)
+                    DocumentSidecarPaths.sidecarFile(library, row.documentId)
                 }
             }.getOrNull()
             if (sidecar != null && sidecar.isFile && sidecar.length() > 0L) {
-                return readLimited(sidecar)
+                return sampleSidecar(sidecar)
             }
         }
         return if (extension in plainTextExtensions) readLimited(file) else ""
@@ -134,6 +164,59 @@ object LibraryAnalysisService {
             lines.joinToString("\n")
         }
     }.getOrDefault("")
+
+    /**
+     * A categorization sample of the published sidecar.
+     * Files within [MAX_TEXT_CHARS] are read whole. Longer files contribute
+     * the head and the tail so the end of a book can still choose a category.
+     * A shorter sample does not mean analysis is unfinished.
+     */
+    fun sampleSidecar(file: File): String {
+        if (!file.isFile || file.length() <= 0L) return ""
+        if (file.length() <= MAX_TEXT_CHARS) return readLimited(file, MAX_TEXT_CHARS)
+        val headBudget = MAX_TEXT_CHARS * 70 / 100
+        val tailBudget = MAX_TEXT_CHARS - headBudget
+        return runCatching {
+            RandomAccessFile(file, "r").use { access ->
+                val head = ByteArray(headBudget)
+                val headRead = access.read(head)
+                val tail = ByteArray(tailBudget)
+                val tailStart = (access.length() - tailBudget).coerceAtLeast(0L)
+                access.seek(tailStart)
+                val tailRead = access.read(tail)
+                val headText = if (headRead > 0) decodeUtf8(head, headRead, dropStart = false) else ""
+                val tailText = if (tailRead > 0) decodeUtf8(tail, tailRead, dropStart = true) else ""
+                headText + "\n" + tailText
+            }
+        }.getOrElse { readLimited(file, MAX_TEXT_CHARS) }
+    }
+
+    private fun decodeUtf8(bytes: ByteArray, length: Int, dropStart: Boolean): String {
+        if (length <= 0) return ""
+        var start = 0
+        var end = length
+        if (dropStart) {
+            while (start < end && (bytes[start].toInt() and 0xC0) == 0x80) start += 1
+        } else {
+            while (end > start) {
+                val lead = bytes[end - 1].toInt() and 0xFF
+                val width = when {
+                    lead and 0x80 == 0 -> 1
+                    lead and 0xE0 == 0xC0 -> 2
+                    lead and 0xF0 == 0xE0 -> 3
+                    lead and 0xF8 == 0xF0 -> 4
+                    else -> 0
+                }
+                if (width == 0) {
+                    end -= 1
+                    continue
+                }
+                if (end - width < start) end -= 1 else break
+            }
+        }
+        if (end <= start) return ""
+        return String(bytes, start, end - start, Charsets.UTF_8)
+    }
 
     private fun readLimited(file: File, limit: Int = MAX_TEXT_CHARS): String = runCatching {
         file.inputStream().use { input ->
