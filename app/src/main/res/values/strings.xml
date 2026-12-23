@@ -37,7 +37,7 @@
     <string name="pack_answer_unverified">Unverified by library</string>
 
     <!-- Navigation Menu Items -->
-    <string name="menu_ai_chat">AI CHAT</string>
+    <string name="menu_ai_chat">ARK CHAT</string>
     <string name="menu_maps">MAPS</string>
     <string name="menu_comms">COMMS</string>
     <string name="menu_identify">IDENTIFY</string>
@@ -46,9 +46,9 @@
     <string name="identify_description_examples">Description Examples: Leaf shape &amp; Size, Leaf edges, Leaf arrangement, Surface color, Stems &amp; bark, Flowers/Fruit. Scent. Setting, Look-alike.</string>
     <string name="identify_no_camera">No camera app is available on this device.</string>
     <string name="identify_camera_button">Photo</string>
-    <string name="identify_prompt_hint">Describe it, or tap Photo</string>
+    <string name="identify_prompt_hint">Describe Plant</string>
     <string name="identify_capture_button">Capture</string>
-    <string name="plant_db_download_button">Download Plant Database, Approx: 9 GB</string>
+    <string name="plant_db_download_button">Download Plant Database, Approx: 9 GB Optional</string>
     <string name="plant_db_download_me">Download Me</string>
     <string name="ai_network_online">Online</string>
     <string name="ai_network_offline">Offline</string>
@@ -57,7 +57,22 @@
     <string name="plant_db_downloaded">Plant Database Downloaded</string>
     <string name="plant_db_failed">Plant Database download failed. Check the connection and try again.</string>
     <string name="plant_db_blocked_hint">The server blocked the direct download. If you already downloaded edibleplantdb.zim in your browser, select it here.</string>
+    <string name="bible_updating">Updating</string>
+    <string name="bible_update_channel">Bible updates</string>
+    <string name="bible_update_downloading">Bible · %1$d%%</string>
+    <string name="bible_update_preparing">Bible · preparing</string>
+    <string name="bible_update_failed">The Bible database could not be updated. Check the connection and try again.</string>
+    <string name="retry">Retry</string>
     <string name="plant_db_progress">%1$d%% · %2$s / %3$s</string>
+    <string name="plant_model_download_button">Download Plant Identifier, Approx: 371 MB</string>
+    <string name="identify_requirements_download_button">Download Model and Identifier</string>
+    <string name="identify_requirements_downloading">Downloading Model and Identifier…</string>
+    <string name="identify_model_connecting">Model · Connecting…</string>
+    <string name="identify_model_progress">Model · %1$d%% (%2$d MB / %3$d MB)</string>
+    <string name="identify_identifier_progress">Identifier · %1$d%% · %2$s / %3$s</string>
+    <string name="plant_model_downloading">Downloading Plant Identifier…</string>
+    <string name="plant_model_downloaded">Plant Identifier ready</string>
+    <string name="plant_model_failed">Plant Identifier download failed. Check the connection and try again.</string>
     <string name="identify_cancel_button">Cancel</string>
     <string name="menu_my_library">MY LIBRARY</string>
     <string name="menu_download_center">DOWNLOAD CENTER</string>
@@ -130,6 +145,7 @@
     <string name="ai_greeting_reply">Hello! How can I help you today?</string>
     <string name="label_select_model_tier">Select AI Model Tier:</string>
     <string name="btn_download_model">Download Model</string>
+    <string name="btn_download_ai_model">Download AI Model</string>
     <string name="btn_downloading_model">Downloading…</string>
     <string name="btn_load_model">Load Model</string>
     <string name="btn_active_model">Active Model</string>
@@ -168,10 +184,18 @@
     <!-- 2. Storage & Downloads -->
     <string name="setting_storage_title">Storage &amp; Downloads</string>
     <string name="setting_storage_subtitle">Browse internal storage and SD cards. Sort, move, copy, rename, and delete.</string>
+    <string name="setting_usb_title">USB storage</string>
+    <string name="setting_usb_none">Connect a USB drive to store new library and model files there.</string>
+    <string name="setting_usb_ready">Use %1$s for new library and model files. Files already on the phone stay there.</string>
+    <string name="setting_usb_ready_many">Turn this on and choose a drive for new library and model files. Files already on the phone stay there.</string>
+    <string name="setting_usb_on">New library and model files go to %1$s. Files already on the phone stay there.</string>
+    <string name="setting_usb_missing">USB drive is not connected. New files use phone storage until you plug it in.</string>
+    <string name="setting_usb_pick">Choose a drive</string>
     <string name="storage_roots_title">Storage</string>
     <string name="storage_internal">Internal storage</string>
     <string name="storage_app_files">App files</string>
     <string name="storage_app_storage">App storage</string>
+    <string name="storage_usb_app_files">%1$s app files</string>
     <string name="storage_cache">Cache</string>
     <string name="storage_free">%1$s free of %2$s</string>
     <string name="storage_allow_access">Allow access</string>
@@ -441,9 +465,21 @@
     <string name="download_notification_title">Library download</string>
     <string name="download_notification_channel">Library downloads</string>
     <string name="download_provider_label">Content Provider</string>
+    <string name="download_import">Import</string>
+    <string name="download_guidelines_title">Important Guidelines</string>
+    <string name="download_guidelines_body">Download &amp; Import – Important Guidelines\n\nChoose your information sources carefully.\n\nARK\'s AI uses imported documents and downloaded reference materials to improve the accuracy and usefulness of its responses.\n\nRecommended sources:\n• First-aid and medical reference guides\n• Emergency medicine and field manuals\n• Survival and wilderness guides\n• Government emergency preparedness publications\n• Official safety procedures and instructional manuals\n• Verified plant, wildlife, and food identification references\n\nAvoid importing:\n• Discussion forums (such as Stack Exchange or Reddit)\n• Personal opinions and unverified advice\n• Outdated or unreliable information\n• Duplicate, irrelevant, or low-quality documents\n\nHow to use this feature:\n1. Download trusted reference materials in supported formats (ZIM, PDF, EPUB, Doc, TXT).\n2. Use the Import option to add them to ARK.\n3. Allow ARK to process and index the information.\n4. Imported materials become additional reference sources for AI responses.\n\nImportant: The quality of your imported information matters. Reliable, accurate, and up-to-date sources help ARK provide better-informed answers. Imported information does not guarantee accuracy or replace professional medical or emergency guidance.</string>
     <string name="download_provider_kiwix">Kiwix ZIM Library</string>
     <string name="download_provider_vault">Field Manual Vault</string>
     <string name="download_provider_gutenberg">Gutenberg epub</string>
+    <string name="download_provider_survival_codex">Survival Codex</string>
+    <string name="download_provider_readiness">The Readiness Library</string>
+    <string name="download_provider_survival_university">Survival University</string>
+    <string name="topic_note_codex">Free U.S. government field manuals and guidance. Open a topic, then a file.</string>
+    <string name="topic_note_readiness">Official preparedness guides. Open a shelf, then a file.</string>
+    <string name="topic_note_university">Free survival guides and field manuals. Open a topic, then a file.</string>
+    <string name="topic_catalog_empty">This provider could not be loaded. Check the connection, then choose Refresh Catalog.</string>
+    <string name="topic_file_missing">The file link could not be found on that page.</string>
+    <string name="topic_finding_file">Finding the file…</string>
     <string name="gutenberg_caution">Caution: Older publications use only for general skills (Like knots, shelters, or fire), never as a sole authority on forging or firstaid. always verify plants and medical advice against current, region specific guides.</string>
     <string name="chat_gutenberg_caution">Caution: Old Publication Information</string>
     <string name="survivor_library_window">Survivor Library</string>
@@ -455,10 +491,14 @@
         <item quantity="one">%1$d book</item>
         <item quantity="other">%1$d books</item>
     </plurals>
+    <plurals name="topic_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="download_refresh_catalog">Refresh Catalog</string>
     <string name="download_storage_info">Available storage: %1$s</string>
-    <string name="wiki_storage_panel">Storage — Total: %1$s · Free: %2$s · 5%% reserve: %3$s · Usable for downloads: %4$s</string>
-    <string name="wiki_storage_below_reserve">Storage — Total: %1$s · Free: %2$s. Less than the mandatory 5%% reserve (%3$s) is free, so no new downloads are allowed until space is freed.</string>
+    <string name="wiki_storage_panel">Total %1$s · Free %2$s · Reserve %3$s · Usable %4$s</string>
+    <string name="wiki_storage_below_reserve">Total %1$s · Free %2$s · Reserve %3$s · Downloads blocked</string>
     <string name="wiki_title">Offline Wikipedia (English)</string>
     <string name="wiki_tier_essential">Essential</string>
     <string name="wiki_tier_standard">Standard</string>

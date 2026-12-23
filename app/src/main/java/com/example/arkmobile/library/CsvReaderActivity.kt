@@ -16,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.PinchZoom
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
@@ -139,10 +140,12 @@ class CsvReaderActivity : AppCompatActivity() {
             isFillViewport = true
             addView(table)
         }
-        root.addView(ScrollView(this).apply {
+        val scroller = ScrollView(this).apply {
             isFillViewport = true
             addView(horizontal)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        PinchZoom.scale(table, touchTarget = scroller)
+        root.addView(scroller, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         askButton = Button(this).apply {
             text = getString(R.string.library_zim_ask)

@@ -2,6 +2,7 @@ package com.example.arkmobile
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import com.example.arkmobile.bible.BibleDatabaseWorker
 import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.library.work.LibraryMaintenanceWorker
 import com.example.arkmobile.synthesize.LlamaPassageSynthesizer
@@ -22,6 +23,14 @@ class ArkMobileApp : Application() {
         // here so it is not tied to an activity.
         LlamaPassageSynthesizer.register(this)
         SurvivalDiagnosticsStore.noteProcess(this)
-        LibraryMaintenanceWorker.enqueue(this)
+        // WorkManager's first database open can take long enough to freeze
+        // the first frame, and on a fresh install that becomes an "app isn't
+        // responding" dialog. Schedule the workers after onCreate returns.
+        android.os.Handler(mainLooper).post {
+            Thread({
+                runCatching { BibleDatabaseWorker.enqueue(this@ArkMobileApp) }
+                runCatching { LibraryMaintenanceWorker.enqueue(this@ArkMobileApp) }
+            }, "ark-startup").start()
+        }
     }
 }

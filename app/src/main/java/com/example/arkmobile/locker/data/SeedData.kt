@@ -240,7 +240,7 @@ object SeedData {
         SeedItem("Fire & Cooking", "Carbon monoxide detectors", "Each (EA)", PER_LOCATION, RULE_OF_THUMB, baseline = 2.0),
         SeedItem("Fire & Cooking", "Stove maintenance supplies", "Set (SET)", PER_LOCATION, RULE_OF_THUMB),
         SeedItem("Fire & Cooking", "Cooking fuel adapters", "Each (EA)", PER_LOCATION, RULE_OF_THUMB, baseline = 2.0),
-        SeedItem("Power & Comms", "Solar panels", "Other (OTHER)", PER_LOCATION, RULE_OF_THUMB, baseline = 200.0),
+        SeedItem("Power & Comms", "Solar panels", "Watts (W)", PER_LOCATION, RULE_OF_THUMB, baseline = 200.0),
         SeedItem("Power & Comms", "Portable solar generators", "Each (EA)", PER_LOCATION, RULE_OF_THUMB),
         SeedItem("Power & Comms", "Battery power stations", "Each (EA)", PER_LOCATION, RULE_OF_THUMB),
         SeedItem("Power & Comms", "Deep-cycle batteries", "Each (EA)", PER_LOCATION, RULE_OF_THUMB),

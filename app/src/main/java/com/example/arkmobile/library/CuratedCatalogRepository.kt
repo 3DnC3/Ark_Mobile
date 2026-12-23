@@ -144,6 +144,11 @@ object CuratedCatalogRepository {
 
         return try {
             deferred.await()
+        } catch (cancelled: CancellationException) {
+            // The activity can leave while this application-scoped job keeps
+            // curating. Swallowing cancellation let the caller keep going and
+            // touch views off the main thread.
+            throw cancelled
         } catch (e: Exception) {
             // Fallback to cache if network/curation fails
             loadCached(libraryDir) ?: emptyList()

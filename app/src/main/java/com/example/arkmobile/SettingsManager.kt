@@ -105,6 +105,18 @@ class SettingsManager(context: Context) {
         get() = prefs.getBoolean(KEY_IDENTIFY_TOOL_OPENED, false)
         set(value) = prefs.edit { putBoolean(KEY_IDENTIFY_TOOL_OPENED, value) }
 
+    /**
+     * [LibraryVolume.PRIMARY_ID] keeps new library and model files on the phone.
+     * Any other value is a removable volume id. Missing volumes fall back to the phone.
+     */
+    var libraryVolumeId: String
+        get() = prefs.getString(KEY_LIBRARY_VOLUME, LibraryVolume.PRIMARY_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: LibraryVolume.PRIMARY_ID
+        set(value) = prefs.edit {
+            putString(KEY_LIBRARY_VOLUME, value.ifBlank { LibraryVolume.PRIMARY_ID })
+        }
+
     fun windowBrightness(redFilterActive: Boolean): Float {
         return if (redFilterActive) redFilterBrightness else screenBrightness
     }
@@ -123,5 +135,6 @@ class SettingsManager(context: Context) {
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
         private const val KEY_SELECTED_AI_MODEL = "key_selected_ai_model"
         private const val KEY_IDENTIFY_TOOL_OPENED = "key_identify_tool_opened"
+        private const val KEY_LIBRARY_VOLUME = "key_library_volume"
     }
 }

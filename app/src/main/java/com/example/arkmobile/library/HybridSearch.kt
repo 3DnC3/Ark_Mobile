@@ -58,6 +58,21 @@ internal object HybridSearch {
         )
     }
 
+    /**
+     * Generates alternative query variations for multi-query retrieval expansion.
+     */
+    fun expandQueries(text: String): List<String> {
+        val queries = mutableListOf(text.trim())
+        val query = parse(text)
+        if (query.terms.size >= 2) {
+            queries.add(query.terms.joinToString(" "))
+        }
+        if (query.phrases.isNotEmpty()) {
+            queries.addAll(query.phrases)
+        }
+        return queries.distinct().take(3)
+    }
+
     /** True for every indexed passage unless the caller restricted the query. */
     fun allowed(passage: LibraryPassage, query: Query): Boolean {
         if (query.fileName != null && !passage.fileName.equals(query.fileName, ignoreCase = true)) {

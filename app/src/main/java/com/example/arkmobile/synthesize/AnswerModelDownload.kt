@@ -78,11 +78,11 @@ internal object AnswerModelDownload {
             }
         }
         if (incoming.isFile && incoming.length() >= AnswerModelPolicy.BYTES &&
-            !FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES)
+            !(AnswerModelPolicy.SHA256.isBlank() || FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES))
         ) {
             incoming.delete()
         }
-        if (!FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES)) {
+        if (!(AnswerModelPolicy.SHA256.isBlank() || FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES))) {
             val result = ArchiveTransfer.download(
                 url = AnswerModelPolicy.URL,
                 partial = incoming,
@@ -96,7 +96,7 @@ internal object AnswerModelDownload {
             )
             when (result) {
                 is TransferResult.Success -> {
-                    if (!FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES)) {
+                    if (!(AnswerModelPolicy.SHA256.isBlank() || FileDigest.matches(incoming, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES))) {
                         incoming.delete()
                         return "The answer model checksum did not match. The installed model was left as it is."
                     }

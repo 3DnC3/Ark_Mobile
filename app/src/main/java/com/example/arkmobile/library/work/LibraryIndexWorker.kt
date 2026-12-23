@@ -35,7 +35,11 @@ class LibraryIndexWorker(context: Context, params: WorkerParameters) :
                 IndexJob.KEYWORD ->
                     if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
                 IndexJob.CONTINUE -> {
-                    enqueueContinuation(applicationContext, relativePath)
+                    if (inputData.getBoolean(KEY_NOW, false)) {
+                        enqueueNow(applicationContext, relativePath)
+                    } else {
+                        enqueueContinuation(applicationContext, relativePath)
+                    }
                     Result.success()
                 }
                 else -> Result.success()
@@ -50,6 +54,7 @@ class LibraryIndexWorker(context: Context, params: WorkerParameters) :
 
     companion object {
         private const val KEY_PATH = "relative_path"
+        private const val KEY_NOW = "index_now"
         private const val MAX_RETRIES = 3
         private const val START_DELAY_SECONDS = 60L
 
@@ -57,6 +62,20 @@ class LibraryIndexWorker(context: Context, params: WorkerParameters) :
             val name = IndexSchedule.workName(relativePath) ?: return
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(name, ExistingWorkPolicy.KEEP, request(relativePath, START_DELAY_SECONDS))
+        }
+
+        /**
+         * Continues a download or import without waiting to charge.
+         * Replaces a charging job for the same file so the rest is not stuck.
+         */
+        fun enqueueNow(context: Context, relativePath: String) {
+            val name = IndexSchedule.workName(relativePath) ?: return
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(
+                    name,
+                    ExistingWorkPolicy.REPLACE,
+                    request(relativePath, delaySeconds = 0, requiresCharging = false, indexNow = true),
+                )
         }
 
         /** The next article batch. It starts after this run, without the import delay. */
@@ -70,15 +89,20 @@ class LibraryIndexWorker(context: Context, params: WorkerParameters) :
                 )
         }
 
-        private fun request(relativePath: String, delaySeconds: Long) =
+        private fun request(
+            relativePath: String,
+            delaySeconds: Long,
+            requiresCharging: Boolean = true,
+            indexNow: Boolean = false,
+        ) =
             OneTimeWorkRequestBuilder<LibraryIndexWorker>()
-                .setInputData(workDataOf(KEY_PATH to relativePath))
+                .setInputData(workDataOf(KEY_PATH to relativePath, KEY_NOW to indexNow))
                 .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                 .setConstraints(
-                    Constraints.Builder()
-                        .setRequiresCharging(requiresCharging = true)
-                        .setRequiresBatteryNotLow(requiresBatteryNotLow = true)
-                        .build(),
+                    Constraints.Builder().apply {
+                        if (requiresCharging) setRequiresCharging(requiresCharging = true)
+                        setRequiresBatteryNotLow(requiresBatteryNotLow = true)
+                    }.build(),
                 )
                 .build()
 

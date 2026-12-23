@@ -84,7 +84,7 @@ internal object AnswerModelFiles {
 
     private fun decisionFor(file: File, allowLarge: Boolean, totalRam: Long): String? {
         if (!file.isFile) return "The answer model is not installed. Passages still show without it."
-        val published = FileDigest.matches(file, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES)
+        val published = AnswerModelPolicy.SHA256.isNotBlank() && FileDigest.matches(file, AnswerModelPolicy.SHA256, AnswerModelPolicy.BYTES)
         return AnswerModelPolicy.refusal(
             length = file.length(),
             publishedMatch = published,

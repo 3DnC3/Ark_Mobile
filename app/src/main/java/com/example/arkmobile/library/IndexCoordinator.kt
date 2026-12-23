@@ -6,7 +6,10 @@ import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.ai.resource.ResourcePolicy
 import com.example.arkmobile.library.work.LibraryIndexWorker
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -55,35 +58,84 @@ internal object IndexCoordinator {
         if (gate == IndexJob.DEFER_ARCHIVE) {
             val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }.getOrNull()
             if (relative != null) {
-                LibraryIndexWorker.enqueue(context, relative)
-                val outcome = withBackgroundSlot {
-                    ZimArticleIndexer.openAndIndex(
-                        context,
-                        libraryDir,
-                        file,
-                        relative,
-                        ZimArticlePlan.CHARGING_ARTICLES,
-                    )
-                }
-                if (outcome == IndexJob.NONE || outcome == IndexJob.SKIP) {
-                    LibraryIndexWorker.cancel(context, relative)
+                try {
+                    val outcome = withBackgroundSlot {
+                        ZimArticleIndexer.openAndIndex(
+                            context,
+                            libraryDir,
+                            file,
+                            relative,
+                            ZimArticlePlan.CHARGING_ARTICLES,
+                        )
+                    }
+                    // The first article batch is searchable now. Later batches
+                    // continue without waiting for a charger. A finished or
+                    // unreadable archive does not keep a job.
+                    if (outcome == IndexJob.NONE || outcome == IndexJob.SKIP) {
+                        LibraryIndexWorker.cancel(context, relative)
+                    } else {
+                        LibraryIndexWorker.enqueueNow(context, relative)
+                    }
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) {
+                        LibraryIndexWorker.enqueueNow(context, relative)
+                    }
+                    throw cancelled
                 }
             }
             return false
         }
         if (gate != IndexJob.KEYWORD) return false
         val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }.getOrNull()
-        if (relative != null) LibraryIndexWorker.enqueue(context, relative)
-        val indexed = DocumentIndexer.ensureIndexed(
-            context,
-            libraryDir,
-            file,
-            deferrable = false,
-        )
-        if (indexed && relative != null) {
-            cancelIfSettled(context, libraryDir, relative)
+        try {
+            val indexed = DocumentIndexer.ensureIndexed(
+                context,
+                libraryDir,
+                file,
+                deferrable = false,
+            )
+            if (relative != null) scheduleRemainder(context, libraryDir, relative)
+            return indexed
+        } catch (cancelled: CancellationException) {
+            if (relative != null) {
+                withContext(NonCancellable) {
+                    LibraryIndexWorker.enqueueNow(context, relative)
+                }
+            }
+            throw cancelled
         }
-        return indexed
+    }
+
+    /**
+     * Keyword extraction already ran. Passage search does not need vectors,
+     * so a finished document waits for a charger only when embeddings remain.
+     * An unfinished extract or a ZIM with articles left is queued to run now.
+     */
+    private fun scheduleRemainder(context: Context, libraryDir: File, relativePath: String) {
+        val file = runCatching { LibraryFileAccess.resolve(libraryDir, relativePath) }.getOrNull()
+        if (file == null) {
+            LibraryIndexWorker.cancel(context, relativePath)
+            return
+        }
+        val decision = IndexSchedule.plan(
+            IndexRequest(
+                extension = file.extension,
+                verified = true,
+                readable = file.canRead() && file.length() > 0L,
+                byteCount = file.length(),
+                expectedBytes = file.length(),
+                snapshot = snapshotAt(context.applicationContext, libraryDir, relativePath, file),
+                background = false,
+                storageLow = false,
+                memoryBlocked = false,
+            ),
+        )
+        when (decision) {
+            IndexJob.KEYWORD, IndexJob.DEFER_ARCHIVE, IndexJob.CONTINUE ->
+                LibraryIndexWorker.enqueueNow(context, relativePath)
+            IndexJob.EMBEDDING_RECORD -> LibraryIndexWorker.enqueue(context, relativePath)
+            else -> LibraryIndexWorker.cancel(context, relativePath)
+        }
     }
 
     /**
@@ -262,35 +314,6 @@ internal object IndexCoordinator {
             DocumentIndexer.indexReadyPassages(context, libraryDir, file)
         } else {
             DocumentIndexer.ensureIndexed(context, libraryDir, file, deferrable = true)
-        }
-    }
-
-    private fun cancelIfSettled(context: Context, libraryDir: File, relativePath: String) {
-        val file = runCatching { LibraryFileAccess.resolve(libraryDir, relativePath) }.getOrNull()
-        if (file == null) {
-            LibraryIndexWorker.cancel(context, relativePath)
-            return
-        }
-        val snapshot = snapshotAt(context.applicationContext, libraryDir, relativePath, file)
-        val decision = IndexSchedule.plan(
-            IndexRequest(
-                extension = file.extension,
-                verified = true,
-                readable = true,
-                byteCount = file.length(),
-                expectedBytes = file.length(),
-                snapshot = snapshot,
-                background = false,
-                storageLow = false,
-                memoryBlocked = false,
-            ),
-        )
-        if (decision != IndexJob.KEYWORD &&
-            decision != IndexJob.EMBEDDING_RECORD &&
-            decision != IndexJob.DEFER_ARCHIVE &&
-            decision != IndexJob.CONTINUE
-        ) {
-            LibraryIndexWorker.cancel(context, relativePath)
         }
     }
 

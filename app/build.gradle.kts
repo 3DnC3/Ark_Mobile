@@ -64,6 +64,12 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        resources {
+            excludes += "/org/bouncycastle/pqc/**"
+        }
+    }
+
     testOptions {
         unitTests {
             // Robolectric needs the merged resources to render host-side UI tests.

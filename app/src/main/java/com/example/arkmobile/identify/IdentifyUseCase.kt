@@ -4,6 +4,10 @@ import android.content.Context
 import com.example.arkmobile.LibraryIdentifySearch
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.PhotoLabeler
+import com.example.arkmobile.ai.resource.AIResourceManager
+import com.example.arkmobile.ai.resource.OperatingMode
+import com.example.arkmobile.identify.plant.PlantIdentificationManager
+import com.example.arkmobile.identify.plant.PlantSafetyValidator
 import com.example.arkmobile.library.PlantArticleMatch
 import com.example.arkmobile.library.rag.RagHit
 import com.example.arkmobile.library.rag.RagRetriever
@@ -27,11 +31,12 @@ data class ScoredHit(
  * thresholds tuned in [IdentifyConfig].
  *
  * Caps:
- *  - ML-label, user-typed, and BioCLIP descriptions can reach at most
- *    MEDIUM on text evidence alone. BioCLIP zero-shot naming disagrees
- *    with its teacher on ~28% of species (mostly same-genus), so a lone
- *    BioCLIP name must not claim HIGH; the separate MobileNet visual
- *    corroboration in [IdentifyUseCase] can still lift MEDIUM to HIGH.
+ *  - ML-label, user-typed, BioCLIP, and OpenPlants descriptions can reach
+ *    at most MEDIUM on text evidence alone. BioCLIP zero-shot naming
+ *    disagrees with its teacher on ~28% of species (mostly same-genus), so
+ *    a lone BioCLIP name must not claim HIGH; the separate MobileNet visual
+ *    corroboration in [IdentifyUseCase] can still lift that MEDIUM to HIGH.
+ *    An OpenPlants photo score stays at MEDIUM.
  *  - A vision description flagged unclear (blurry/dark/multi-subject)
  *    always takes the LOW path: poor photos ask for a clearer photo or
  *    more information instead of guessing.
@@ -116,9 +121,10 @@ object IdentifyScoring {
             else -> ConfidenceTier.LOW
         }
 
-        // Only the vision-LLM path may claim HIGH on text coverage alone;
-        // BioCLIP/ML/user-text descriptions cap at MEDIUM here (visual
-        // corroboration elsewhere can still lift them).
+        // Only the vision-LLM path may claim HIGH on text coverage alone.
+        // BioCLIP, OpenPlants, ML labels, and user text cap at MEDIUM here.
+        // Visual corroboration elsewhere can still lift BioCLIP; OpenPlants
+        // is left at MEDIUM because a photo score is not a certain identification.
         val cappedAtMedium = description == null ||
             description.source != DescriberSource.VISION_MODEL
         if (cappedAtMedium && tier == ConfidenceTier.HIGH) tier = ConfidenceTier.MEDIUM
@@ -408,15 +414,26 @@ class IdentifyUseCase(context: Context) {
     private val visionDescriber = GemmaVisionDescriber(appContext)
     private val labelDescriber = LabelFallbackDescriber()
     private val photoLabeler = PhotoLabeler()
+    private val plantIdentifier = PlantIdentificationManager(appContext)
 
     /**
      * Outcome of the photo-description chain. BioCLIP names are kept even
      * when the acceptance gate rejects them so retrieval can still search
      * them taxonomically instead of dropping the only plant evidence.
+     * [caution] is appended to the result. It carries the do-not-eat note
+     * for an OpenPlants name and is never an edibility claim.
      */
     private data class PhotoDescription(
         val description: VisionDescription?,
         val bioClipCandidates: List<BioClipCandidate>,
+        val caution: String? = null,
+    )
+
+    /** OpenPlants ran and either named the photo or asked for the BioCLIP chain. */
+    private data class OpenPlantsRead(
+        val usable: Boolean,
+        val photo: PhotoDescription?,
+        val caution: String?,
     )
 
     /** One deepening round: query, the name it may establish, and the taxon a hit must mention. */
@@ -427,6 +444,23 @@ class IdentifyUseCase(context: Context) {
     )
 
     suspend fun identifyPhoto(photoPath: String, userDescription: String? = null): IdentifyResult {
+        // A usable OpenPlants name is looked up on its own. The BioCLIP
+        // session stays closed for that photo. Missing, uncertain, or failed
+        // classification falls through to the current chain.
+        val plantRead = readOpenPlants(photoPath)
+        if (plantRead?.usable == true && plantRead.photo != null) {
+            val described = plantRead.photo
+            val query = listOfNotNull(
+                described.description?.searchText()?.takeIf { it.isNotBlank() },
+                userDescription?.trim()?.takeIf { it.isNotBlank() },
+            ).joinToString(" ")
+            return searchAndRender(
+                query,
+                described.description,
+                bioClipCandidates = described.bioClipCandidates,
+                caution = described.caution,
+            )
+        }
         // Visual similarity against the plant database's own photos narrows
         // candidates independently of the vision model's naming. The index
         // builds in the background on first use after the DB lands.
@@ -444,7 +478,7 @@ class IdentifyUseCase(context: Context) {
                 "visual candidates=" + visualCandidates.joinToString { "${it.title}@${"%.2f".format(it.similarity)}" },
             )
         }
-        val described = describePhoto(photoPath, visualCandidates)
+        val described = describePhoto(photoPath, visualCandidates, plantRead?.caution)
         // Any details the user typed after the photo are appended to the
         // visual description's query so they sharpen retrieval without
         // replacing what the photo itself established.
@@ -452,7 +486,70 @@ class IdentifyUseCase(context: Context) {
             described.description?.searchText()?.takeIf { it.isNotBlank() },
             userDescription?.trim()?.takeIf { it.isNotBlank() },
         ).joinToString(" ")
-        return searchAndRender(query, described.description, visualCandidates, described.bioClipCandidates)
+        return searchAndRender(
+            query,
+            described.description,
+            visualCandidates,
+            described.bioClipCandidates,
+            described.caution,
+        )
+    }
+
+    /**
+     * Loads OpenPlants only for this photo, then releases it. Returns null
+     * when the package is missing, memory is low, or classification produced
+     * no names. An uncertain score is not a firm identification.
+     */
+    private suspend fun readOpenPlants(photoPath: String): OpenPlantsRead? {
+        if (!plantIdentifier.isInstalled()) return null
+        val mode = AIResourceManager.mode(appContext)
+        if (mode == OperatingMode.LOW_MEMORY || mode == OperatingMode.EMERGENCY) {
+            IdentifyLog.write(appContext, "openplants skipped under $mode")
+            return null
+        }
+        val predictions = try {
+            withTimeoutOrNull(IdentifyConfig.OPENPLANTS_TIMEOUT_MS) {
+                plantIdentifier.classify(photoPath)
+            } ?: emptyList()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: LinkageError) {
+            emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (predictions.isEmpty()) {
+            IdentifyLog.write(appContext, "openplants produced no names")
+            return null
+        }
+        val top = predictions.first()
+        val uncertain = PlantSafetyValidator.uncertain(predictions)
+        IdentifyLog.write(
+            appContext,
+            "openplants usable=${!uncertain} top=${top.name}@${"%.2f".format(top.probability)}",
+        )
+        if (uncertain) {
+            return OpenPlantsRead(
+                usable = false,
+                photo = null,
+                caution = PlantSafetyValidator.uncertainNote(predictions),
+            )
+        }
+        val candidates = predictions.map { BioClipCandidate(it.name, it.probability) }
+        return OpenPlantsRead(
+            usable = true,
+            caution = PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
+            photo = PhotoDescription(
+                description = VisionDescription(
+                    kind = SubjectKind.PLANT,
+                    name = top.name,
+                    source = DescriberSource.OPENPLANTS,
+                    alternates = predictions.drop(1).map { it.name },
+                ),
+                bioClipCandidates = candidates,
+                caution = PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
+            ),
+        )
     }
 
     suspend fun identifyWithText(text: String): IdentifyResult {
@@ -481,6 +578,7 @@ class IdentifyUseCase(context: Context) {
     private suspend fun describePhoto(
         photoPath: String,
         visualCandidates: List<VisualCandidate>,
+        caution: String? = null,
     ): PhotoDescription {
         val bioCandidates = try {
             // Staged budget: the visual stage is bounded separately from the
@@ -524,6 +622,7 @@ class IdentifyUseCase(context: Context) {
                         alternates = bioCandidates.drop(1).map { it.label },
                     ),
                     bioClipCandidates = bioCandidates,
+                    caution = caution,
                 )
             }
         }
@@ -536,7 +635,7 @@ class IdentifyUseCase(context: Context) {
         } catch (_: Exception) {
             null
         }
-        if (labels != null && !labels.isBlank()) return PhotoDescription(labels, bioCandidates)
+        if (labels != null && !labels.isBlank()) return PhotoDescription(labels, bioCandidates, caution)
         // Expensive fallback only when the cheap evidence was inconclusive.
         val vision = try {
             visionDescriber.describe(photoPath)
@@ -545,7 +644,7 @@ class IdentifyUseCase(context: Context) {
         } catch (_: Exception) {
             null
         }
-        return PhotoDescription(vision ?: labels, bioCandidates)
+        return PhotoDescription(vision ?: labels, bioCandidates, caution)
     }
 
     private suspend fun searchAndRender(
@@ -553,6 +652,7 @@ class IdentifyUseCase(context: Context) {
         description: VisionDescription?,
         visualCandidates: List<VisualCandidate> = emptyList(),
         bioClipCandidates: List<BioClipCandidate> = emptyList(),
+        caution: String? = null,
     ): IdentifyResult {
         val requestedNames = bioClipCandidates.map { it.label }
         val plantLookup = withContext(Dispatchers.IO) {
@@ -609,7 +709,9 @@ class IdentifyUseCase(context: Context) {
         // A BioCLIP name is matched taxonomically even in the first round:
         // otherwise "Phaenocoma prolifera" accepts "Ampelopteris prolifera"
         // on the shared epithet alone.
-        val initialTaxon = description?.takeIf { it.source == DescriberSource.BIOCLIP }?.name
+        val initialTaxon = description?.takeIf {
+            it.source == DescriberSource.BIOCLIP || it.source == DescriberSource.OPENPLANTS
+        }?.name
         var (tier, scored, terms) = evaluate(
             query, description, requireNameForHigh = false, requiredTaxon = initialTaxon,
         )
@@ -693,7 +795,8 @@ class IdentifyUseCase(context: Context) {
         val visualTop = visualCandidates.firstOrNull()
         if (tier == ConfidenceTier.MEDIUM && visualTop != null &&
             visualTop.similarity >= IdentifyConfig.VISUAL_HIGH_SIMILARITY &&
-            bestDescription?.unclear != true
+            bestDescription?.unclear != true &&
+            bestDescription?.source != DescriberSource.OPENPLANTS
         ) {
             val corroborated = scored.any { scoredHit ->
                 scoredHit.hit.source.contains(visualTop.title) ||
@@ -767,6 +870,7 @@ class IdentifyUseCase(context: Context) {
                         articles = plantArticles.map { it.candidate to it.hit.source },
                     ),
                 ),
+                caution = caution,
             ),
             links = links,
             imagePath = shown.firstOrNull { it.hit.imagePath != null }?.hit?.imagePath,
@@ -787,6 +891,7 @@ class IdentifyUseCase(context: Context) {
         archiveInstalled: Boolean = false,
         speciesLookup: Boolean = false,
         alternativesNote: String? = null,
+        caution: String? = null,
     ): String {
         val lines = mutableListOf<String>()
 
@@ -866,6 +971,10 @@ class IdentifyUseCase(context: Context) {
         if (!alternativesNote.isNullOrBlank()) {
             lines += ""
             lines += alternativesNote
+        }
+        if (!caution.isNullOrBlank()) {
+            lines += ""
+            lines += caution
         }
         return lines.joinToString("\n")
     }

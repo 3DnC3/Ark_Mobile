@@ -66,6 +66,7 @@ class FileImportManager(
         val updates = Channel<ImportJob>(Channel.UNLIMITED)
         var repository: DocumentIndexRepository? = null
         var collector: kotlinx.coroutines.Job? = null
+        val imported = ArrayList<File>()
         try {
             val batchRepository = DocumentIndexRepository(appContext, libraryRoot)
             repository = batchRepository
@@ -76,7 +77,11 @@ class FileImportManager(
             }
             for ((index, uri) in uris.withIndex()) {
                 ensureActive()
-                updates.trySend(importOne(index, uri, batchRepository) { updates.trySend(it) })
+                val job = importOne(index, uri, batchRepository) { updates.trySend(it) }
+                if (job.status == ImportStatus.SUCCESS && !job.outputPath.isNullOrBlank()) {
+                    imported += File(job.outputPath)
+                }
+                updates.trySend(job)
             }
         } finally {
             updates.close()
@@ -84,6 +89,32 @@ class FileImportManager(
                 collector?.join()
             } finally {
                 repository?.close()
+                indexImportedNow(imported)
+            }
+        }
+    }
+
+    /**
+     * Writes the passage index after the import connection is closed.
+     * Chat search reads that index, and this pass does not wait for a charger.
+     */
+    private suspend fun indexImportedNow(files: List<File>) {
+        if (files.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            for (file in files) {
+                if (!file.isFile) continue
+                try {
+                    IndexCoordinator.indexVerifiedDownload(
+                        appContext,
+                        libraryRoot,
+                        file,
+                        expectedBytes = file.length(),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The file is already in the library. Opening it retries the index.
+                }
             }
         }
     }
@@ -116,15 +147,6 @@ class FileImportManager(
                         importArchive(index, uri, displayName, info.sizeBytes, sniff, report)
                     ImportDisposition.CORRUPT, ImportDisposition.UNSUPPORTED ->
                         failed(index, displayName, sniff.message)
-                }
-            }
-            if (job.status == ImportStatus.SUCCESS && !job.outputPath.isNullOrBlank()) {
-                try {
-                    IndexCoordinator.scheduleIfNeeded(appContext, libraryRoot, File(job.outputPath))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // The import already succeeded. A missed schedule is retried by the startup scan.
                 }
             }
             job

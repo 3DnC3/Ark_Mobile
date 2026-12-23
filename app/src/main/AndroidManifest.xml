@@ -132,6 +132,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".ImageViewerActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".identify.IdentifyCameraActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="false" />
@@ -238,6 +242,15 @@
             android:name=".map.ProtomapsDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- WorkManager's own foreground service has no type. The Bible update
+             asks for dataSync, and Android closes the process when the type
+             is missing from this element. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -2,6 +2,7 @@ package com.example.arkmobile.notepad
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -55,6 +56,23 @@ class NotepadStoreTest {
         val blank = store.save(null, "   \n  ")
         assertEquals("Untitled note", blank.title)
         assertEquals("one two three four five", NotepadText.defaultTitle("one two three four five six seven"))
+    }
+
+    @Test
+    fun attachmentStaysWithTheNoteUntilTheNoteIsDeleted() {
+        val store = NotepadStore(tempDir())
+        val saved = store.save(null, "Field note")
+        val shot = File(tempDir(), "shot.jpg").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val attached = store.addAttachment(saved.name, shot)
+        assertNotNull(attached)
+        assertTrue(attached!!.isFile)
+        assertEquals(listOf(attached.name), store.listAttachments(saved.name).map { it.name })
+        assertEquals(listOf(saved.name), store.list().map { it.name })
+        assertTrue(shot.exists())
+        assertTrue(store.delete(saved.name))
+        assertTrue(store.list().isEmpty())
+        assertTrue(store.listAttachments(saved.name).isEmpty())
+        assertFalse(attached.exists())
     }
 
     @Test

@@ -31,11 +31,11 @@ class MainActivity : AppCompatActivity() {
         MenuItem("offline_maps", R.string.menu_maps, R.drawable.tile_maps, tintIcon = false),
         MenuItem("identify", R.string.menu_identify, R.drawable.tile_identify, tintIcon = false),
         MenuItem("tools", R.string.menu_tools, R.drawable.tile_tools, tintIcon = false),
-        MenuItem("red_filter", R.string.menu_red_filter, R.drawable.tile_red_filter, tintIcon = false),
-        MenuItem("my_library", R.string.menu_my_library, R.drawable.tile_library, tintIcon = false),
         MenuItem("locker", R.string.menu_locker, R.drawable.tile_locker, tintIcon = false),
-        MenuItem("settings", R.string.menu_settings, R.drawable.tile_settings, tintIcon = false),
+        MenuItem("my_library", R.string.menu_my_library, R.drawable.tile_library, tintIcon = false),
         MenuItem("download_center", R.string.menu_download_center, R.drawable.tile_download, tintIcon = false),
+        MenuItem("settings", R.string.menu_settings, R.drawable.tile_settings, tintIcon = false),
+        MenuItem("red_filter", R.string.menu_red_filter, R.drawable.tile_red_filter, tintIcon = false),
     )
 
     private val settingsLauncher = registerForActivityResult(

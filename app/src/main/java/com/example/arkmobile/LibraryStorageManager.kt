@@ -1,6 +1,7 @@
 package com.example.arkmobile
 
 import android.content.Context
+import android.os.storage.StorageManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -11,10 +12,33 @@ import java.io.File
 class LibraryStorageManager(private val context: Context) {
 
     /**
-     * Resolved once: getExternalFilesDir crosses into the system package
-     * manager, and every directory getter used to call it again.
+     * The phone's app-specific directory is resolved once. A chosen USB
+     * volume is checked on use so unplugging it falls back to the phone.
      */
-    private val filesRoot: File? by lazy { context.getExternalFilesDir(null) }
+    private val primaryRoot: File? by lazy { context.getExternalFilesDir(null) }
+
+    @Volatile private var resolvedRoot: File? = null
+    @Volatile private var resolvedId: String? = null
+
+    private fun filesRoot(): File {
+        val selected = SettingsManager(context).libraryVolumeId
+        val cached = resolvedRoot
+        if (cached != null && resolvedId == selected && cached.isDirectory) return cached
+        val primary = primaryRoot?.takeIf { it.isDirectory } ?: context.filesDir
+        val chosen = LibraryVolume.chooseRoot(
+            selectedId = selected,
+            volumes = if (selected == LibraryVolume.PRIMARY_ID) {
+                emptyList()
+            } else {
+                removableVolumes(context)
+            },
+            primary = primary,
+            internalFallback = context.filesDir,
+        )
+        resolvedId = selected
+        resolvedRoot = chosen
+        return chosen
+    }
 
     /**
      * Main folder for downloaded library files:
@@ -22,7 +46,7 @@ class LibraryStorageManager(private val context: Context) {
      */
     val libraryDir: File
         get() {
-            val dir = File(filesRoot, LIBRARY_FOLDER)
+            val dir = File(filesRoot(), LIBRARY_FOLDER)
             if (!dir.exists()) {
                 dir.mkdirs()
             }
@@ -34,7 +58,7 @@ class LibraryStorageManager(private val context: Context) {
      * Path: .../files/models/
      */
     val modelsDir: File
-        get() = File(filesRoot, "models").also { if (!it.exists()) it.mkdirs() }
+        get() = File(filesRoot(), "models").also { if (!it.exists()) it.mkdirs() }
 
     /**
      * Directory dedicated to repositories downloaded via the Download Center.
@@ -73,6 +97,24 @@ class LibraryStorageManager(private val context: Context) {
 
     companion object {
         const val LIBRARY_FOLDER = "library"
+
+        /**
+         * App-specific directories on removable volumes, including USB OTG.
+         * These do not need all-files access. The primary volume is omitted.
+         */
+        internal fun removableVolumes(context: Context): List<LibraryVolume.Volume> {
+            val manager = context.getSystemService(StorageManager::class.java) ?: return emptyList()
+            val primary = context.getExternalFilesDir(null)?.absolutePath
+            return context.getExternalFilesDirs(null).orEmpty().mapNotNull { dir ->
+                if (dir == null || dir.absolutePath == primary) return@mapNotNull null
+                val volume = runCatching { manager.getStorageVolume(dir) }.getOrNull() ?: return@mapNotNull null
+                if (!volume.isRemovable) return@mapNotNull null
+                val id = volume.uuid?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                if (!dir.isDirectory && !dir.mkdirs()) return@mapNotNull null
+                val label = volume.getDescription(context).ifBlank { id }
+                LibraryVolume.Volume(id = id, label = label, directory = dir, removable = true)
+            }
+        }
     }
 }
 

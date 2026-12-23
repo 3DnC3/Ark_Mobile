@@ -71,6 +71,9 @@ object IdentifyConfig {
     /** Visual stage budget: embedding plus the taxa scan must stay snappy. */
     const val BIOCLIP_TIMEOUT_MS = 30_000L
 
+    /** One-shot OpenPlants load plus classification. The session is closed either way. */
+    const val OPENPLANTS_TIMEOUT_MS = 60_000L
+
     // ---- Confidence scoring (see IdentifyScoring) ----
     // "Coverage" = fraction of query terms present in a hit's text/source.
 

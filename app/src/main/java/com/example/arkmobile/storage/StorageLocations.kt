@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import androidx.core.content.ContextCompat
+import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.R
 import com.example.arkmobile.library.LibraryDownloadService
 import java.io.File
@@ -58,6 +59,13 @@ object StorageLocations {
         appPlace(context, context.getString(R.string.storage_app_files), context.filesDir)?.let { places += it }
         context.getExternalFilesDir(null)?.let { dir ->
             appPlace(context, context.getString(R.string.storage_app_storage), dir)?.let { places += it }
+        }
+        LibraryStorageManager.removableVolumes(context).forEach { volume ->
+            appPlace(
+                context,
+                context.getString(R.string.storage_usb_app_files, volume.label),
+                volume.directory,
+            )?.let { places += it }
         }
         appPlace(context, context.getString(R.string.storage_cache), context.cacheDir)?.let { places += it }
         return places

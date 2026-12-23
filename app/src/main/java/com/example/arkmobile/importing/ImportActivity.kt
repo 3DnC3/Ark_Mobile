@@ -33,9 +33,14 @@ class ImportActivity : AppCompatActivity() {
     private var isRedFilterActive = false
     private var importing = false
     private var categoryOverride: String? = null
+    private var closeIfPickerEmpty = false
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isEmpty()) return@registerForActivityResult
+        if (uris.isEmpty()) {
+            if (closeIfPickerEmpty) finish()
+            return@registerForActivityResult
+        }
+        closeIfPickerEmpty = false
         startImport(uris)
     }
 
@@ -55,6 +60,11 @@ class ImportActivity : AppCompatActivity() {
         }
         applyThemeColors()
         updateBatchLabel()
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_FILES, false)) {
+            closeIfPickerEmpty = true
+            categoryOverride = null
+            picker.launch(arrayOf("*/*"))
+        }
     }
 
     private fun startImport(uris: List<Uri>) {
@@ -188,10 +198,16 @@ class ImportActivity : AppCompatActivity() {
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
+        private const val EXTRA_OPEN_FILES = "extra_open_files"
 
-        fun createIntent(context: Context, isRedFilterActive: Boolean): Intent {
+        fun createIntent(
+            context: Context,
+            isRedFilterActive: Boolean,
+            openFiles: Boolean = false,
+        ): Intent {
             return Intent(context, ImportActivity::class.java).apply {
                 putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive)
+                putExtra(EXTRA_OPEN_FILES, openFiles)
             }
         }
     }

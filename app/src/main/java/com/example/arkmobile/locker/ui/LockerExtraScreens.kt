@@ -420,6 +420,7 @@ private val UNIT_OPTIONS = listOf(
     "Set (SET)",
     "Spool (SPOOL)",
     "Tank (TANK)",
+    "Watts (W)",
 )
 
 internal const val HELP_NAME = "The item's name, for example 'Drinking water' or 'First aid kit'."

@@ -139,6 +139,35 @@ class CuratedZimCatalogTest {
     ) = CuratedZimCatalog.evaluate(entry, resolved, installed, capacity, { 0L }, { downloadState })
 
     @Test
+    fun installedEntriesLeaveTheSelection() {
+        val installedEntry = sampleEntry()
+        val waiting = installedEntry.copy(
+            title = "Ready.gov",
+            url = "https://download.kiwix.org/zim/zimit/ready.gov_en_all_2026-10.zim",
+        )
+        val cards = listOf(
+            CuratedCard(
+                installedEntry,
+                resolved(installedEntry, installedEntry.fileName),
+                WikipediaTierState.ALREADY_INSTALLED,
+                0L,
+                "Installed.",
+            ),
+            CuratedCard(
+                waiting,
+                resolved(waiting, waiting.fileName),
+                WikipediaTierState.AVAILABLE,
+                10L,
+                "Not installed.",
+            ),
+        )
+        assertEquals(
+            listOf(waiting),
+            CuratedZimCatalog.withoutInstalled(listOf(installedEntry, waiting), cards),
+        )
+    }
+
+    @Test
     fun evaluateInstalledUpdateAndAvailableStates() {
         val entry = sampleEntry()
         val capacity = VolumeCapacity(totalBytes = 10_000L, availableBytes = 9_000L)

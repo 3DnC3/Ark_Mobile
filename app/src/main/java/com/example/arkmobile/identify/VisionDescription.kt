@@ -8,6 +8,12 @@ enum class DescriberSource {
     /** BioCLIP 2.5 Mobile zero-shot species candidates (primary for plants). */
     BIOCLIP,
 
+    /**
+     * OpenPlants ViT species names. Capped at MEDIUM: a photo score is not
+     * a certain identification and never means the plant is safe to eat.
+     */
+    OPENPLANTS,
+
     /** ML Kit image labels (fallback when no vision model is available). */
     ML_LABELS,
 

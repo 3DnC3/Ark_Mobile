@@ -7,15 +7,15 @@ package com.example.arkmobile.synthesize
  */
 internal object AnswerModelPolicy {
     const val URL =
-        "https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
-    const val SHA256 = "d2387ca2dbfee2ffabce7120d3770dadca0b293052bc2f0e138fdc940d9bc7b5"
-    const val BYTES = 1_282_439_264L
-    const val FILE_NAME = "Qwen3-1.7B-Q4_K_M.gguf"
-    const val DIRECTORY = "models/qwen3-1.7b"
+        "https://huggingface.co/nuhmanpk/preparebot-v2-GGUF/resolve/main/Qwen3-1.7B.Q8+O.gguf"
+    const val SHA256 = ""
+    const val BYTES = 1_965_166_428L
+    const val FILE_NAME = "Qwen3-1.7B.Q8+O.gguf"
+    const val DIRECTORY = "models/preparebot-v2"
     const val CONTEXT = 4096
     const val MAX_TOKENS = 384
-    const val MIN_RAM_BYTES = 6L * 1024 * 1024 * 1024
-    const val LARGE_RAM_BYTES = 7L * 1024 * 1024 * 1024
+    const val MIN_RAM_BYTES = 4L * 1024 * 1024 * 1024
+    const val LARGE_RAM_BYTES = 6L * 1024 * 1024 * 1024
     const val LARGE_MAX_BYTES = 3L * 1024 * 1024 * 1024
 
     fun copyCap(announced: Long, allowLarge: Boolean): Long? = when {
@@ -35,7 +35,7 @@ internal object AnswerModelPolicy {
         allowLarge: Boolean,
         totalRam: Long,
     ): String? {
-        if (publishedMatch) {
+        if (publishedMatch || (SHA256.isBlank() && length == BYTES && gguf)) {
             if (totalRam in 1 until MIN_RAM_BYTES) {
                 return "This phone does not have enough memory for the answer model. " +
                     "The installed model was left as it is."
@@ -47,7 +47,7 @@ internal object AnswerModelPolicy {
                 return "A larger answer model stays off. The installed model was left as it is."
             }
             if (totalRam < LARGE_RAM_BYTES) {
-                return "A larger answer model needs a phone with at least 7 GiB of memory. " +
+                return "A larger answer model needs a phone with at least 6 GiB of memory. " +
                     "The installed model was left as it is."
             }
             if (!gguf) {

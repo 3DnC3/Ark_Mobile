@@ -26,6 +26,12 @@ class LockerRepository @Inject constructor(private val db: LockerDatabase) {
             insertSeedItems()
         }
         db.settingsDao().insertIfMissing(SettingsEntity())
+        // Existing inventories were seeded as "Other (OTHER)". The target stays 200.
+        for (item in db.itemDao().allItems()) {
+            if (item.name == "Solar panels" && item.unit.contains("OTHER", ignoreCase = true)) {
+                db.itemDao().upsert(item.copy(unit = "Watts (W)"))
+            }
+        }
     }
 
     private suspend fun insertSeedItems() {

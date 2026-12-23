@@ -49,28 +49,30 @@ import com.example.arkmobile.identify.PlantDatabase
 import com.example.arkmobile.identify.PlantIntent
 import com.example.arkmobile.identify.PlantVisualSearch
 import com.example.arkmobile.identify.PlantWebDownloader
+import com.example.arkmobile.identify.plant.PlantIdentificationManager
+import com.example.arkmobile.identify.plant.PlantModelTransfer
 import com.example.arkmobile.library.DownloadUi
 import com.example.arkmobile.library.LibraryDownloadService
 import com.example.arkmobile.library.LibraryDownloads
 import com.example.arkmobile.library.ZimText
+import com.example.arkmobile.library.rag.RagHit
 import com.example.arkmobile.library.rag.RagRetriever
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 
 class AiChatActivity : AppCompatActivity() {
 
@@ -78,6 +80,13 @@ class AiChatActivity : AppCompatActivity() {
     private lateinit var storageManager: LibraryStorageManager
     private var isRedFilterActive = false
     private var generating = false
+    /** Stop ends this turn. A library revision must not start after it. */
+    private var suppressLibraryRevision = false
+    private var librarySearch: Deferred<List<RagHit>>? = null
+    private var identifyJob: Job? = null
+    private var identifyGeneration = 0
+    /** Bumped when a new Identify search replaces the transcript. */
+    private var identifyTranscriptEpoch = 0
     private var zimExcerpt: String? = null
     private var zimSource: String? = null
     private var zimExcerptUsed = false
@@ -101,7 +110,6 @@ class AiChatActivity : AppCompatActivity() {
      * cancelled in onDestroy so the final write can complete.
      */
     private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private var historyLoadJob: Job? = null
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -111,6 +119,8 @@ class AiChatActivity : AppCompatActivity() {
 
     private var plantImportJob: Job? = null
     private var plantWebJob: Job? = null
+    private var plantModelError: String? = null
+    private var modelLoadAttempts = 0
 
     private var plantPickerFallbackLaunched = false
 
@@ -216,11 +226,42 @@ class AiChatActivity : AppCompatActivity() {
             }
         }
         if (!identifyMode) localAiManager.start()
+        var modelDownloadWasRunning = ChatModelDownload.ui.value.running
+        lifecycleScope.launch {
+            ChatModelDownload.ui.collect { ui ->
+                if (isDestroyed) return@collect
+                val justFinished = modelDownloadWasRunning && ui.finished && !ui.running
+                val justFailed = modelDownloadWasRunning && ui.failed && !ui.running
+                modelDownloadWasRunning = ui.running
+                showModelDownload(ui, justFinished, justFailed)
+            }
+        }
+        var plantModelWasRunning = PlantModelTransfer.ui.value.running
+        lifecycleScope.launch {
+            PlantModelTransfer.ui.collect { ui ->
+                if (isDestroyed) return@collect
+                val justFinished = plantModelWasRunning && ui.finished && !ui.running
+                plantModelWasRunning = ui.running
+                showPlantModelTransfer(ui, justFinished)
+            }
+        }
+        resumePlantDatabaseDownload()
         runCatching {
             getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback)
         }
         updateNetworkIndicator()
         applyThemeColors()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!identifyMode) loadChatModelWhenSafe()
+    }
+
+    override fun onStop() {
+        // Rotation keeps the engine. Leaving AI Chat frees it. Identify never loaded it.
+        if (!identifyMode && !isChangingConfigurations) localAiManager.unload()
+        super.onStop()
     }
 
     override fun onPause() {
@@ -235,18 +276,14 @@ class AiChatActivity : AppCompatActivity() {
      * Reads and parses the history off the main thread, then applies it to
      * the adapter. [parseChatHistory] also stats every referenced image.
      */
-    private fun loadChatHistoryAsync() {
-        historyLoadJob?.cancel()
-        historyLoadJob = lifecycleScope.launch { loadChatHistoryNow() }
-    }
-
     private suspend fun loadChatHistoryNow() {
         // Resolve the mode-specific file on the caller thread: identifyMode
         // may change before the IO read runs.
         val file = chatHistoryFile()
         val modeAtStart = identifyMode
+        val epochAtStart = identifyTranscriptEpoch
         val parsed = withContext(Dispatchers.IO) { readChatHistory(file) }
-        if (isDestroyed || modeAtStart != identifyMode || parsed.isEmpty()) return
+        if (isDestroyed || modeAtStart != identifyMode || epochAtStart != identifyTranscriptEpoch || parsed.isEmpty()) return
         // Insert in front: a photo identification may already have added
         // messages before the disk read finished.
         messages.addAll(0, parsed)
@@ -441,15 +478,6 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<ImageView>(R.id.iv_header_dropdown)?.visibility = View.GONE
         btnAiMenu?.setOnClickListener { showAiDropdownMenu(it) }
 
-        val layoutCardHeader = findViewById<View>(R.id.layout_card_header)
-        layoutCardHeader?.setOnClickListener {
-            toggleModelCardExpansion()
-        }
-        if (isModelCardExpanded && !identifyMode) {
-            findViewById<View>(R.id.layout_model_download)?.visibility = View.VISIBLE
-            findViewById<ImageView>(R.id.iv_toggle_model_card)?.rotation = 180f
-        }
-
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         chatAdapter = ChatAdapter(messages)
         recyclerView.layoutManager = LinearLayoutManager(this).apply {
@@ -467,12 +495,29 @@ class AiChatActivity : AppCompatActivity() {
         btnCamera.setOnClickListener { launchIdentifyCamera() }
         findViewById<MaterialButton>(R.id.btn_download_plant_db)
             ?.setOnClickListener { startPlantDatabaseDownload() }
+        findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
+            ?.setOnClickListener {
+                runCatching { startIdentifyRequirementsDownload() }
+                    .onFailure { error ->
+                        Timber.e(error, "Identify model download could not start")
+                        Toast.makeText(
+                            this,
+                            error.message ?: getString(R.string.plant_model_failed),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+            }
+        findViewById<View>(R.id.card_model_status)?.visibility =
+            if (identifyMode) View.GONE else View.VISIBLE
         refreshPlantDatabaseRow()
+        refreshIdentifyRequirements()
         applyIdentifyPromptChrome()
 
         btnSend.setOnClickListener {
-            if (generating) {
-                if (!identifyMode) localAiManager.cancelGeneration()
+            if (generating && !identifyMode) {
+                suppressLibraryRevision = true
+                librarySearch?.cancel()
+                localAiManager.cancelGeneration()
                 return@setOnClickListener
             }
             submitPromptFromInput()
@@ -499,88 +544,14 @@ class AiChatActivity : AppCompatActivity() {
         val popup = PopupMenu(this, anchor)
         popup.menuInflater.inflate(R.menu.menu_ai_chat, popup.menu)
 
-        val modelSettingsItem = popup.menu.findItem(R.id.action_model_settings)
-        modelSettingsItem?.title = if (isModelCardExpanded) {
-            getString(R.string.ai_menu_hide_model_settings)
-        } else {
-            getString(R.string.ai_menu_model_management)
-        }
-
-        if (identifyMode) {
-            popup.menu.findItem(R.id.action_identify_mode)?.isEnabled = false
-        } else {
-            popup.menu.findItem(R.id.action_chat_mode)?.isEnabled = false
-        }
         if (generating) {
-            // Clearing the list or switching modes mid-generation would invalidate
-            // the message indices captured by the in-flight generation callbacks.
+            // Clearing the list mid-generation would invalidate the message
+            // indices captured by the in-flight generation callbacks.
             popup.menu.findItem(R.id.action_clear_chat)?.isEnabled = false
-            popup.menu.findItem(R.id.action_chat_mode)?.isEnabled = false
-            popup.menu.findItem(R.id.action_identify_mode)?.isEnabled = false
         }
 
         popup.setOnMenuItemClickListener { menuItem ->
             when (menuItem.itemId) {
-                R.id.action_model_settings -> {
-                    toggleModelCardExpansion()
-                    true
-                }
-                R.id.action_chat_mode -> {
-                    if (identifyMode) switchMode(newIdentifyMode = false)
-                    true
-                }
-                R.id.action_identify_mode -> {
-                    if (!identifyMode) switchMode(newIdentifyMode = true)
-                    true
-                }
-                R.id.action_quick_water -> {
-                    sendPrompt("How do I purify water in an emergency?")
-                    true
-                }
-                R.id.action_quick_first_aid -> {
-                    sendPrompt("What are the basic first aid steps for emergency care?")
-                    true
-                }
-                R.id.action_quick_shelter -> {
-                    sendPrompt("How do I build an emergency outdoor shelter?")
-                    true
-                }
-                R.id.action_quick_fire_starting -> {
-                    sendPrompt("How do I start a fire without matches in an emergency?")
-                    true
-                }
-                R.id.action_quick_food_storage -> {
-                    sendPrompt("How do I properly store food for emergency long-term survival?")
-                    true
-                }
-                R.id.action_quick_emergency_comms -> {
-                    sendPrompt("What are the best practices for emergency radio and mesh communication?")
-                    true
-                }
-                R.id.action_quick_medical_triage -> {
-                    sendPrompt("How do I perform medical triage in a mass casualty emergency?")
-                    true
-                }
-                R.id.action_quick_bleeding_control -> {
-                    sendPrompt("What are the steps for severe bleeding control and tourniquet use?")
-                    true
-                }
-                R.id.action_quick_evacuation_plan -> {
-                    sendPrompt("How do I create and execute an emergency evacuation plan?")
-                    true
-                }
-                R.id.action_quick_power_outage -> {
-                    sendPrompt("What should I do during a prolonged power outage?")
-                    true
-                }
-                R.id.action_quick_situational_awareness -> {
-                    sendPrompt("How do I maintain situational awareness in a crisis?")
-                    true
-                }
-                R.id.action_quick_survival_checklist -> {
-                    sendPrompt("What are the essential items for an emergency survival checklist?")
-                    true
-                }
                 R.id.action_clear_chat -> {
                     val oldSize = messages.size
                     if (!generating && oldSize > 0) {
@@ -605,382 +576,208 @@ class AiChatActivity : AppCompatActivity() {
         popup.show()
     }
 
-    private fun switchMode(newIdentifyMode: Boolean) {
-        if (generating) return
-        if (newIdentifyMode == identifyMode) return
-        // Each mode keeps its own transcript: plant identifications must not
-        // leak into the general chat (and vice versa). Save the current one
-        // before the flag flips, then load the other.
-        saveChatHistory()
-        messages.clear()
-        chatAdapter.notifyDataSetChanged()
-        pendingIdentifyPhoto = null
-        pendingIdentifyMessageIndex = -1
-        identifyMode = newIdentifyMode
-        val tvHeader = findViewById<TextView>(R.id.tv_chat_header)
-        val btnCamera = findViewById<MaterialButton>(R.id.btn_identify_camera)
-
-        tvHeader.text = getString(if (identifyMode) R.string.menu_identify else R.string.menu_ai_chat)
-        btnCamera.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        applyIdentifyPromptChrome()
-
-        showModelStatus(localAiManager.getModelStatus())
-        findViewById<ImageView>(R.id.iv_toggle_model_card)?.rotation =
-            if (isModelCardExpanded && !identifyMode) 180f else 0f
-        // The engine is not started while in identify mode (see onCreate), so start
-        // it when returning to chat. start() is a no-op when no model file is present
-        // or the engine is already loading/loaded.
-        if (identifyMode) {
-            val settings = SettingsManager(this)
-            if (IdentifyEntry.stayOnChat(settings.identifyToolOpened, PlantDatabase.isInstalled(this))) {
-                showPlantDownloadHint = IdentifyEntry.showDownloadHint(
-                    stayOnChat = true,
-                    plantDatabaseInstalled = PlantDatabase.isInstalled(this),
-                )
-                settings.identifyToolOpened = true
-            }
-        }
-        if (!identifyMode) localAiManager.start()
-        refreshPlantDatabaseRow()
-        loadChatHistoryAsync()
-    }
-
-    private fun toggleModelCardExpansion(forceExpand: Boolean? = null) {
-        // The download section only exists in chat mode; in identify mode the card
-        // header tap must not flip the flag or rotate the (hidden) chevron.
-        if (identifyMode) return
-        val downloadLayout = findViewById<View>(R.id.layout_model_download) ?: return
-        val toggleIcon = findViewById<ImageView>(R.id.iv_toggle_model_card)
-
-        isModelCardExpanded = forceExpand ?: !isModelCardExpanded
-        downloadLayout.visibility = if (isModelCardExpanded && !identifyMode) View.VISIBLE else View.GONE
-        toggleIcon?.animate()?.rotation(if (isModelCardExpanded) 180f else 0f)?.setDuration(200)?.start()
-    }
-
-    private var modelDownloadJob: Job? = null
+    /** Cleared before the finished download refreshes the Identify button. */
+    private var modelDownloadRunning = false
+    private var identifierDownloadRunning = false
 
     private fun setupModelDownloadSection() {
-        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
-        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-        val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
-
-        val adapter = object : ArrayAdapter<String>(
-            this,
-            R.layout.item_spinner_selected,
-            modelTiers.map { it.levelName },
-        ) {
-            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val view = super.getDropDownView(position, convertView, parent)
-                val textView = view as? TextView ?: return view
-                val tier = modelTiers.getOrNull(position)
-                val status = localAiManager.getModelStatus()
-                val isActiveTier = tier != null &&
-                    status is AiModelStatus.Ready && status.isLoaded &&
-                    status.modelFile.name == tier.modelFileName
-                val label = tier?.levelName ?: textView.text.toString()
-                val display = if (isActiveTier) "●  $label" else "   $label"
-                val spannable = SpannableString(display)
-                if (isActiveTier) {
-                    spannable.setSpan(
-                        ForegroundColorSpan(
-                            ContextCompat.getColor(this@AiChatActivity, R.color.field_green),
-                        ),
-                        0,
-                        1,
-                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                    )
-                }
-                textView.text = spannable
-                return view
-            }
-        }.apply {
-            setDropDownViewResource(R.layout.item_spinner_dropdown)
-        }
-        spinner.adapter = adapter
-        spinner.setPopupBackgroundDrawable(cardBgColor.toDrawable())
-
-        val activeFile = (localAiManager.getModelStatus() as? AiModelStatus.Ready)?.modelFile
-        val activeName = activeFile?.name ?: localAiManager.selectedModelFileName
-        val initialIndex = modelTiers.indexOfFirst { it.modelFileName == activeName }.coerceAtLeast(0)
-        spinner.setSelection(initialIndex, false)
-
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                updateModelControls()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-        }
-
+        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_ai_model) ?: return
         btnDownload.setOnClickListener {
-            val tier = modelTiers.getOrNull(spinner.selectedItemPosition) ?: return@setOnClickListener
+            val tier = modelTiers.firstOrNull() ?: return@setOnClickListener
             val tierFile = File(storageManager.modelsDir, tier.modelFileName)
             val isDownloaded = tierFile.isFile && tierFile.length() > 0L
-            if (isDownloaded && localAiManager.getModelStatus() !is AiModelStatus.Error) {
+            if (isDownloaded && tierFile.length() == tier.expectedSizeBytes) {
                 localAiManager.switchModel(tier.modelFileName)
             } else {
                 startModelDownload(tier)
             }
         }
-
-
         updateModelControls()
     }
 
     private fun updateModelControls() {
-        findViewById<TextView>(R.id.tv_resource_summary)?.text =
-            com.example.arkmobile.ai.resource.AIResourceManager.summaryText(this)
-        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
-        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-
-        val selected = modelTiers.getOrNull(spinner.selectedItemPosition) ?: return
+        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_ai_model) ?: return
+        val selected = modelTiers.firstOrNull() ?: return
         val modelsDir = storageManager.modelsDir
         val selectedFile = File(modelsDir, selected.modelFileName)
         val isSelectedDownloaded = selectedFile.isFile && selectedFile.length() > 0L
 
+        val topDownloadLayout = findViewById<View>(R.id.layout_ai_download_top)
+        topDownloadLayout?.visibility = if (identifyMode || isSelectedDownloaded) View.GONE else View.VISIBLE
+
         val status = localAiManager.getModelStatus()
-        val activeName = (status as? AiModelStatus.Ready)?.modelFile?.name
-            ?: localAiManager.selectedModelFileName
-        val isSelectedActive = isSelectedDownloaded &&
-            activeName == selected.modelFileName &&
-            status is AiModelStatus.Ready &&
-            status.isLoaded
+        val downloading = modelDownloadRunning || ChatModelDownload.isRunning()
+        val busy = downloading || status is AiModelStatus.Loading
 
-        val downloading = modelDownloadJob?.isActive == true
-        val busy = downloading || generating || status is AiModelStatus.Loading
-
-        spinner.isEnabled = !busy
+        btnDownload.isEnabled = !busy
         when {
             downloading -> {
-                btnDownload.isEnabled = false
                 btnDownload.text = getString(R.string.btn_downloading_model)
             }
             status is AiModelStatus.Loading -> {
-                btnDownload.isEnabled = false
                 btnDownload.text = getString(R.string.ai_status_loading)
             }
-            isSelectedActive -> {
-                btnDownload.isEnabled = false
-                btnDownload.text = getString(R.string.btn_active_model)
-            }
             isSelectedDownloaded && status !is AiModelStatus.Error -> {
-                btnDownload.isEnabled = !busy
                 btnDownload.text = getString(R.string.btn_load_model)
             }
             else -> {
-                btnDownload.isEnabled = !busy
                 val hasPartial = File(storageManager.modelsDir, "${selected.modelFileName}.partial")
                     .let { it.isFile && it.length() > 0L }
                 btnDownload.text = getString(
-                    if (hasPartial) R.string.download_resume else R.string.btn_download_model,
+                    if (hasPartial) R.string.download_resume else R.string.btn_download_ai_model,
                 )
             }
         }
-        (spinner.adapter as? ArrayAdapter<*>)?.notifyDataSetChanged()
+        refreshIdentifyRequirements()
+    }
+
+    private fun chatModelInstalled(): Boolean {
+        val tier = modelTiers.firstOrNull() ?: return false
+        val file = File(storageManager.modelsDir, tier.modelFileName)
+        return file.isFile && file.length() > 0L
+    }
+
+    /** Identify screen: one tap starts the chat model and the plant identifier. */
+    private fun startIdentifyRequirementsDownload() {
+        if (!identifyMode) return
+        val tier = modelTiers.firstOrNull()
+        if (tier != null && !chatModelInstalled() && !ChatModelDownload.isRunning()) {
+            startModelDownload(tier)
+        }
+        if (!PlantIdentificationManager(this).isInstalled() && !PlantModelTransfer.isRunning()) {
+            startPlantModelDownload()
+        }
+        refreshIdentifyRequirements()
     }
 
     private fun startModelDownload(tier: AiModelTier) {
-        val modelsDir = storageManager.modelsDir
-        val targetFile = File(modelsDir, tier.modelFileName)
-        val partialFile = File(modelsDir, "${tier.modelFileName}.partial")
-
+        val targetFile = File(storageManager.modelsDir, tier.modelFileName)
         if (
             targetFile.isFile &&
             targetFile.length() == tier.expectedSizeBytes &&
             localAiManager.getModelStatus() !is AiModelStatus.Error
         ) {
             Toast.makeText(this, "${tier.modelFileName} is already downloaded!", Toast.LENGTH_SHORT).show()
-            localAiManager.switchModel(tier.modelFileName)
+            loadChatModelWhenSafe()
             return
         }
+        modelDownloadRunning = true
+        val progressBar = findViewById<ProgressBar>(
+            if (identifyMode) R.id.progress_identify_model else R.id.progress_ai_model_download,
+        )
+        val tvProgress = findViewById<TextView>(
+            if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
+        )
+        val btnDownload = findViewById<MaterialButton>(
+            if (identifyMode) R.id.btn_download_identify_requirements else R.id.btn_download_ai_model,
+        )
+        btnDownload?.isEnabled = false
+        btnDownload?.text = getString(
+            if (identifyMode) R.string.identify_requirements_downloading else R.string.btn_downloading_model,
+        )
+        progressBar?.visibility = View.VISIBLE
+        tvProgress?.visibility = View.VISIBLE
+        progressBar?.isIndeterminate = true
+        tvProgress?.text = getString(
+            if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting,
+        )
+        ChatModelDownload.start(this, tier.modelFileName, tier.downloadUrl, tier.expectedSizeBytes)
+        updateModelControls()
+    }
 
-        val progressBar = findViewById<ProgressBar>(R.id.progress_model_download) ?: return
-        val tvProgress = findViewById<TextView>(R.id.tv_download_progress) ?: return
-        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_model) ?: return
-        val spinner = findViewById<Spinner>(R.id.spinner_model_tier) ?: return
-
-        btnDownload.isEnabled = false
-        btnDownload.text = getString(R.string.btn_downloading_model)
-        spinner.isEnabled = false
-        progressBar.visibility = View.VISIBLE
-        tvProgress.visibility = View.VISIBLE
-        progressBar.isIndeterminate = true
-        tvProgress.text = getString(R.string.ai_download_connecting)
-
-        modelDownloadJob?.cancel()
-        modelDownloadJob = lifecycleScope.launch(Dispatchers.IO) {
-            var connection: HttpURLConnection? = null
-            try {
-                if (!modelsDir.exists()) modelsDir.mkdirs()
-                var already = if (partialFile.isFile) partialFile.length() else 0L
-                if (already > 0L && tier.expectedSizeBytes > 0L && already > tier.expectedSizeBytes) {
-                    // Oversize partial cannot belong to this model; start clean.
-                    partialFile.delete()
-                    already = 0L
-                }
-
-                var currentUrl = tier.downloadUrl
-                var responseCode: Int
-                var redirects = 0
-
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val url = URL(currentUrl)
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 20_000
-                        readTimeout = 60_000
-                        requestMethod = "GET"
-                        setRequestProperty("User-Agent", "ArkMobile/1.0")
-                        if (already > 0L) setRequestProperty("Range", "bytes=$already-")
-                        instanceFollowRedirects = false
-                    }
-                    responseCode = conn.responseCode
-                    if (responseCode in 300..399 && redirects < 5) {
-                        val loc = conn.getHeaderField("Location")
-                        conn.disconnect()
-                        if (!loc.isNullOrBlank()) {
-                            currentUrl = URL(url, loc).toString()
-                            redirects++
-                            continue
-                        }
-                    }
-                    connection = conn
-                    break
-                }
-
-                val rangeTotal = connection.getHeaderField("Content-Range")
-                    ?.substringAfter('/', "")?.trim()?.toLongOrNull()
-                val alreadyComplete = responseCode == 416 && already > 0L &&
-                    (already == tier.expectedSizeBytes || rangeTotal == already)
-                if (responseCode == 416 && !alreadyComplete) {
-                    // The partial is longer than the server's file: stale, remove it.
-                    partialFile.delete()
-                    error("Server returned HTTP 416 for the partial download; the partial file was removed.")
-                }
-                if (!alreadyComplete && responseCode !in 200..299) {
-                    error("Server returned HTTP $responseCode")
-                }
-                val append = responseCode == 206
-                if (append) {
-                    val start = connection.getHeaderField("Content-Range")
-                        ?.substringAfter("bytes ", "")?.substringBefore("-")?.toLongOrNull()
-                    if (start != null && start != already) {
-                        partialFile.delete()
-                        error("The unfinished model file does not match the server; the partial file was removed.")
-                    }
-                }
-
-                val activeConnection = connection
-                val contentLength = activeConnection.contentLengthLong
-                val totalBytes = when {
-                    append && contentLength > 0L -> already + contentLength
-                    contentLength > 0L -> contentLength
-                    else -> tier.expectedSizeBytes
-                }
-                var bytesWritten = if (alreadyComplete || append) already else 0L
-
-                if (!alreadyComplete) {
-                activeConnection.inputStream.use { input ->
-                    FileOutputStream(partialFile, append).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var lastUpdate = SystemClock.elapsedRealtime()
-
-                        while (true) {
-                            coroutineContext.ensureActive()
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            output.write(buffer, 0, read)
-                            bytesWritten += read
-
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastUpdate > 150) {
-                                lastUpdate = now
-                                val percent = if (totalBytes > 0L) {
-                                    ((bytesWritten * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                } else {
-                                    0
-                                }
-                                val writtenMb = bytesWritten / (1024 * 1024)
-                                val totalMb = totalBytes / (1024 * 1024)
-                                withContext(Dispatchers.Main) {
-                                    progressBar.isIndeterminate = false
-                                    progressBar.progress = percent
-                                    tvProgress.text = getString(R.string.ai_downloading_progress, percent, writtenMb, totalMb)
-                                }
-                            }
-                        }
-                        output.flush()
-                    }
-                }
-                }
-
-                if (bytesWritten <= 0L) {
-                    error("Downloaded file was empty")
-                }
-                if (totalBytes > 0L && bytesWritten != totalBytes) {
-                    error("Incomplete download ($bytesWritten / $totalBytes bytes)")
-                }
-
-                if (targetFile.exists() && !targetFile.delete()) {
-                    error("Could not replace existing model file")
-                }
-                if (!partialFile.renameTo(targetFile)) {
-                    error("Could not save downloaded model file")
-                }
-                // Start loading immediately on the manager worker (not gated on
-                // the UI coroutine) so the first download always auto-loads.
-                localAiManager.switchModel(tier.modelFileName)
-
-                withContext(Dispatchers.Main) {
-                    progressBar.visibility = View.GONE
-                    tvProgress.visibility = View.GONE
-                    Toast.makeText(this@AiChatActivity, "Downloaded ${tier.modelFileName}!", Toast.LENGTH_SHORT).show()
-                    updateModelControls()
-                }
-            } catch (_: CancellationException) {
-                // Keep the partial file: the download can be resumed from here.
-                withContext(Dispatchers.Main) {
-                    progressBar.visibility = View.GONE
-                    tvProgress.text = getString(R.string.ai_download_cancelled)
-                    updateModelControls()
-                }
-            } catch (e: Exception) {
-                // Keep a partial shorter than the full model so it can resume;
-                // an oversize partial is stale/corrupt and would never match.
-                if (partialFile.isFile && tier.expectedSizeBytes > 0L &&
-                    partialFile.length() > tier.expectedSizeBytes
-                ) {
-                    partialFile.delete()
-                }
-                withContext(Dispatchers.Main) {
-                    progressBar.visibility = View.GONE
-                    tvProgress.text = getString(R.string.ai_download_failed, e.message.orEmpty())
-                    Toast.makeText(this@AiChatActivity, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
-                    updateModelControls()
-                }
-            } finally {
-                connection?.disconnect()
-            }
+    /**
+     * Loads the chat engine after the file is on disk. Identify does not
+     * load it; the engine is only opened from AI Chat.
+     */
+    private fun loadChatModelWhenSafe() {
+        if (identifyMode) return
+        if (!chatModelInstalled()) return
+        val status = localAiManager.getModelStatus()
+        if (status is AiModelStatus.Ready && status.isLoaded) {
+            modelLoadAttempts = 0
+            return
         }
+        if (status is AiModelStatus.Loading) return
+        if (modelLoadAttempts >= 2) return
+        modelLoadAttempts++
+        val name = modelTiers.firstOrNull()?.modelFileName ?: return
+        localAiManager.switchModel(name)
+    }
+
+    private fun showModelDownload(ui: ChatModelDownload.Ui, justFinished: Boolean, justFailed: Boolean) {
+        if (isDestroyed) return
+        modelDownloadRunning = ui.running
+        val progressBar = findViewById<ProgressBar>(
+            if (identifyMode) R.id.progress_identify_model else R.id.progress_ai_model_download,
+        )
+        val tvProgress = findViewById<TextView>(
+            if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
+        )
+        val btnDownload = findViewById<MaterialButton>(
+            if (identifyMode) R.id.btn_download_identify_requirements else R.id.btn_download_ai_model,
+        )
+        if (ui.running) {
+            btnDownload?.isEnabled = false
+            btnDownload?.text = getString(
+                if (identifyMode) R.string.identify_requirements_downloading else R.string.btn_downloading_model,
+            )
+            progressBar?.visibility = View.VISIBLE
+            tvProgress?.visibility = View.VISIBLE
+            val known = ui.totalBytes > 0L
+            progressBar?.isIndeterminate = !known
+            if (known) progressBar?.progress = ui.percent
+            val writtenMb = (ui.writtenBytes / (1024 * 1024)).toInt()
+            val totalMb = (ui.totalBytes / (1024 * 1024)).toInt()
+            tvProgress?.text = if (!known) {
+                getString(if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting)
+            } else if (identifyMode) {
+                getString(R.string.identify_model_progress, ui.percent, writtenMb, totalMb)
+            } else {
+                getString(R.string.ai_downloading_progress, ui.percent, writtenMb, totalMb)
+            }
+        } else if (justFailed) {
+            progressBar?.visibility = View.GONE
+            tvProgress?.visibility = View.VISIBLE
+            tvProgress?.text = getString(R.string.ai_download_failed, ui.message)
+            Toast.makeText(this, getString(R.string.ai_download_failed, ui.message), Toast.LENGTH_LONG).show()
+        } else if (justFinished) {
+            progressBar?.visibility = View.GONE
+            tvProgress?.visibility = View.GONE
+            if (ui.fileName.isNotBlank()) {
+                Toast.makeText(this, "Downloaded ${ui.fileName}!", Toast.LENGTH_SHORT).show()
+            }
+            loadChatModelWhenSafe()
+        }
+        updateModelControls()
+        refreshIdentifyRequirements()
+    }
+
+    private fun showPlantModelTransfer(ui: PlantModelTransfer.Ui, justFinished: Boolean) {
+        if (isDestroyed || !identifyMode) return
+        identifierDownloadRunning = ui.running
+        if (ui.running) {
+            showPlantModelProgress(ui.percent, ui.written, ui.total)
+        } else if (justFinished) {
+            plantModelError = null
+            Toast.makeText(this, R.string.plant_model_downloaded, Toast.LENGTH_SHORT).show()
+        } else if (!ui.error.isNullOrBlank() && !ui.error.contains("cancelled")) {
+            plantModelError = ui.error
+        }
+        refreshIdentifyRequirements()
     }
 
     private fun showModelStatus(status: AiModelStatus) {
+        val card = findViewById<View>(R.id.card_model_status)
         val dotView = findViewById<View>(R.id.view_model_status_dot)
         val tvLoadState = findViewById<TextView>(R.id.tv_model_load_state)
-        val downloadLayout = findViewById<View>(R.id.layout_model_download)
-        val toggleIcon = findViewById<ImageView>(R.id.iv_toggle_model_card)
         if (identifyMode) {
-            dotView?.visibility = View.GONE
-            tvLoadState?.visibility = View.GONE
-            downloadLayout?.visibility = View.GONE
-            toggleIcon?.visibility = View.GONE
+            card?.visibility = View.GONE
             return
         }
+        card?.visibility = View.VISIBLE
 
-        toggleIcon?.visibility = View.VISIBLE
         dotView?.visibility = View.VISIBLE
         tvLoadState?.visibility = View.VISIBLE
-        downloadLayout?.visibility = if (isModelCardExpanded) View.VISIBLE else View.GONE
 
         val isLoaded = status is AiModelStatus.Ready && status.isLoaded
         val isLoading = status is AiModelStatus.Loading
@@ -1003,6 +800,11 @@ class AiChatActivity : AppCompatActivity() {
         tvLoadState?.setTextColor(indicatorColor)
 
         updateModelControls()
+        if (status is AiModelStatus.Ready && status.isLoaded) {
+            modelLoadAttempts = 0
+        } else if (status is AiModelStatus.Error && chatModelInstalled()) {
+            loadChatModelWhenSafe()
+        }
     }
 
     private fun setGenerating(active: Boolean) {
@@ -1016,14 +818,11 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun applyIdentifyPromptChrome() {
-        val prefix = findViewById<TextView>(R.id.tv_identify_preprompt) ?: return
         val etInput = findViewById<EditText>(R.id.et_prompt_input) ?: return
         val examples = findViewById<TextView>(R.id.tv_identify_examples)
-        prefix.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        examples?.visibility = if (identifyMode && pendingIdentifyPhoto != null) {
-            View.VISIBLE
-        } else {
-            View.GONE
+        examples?.visibility = if (identifyMode) View.VISIBLE else View.GONE
+        if (identifyMode) {
+            examples?.text = getString(R.string.identify_description_examples)
         }
         etInput.hint = when {
             !identifyMode -> getString(R.string.prompt_hint)
@@ -1037,7 +836,7 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun submitPromptFromInput() {
-        if (generating) return
+        if (generating && !identifyMode) return
         val etInput = findViewById<EditText>(R.id.et_prompt_input) ?: return
         val promptText = etInput.text.toString().trim()
         if (identifyMode && pendingIdentifyPhoto != null) {
@@ -1057,19 +856,13 @@ class AiChatActivity : AppCompatActivity() {
      */
     private fun stageIdentificationPhoto(photoPath: String) {
         if (isDestroyed || !::chatAdapter.isInitialized) return
-        // A new picture replaces one that is still waiting for a description.
-        if (pendingIdentifyPhoto != null && pendingIdentifyMessageIndex in messages.indices) {
-            messages.removeAt(pendingIdentifyMessageIndex)
-            chatAdapter.notifyItemRemoved(pendingIdentifyMessageIndex)
-            pendingIdentifyMessageIndex = -1
-        }
-        messages.add(ChatMessage(MessageSender.USER, getString(R.string.identify_preprompt), photoPath))
+        // A new picture replaces the previous transcript before the next question.
+        val userMessage = ChatMessage(MessageSender.USER, getString(R.string.identify_preprompt), photoPath)
+        beginIdentifyTurn(listOf(userMessage))
         pendingIdentifyPhoto = photoPath
-        pendingIdentifyMessageIndex = messages.lastIndex
-        chatAdapter.notifyItemInserted(pendingIdentifyMessageIndex)
-
-        val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
-        recyclerView.scrollToPosition(pendingIdentifyMessageIndex)
+        pendingIdentifyMessageIndex = 0
+        setSearching(active = false)
+        findViewById<RecyclerView>(R.id.rv_chat_messages).scrollToPosition(0)
         applyIdentifyPromptChrome()
         focusDescriptionInput()
     }
@@ -1100,47 +893,71 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     private fun startIdentification(photoPath: String, description: String) {
-        val aiMessageIndex = messages.size
+        val preprompt = getString(R.string.identify_preprompt)
+        val messageText = if (description.isBlank()) preprompt else "$preprompt $description"
+        val userMessage = ChatMessage(MessageSender.USER, messageText, photoPath)
         val aiMessage = ChatMessage(MessageSender.AI, "...")
-        messages.add(aiMessage)
-        chatAdapter.notifyItemInserted(aiMessageIndex)
-
+        val generation = beginIdentifyTurn(listOf(userMessage, aiMessage))
+        val aiMessageIndex = 1
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.scrollToPosition(aiMessageIndex)
         setSearching(active = true)
-        lifecycleScope.launch(Dispatchers.Main) {
+        identifyJob = lifecycleScope.launch(Dispatchers.Main) {
             try {
                 localAiManager.identifyPhoto(
                     photoPath,
                     description.takeIf { it.isNotBlank() },
                 ).collect { result ->
-                    if (isDestroyed) return@collect
+                    if (isDestroyed || generation != identifyGeneration) return@collect
                     aiMessage.text = result.message
                     aiMessage.sourceLinks = result.links
                     aiMessage.imagePath = result.imagePath
                     aiMessage.imageLink = result.imageLink
-                    // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
-                if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
+                if (!isDestroyed && generation == identifyGeneration &&
+                    (aiMessage.text.isBlank() || aiMessage.text == "...")
+                ) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (!isDestroyed) {
+                if (!isDestroyed && generation == identifyGeneration) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } finally {
-                if (!isDestroyed) setSearching(active = false)
+                if (!isDestroyed && generation == identifyGeneration) setSearching(active = false)
             }
         }
     }
 
+    /**
+     * A new Identify question drops the previous transcript. The lookup then
+     * sees only this photo or description, and a second search is not stuck
+     * on the last answer.
+     */
+    private fun beginIdentifyTurn(turns: List<ChatMessage>): Int {
+        val generation = ++identifyGeneration
+        identifyJob?.cancel()
+        identifyTranscriptEpoch++
+        messages.clear()
+        messages.addAll(turns)
+        chatAdapter.notifyDataSetChanged()
+        val historyFile = chatHistoryFile()
+        historyScope.launch {
+            runCatching {
+                historyFile.delete()
+                File(historyFile.parentFile, "${historyFile.name}.tmp").delete()
+            }
+        }
+        return generation
+    }
+
     private fun sendPrompt(prompt: String) {
-        if (generating) return
+        if (generating && !identifyMode) return
         if (identifyMode) {
             sendLibraryAnswer(prompt)
             return
@@ -1152,7 +969,7 @@ class AiChatActivity : AppCompatActivity() {
 
         // Add Placeholder AI Message
         val aiMessageIndex = messages.size
-        val aiMessage = ChatMessage(MessageSender.AI, "...")
+        val aiMessage = ChatMessage(MessageSender.AI, "...", stillWorking = true)
         messages.add(aiMessage)
         chatAdapter.notifyItemInserted(aiMessageIndex)
 
@@ -1169,127 +986,72 @@ class AiChatActivity : AppCompatActivity() {
         // greeting reply. Retrieval would otherwise match passages that
         // merely contain the word and derail the answer into source talk.
         if (!useAttached && isGreetingPrompt(prompt)) {
+            aiMessage.stillWorking = false
             aiMessage.text = getString(R.string.ai_greeting_reply)
             chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
             return
         }
         setGenerating(true)
+        suppressLibraryRevision = false
         lifecycleScope.launch(Dispatchers.Main) {
+            // Search while the model answers from its own knowledge. The engine
+            // is one thread, so a library revision starts only after that answer.
+            val search = if (useAttached) {
+                null
+            } else {
+                async(Dispatchers.IO) { retrieveLibraryHits(prompt) }.also { librarySearch = it }
+            }
             try {
-            val prepared = withContext(Dispatchers.IO) {
-                modelPrompt(prompt, if (useAttached) attached else null)
-            }
-            if (isDestroyed) return@launch
-            // The user's bubble keeps exactly what they typed. The source
-            // label (prepared.second) previously got appended into it after
-            // retrieval, showing text the user never entered; sources now
-            // appear only as citations inside the assistant's reply.
-            // A picture from the cited sources (when present) shows in the
-            // answer's own photo bubble above its text.
-            prepared.imageHit?.let { hit ->
-                val imageFile = hit.imagePath
-                if (imageFile != null && File(imageFile).isFile) {
-                    aiMessage.imagePath = imageFile
-                    aiMessage.imageLink = RagRetriever.sourceCitations(listOf(hit)).firstOrNull()
-                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                val firstPrompt = if (useAttached) {
+                    ZimText.prompt(attached.orEmpty(), prompt)
+                } else {
+                    ownAnswerPrompt(prompt)
                 }
-            }
-            val answer = StringBuilder()
-            val channels = linkedMapOf<String, StringBuilder>()
-            var lastUiUpdateMs = 0L
-            localAiManager.generateResponseStream(prepared.promptText).collect { event ->
-                    if (isDestroyed) return@collect
-                    when (event) {
-                        is AiResponseEvent.Text -> answer.append(event.text)
-                        is AiResponseEvent.Channel -> {
-                            channels.getOrPut(event.name) { StringBuilder() }.append(event.text)
-                        }
-                        AiResponseEvent.ModelMissing -> {
-                            aiMessage.text = getString(
-                                R.string.setting_ai_missing,
-                                AppConstants.AI_MODEL_FILENAME,
-                                storageManager.modelsDir.absolutePath,
-                            )
-                        }
-                        AiResponseEvent.Stopped -> {
-                            val partial = renderResponse(channels, answer)
-                            aiMessage.text = if (partial.isBlank()) {
-                                getString(R.string.ai_response_stopped)
-                            } else {
-                                partial + "\n\n" + getString(R.string.ai_response_stopped)
-                            }
-                        }
-                        is AiResponseEvent.Failed -> {
-                            aiMessage.text = getString(R.string.setting_ai_error, event.message)
-                        }
+                val first = streamAnswer(aiMessage, aiMessageIndex, firstPrompt, replaceExisting = false)
+                if (isDestroyed) return@launch
+                if (first != StreamKind.Completed || suppressLibraryRevision) {
+                    search?.cancel()
+                    return@launch
+                }
+                val hits = if (search == null) {
+                    emptyList()
+                } else {
+                    try {
+                        search.await()
+                    } catch (cancelled: CancellationException) {
+                        if (!isActive || !suppressLibraryRevision) throw cancelled
+                        return@launch
                     }
-                    if (event is AiResponseEvent.Text || event is AiResponseEvent.Channel) {
-                        val rendered = renderResponse(channels, answer)
-                        if (rendered.isNotEmpty()) aiMessage.text = rendered
-                    }
-                    // No manual scroll here: stackFromEnd keeps the last item
-                    // anchored to the bottom as it grows. Repaint at most every
-                    // ~80ms (and only rebind the text) so the bubble expands in
-                    // fewer, smoother steps instead of jumping on every token.
-                    val now = SystemClock.elapsedRealtime()
-                    val terminal = event !is AiResponseEvent.Text && event !is AiResponseEvent.Channel
-                    if (terminal || lastUiUpdateMs == 0L || now - lastUiUpdateMs >= 80L) {
-                        lastUiUpdateMs = now
+                }
+                if (isDestroyed || suppressLibraryRevision || hits.isEmpty()) return@launch
+                val imageHit = hits.firstOrNull { it.imagePath != null }
+                imageHit?.let { hit ->
+                    val imageFile = hit.imagePath
+                    if (imageFile != null && File(imageFile).isFile) {
+                        aiMessage.imagePath = imageFile
+                        aiMessage.imageLink = RagRetriever.sourceCitations(listOf(hit)).firstOrNull()
                         chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                     }
                 }
-            // Quotes stay on one page so lines from other passages are not
-            // mixed in. The Sources line lists every passage used in the
-            // answer, with its file name and page, and each label is tappable.
-            // A PDF opens on that page. The picture's source stays first.
-            if (!isDestroyed && answer.isNotBlank() && prepared.hits.isNotEmpty()) {
-                val terms = RagRetriever.termsOf(prompt)
-                val primaryHit = prepared.imageHit ?: prepared.hits.firstOrNull()
-                val primaryText = primaryHit?.let { hit ->
-                    withContext(Dispatchers.IO) {
-                        RagRetriever.pageText(applicationContext, storageManager.libraryDir, hit)
-                    }
-                } ?: ""
-                val quotes = IdentifyScoring.chatSourceQuotes(primaryText, terms)
-                val sections = quotes.joinToString("\n") { "\"$it\"" }
-                val orderedHits = buildList {
-                    primaryHit?.let { add(it) }
-                    prepared.hits.filter { it !== primaryHit }.forEach { add(it) }
+                val draft = aiMessage.text.takeIf { it.isNotBlank() && it != "..." }.orEmpty()
+                val revised = streamAnswer(
+                    aiMessage,
+                    aiMessageIndex,
+                    revisionPrompt(prompt, hits, draft),
+                    replaceExisting = true,
+                )
+                if (!isDestroyed && !suppressLibraryRevision &&
+                    (revised == StreamKind.Completed || revised == StreamKind.Failed)
+                ) {
+                    appendSourceCitations(aiMessage, aiMessageIndex, prompt, hits, imageHit)
                 }
-                val chatLinks = RagRetriever.sourceCitations(orderedHits)
-                val sourceLine = RagRetriever.sourceLine(chatLinks)
-                if (sections.isNotBlank() || sourceLine.isNotEmpty()) {
-                    aiMessage.text = buildString {
-                        append(aiMessage.text.trimEnd())
-                        if (sections.isNotBlank()) {
-                            append("\n\nFrom the sources:\n").append(sections)
-                        }
-                        if (sourceLine.isNotEmpty()) {
-                            append("\n\n").append(sourceLine)
-                        }
-                    }
-                    aiMessage.sourceLinks = chatLinks
-                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
-                }
-            }
-            // Nothing in the library covered the question: mark the answer as
-            // general model knowledge instead of implying it came from the
-            // user's downloaded documents.
-            if (!isDestroyed && answer.isNotBlank() && prepared.hits.isEmpty() && !useAttached) {
-                aiMessage.text = buildString {
-                    append(aiMessage.text.trimEnd())
-                    append("\n\n")
-                    append(getString(R.string.chat_no_library_match))
-                }
-                chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
-            }
-            if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
-                // Safety net: never strand the placeholder if the stream ends empty.
-                aiMessage.text = getString(R.string.ai_empty_response)
-            }
             } finally {
+                if (librarySearch === search) librarySearch = null
                 if (!isDestroyed) {
-                    // Flush any tokens coalesced by the ~80ms throttle above.
+                    aiMessage.stillWorking = false
+                    if (aiMessage.text.isBlank() || aiMessage.text == "...") {
+                        aiMessage.text = getString(R.string.ai_empty_response)
+                    }
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                     setGenerating(false)
                 }
@@ -1297,20 +1059,103 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 
+    private enum class StreamKind { Completed, Stopped, Failed }
+
+    /**
+     * Streams one model reply into [aiMessage]. When [replaceExisting] is set,
+     * the text already on screen stays until the first new token arrives.
+     */
+    private suspend fun streamAnswer(
+        aiMessage: ChatMessage,
+        aiMessageIndex: Int,
+        promptText: String,
+        replaceExisting: Boolean,
+    ): StreamKind {
+        val answer = StringBuilder()
+        val channels = linkedMapOf<String, StringBuilder>()
+        val kept = if (replaceExisting) aiMessage.text else null
+        var started = false
+        var kind = StreamKind.Completed
+        var lastUiUpdateMs = 0L
+        localAiManager.generateResponseStream(promptText).collect { event ->
+            if (isDestroyed) return@collect
+            when (event) {
+                is AiResponseEvent.Text -> {
+                    answer.append(event.text)
+                    if (event.text.isNotEmpty()) started = true
+                }
+                is AiResponseEvent.Channel -> {
+                    channels.getOrPut(event.name) { StringBuilder() }.append(event.text)
+                    if (event.text.isNotEmpty()) started = true
+                }
+                AiResponseEvent.ModelMissing -> {
+                    kind = StreamKind.Failed
+                    if (answer.isBlank() && !kept.isNullOrBlank() && kept != "...") {
+                        aiMessage.text = kept
+                    } else {
+                        aiMessage.text = getString(
+                            R.string.setting_ai_missing,
+                            AppConstants.AI_MODEL_FILENAME,
+                            storageManager.modelsDir.absolutePath,
+                        )
+                    }
+                }
+                AiResponseEvent.Stopped -> {
+                    kind = StreamKind.Stopped
+                    val partial = renderResponse(channels, answer)
+                    val stopped = getString(R.string.ai_response_stopped)
+                    aiMessage.text = when {
+                        partial.isNotBlank() -> partial + "\n\n" + stopped
+                        !kept.isNullOrBlank() && kept != "..." -> kept.trimEnd() + "\n\n" + stopped
+                        else -> stopped
+                    }
+                }
+                is AiResponseEvent.Failed -> {
+                    val nothingNew = answer.isBlank()
+                    val emptyModel = nothingNew &&
+                        event.message.contains("no response", ignoreCase = true)
+                    if (replaceExisting && nothingNew && !kept.isNullOrBlank() && kept != "...") {
+                        aiMessage.text = kept
+                        kind = StreamKind.Failed
+                    } else if (!replaceExisting && emptyModel) {
+                        // The first pass can finish empty. Library passages may still answer.
+                        kind = StreamKind.Completed
+                    } else {
+                        kind = StreamKind.Failed
+                        aiMessage.text = getString(R.string.setting_ai_error, event.message)
+                    }
+                }
+            }
+            if (event is AiResponseEvent.Text || event is AiResponseEvent.Channel) {
+                val rendered = renderResponse(channels, answer)
+                if (rendered.isNotEmpty() && (started || !replaceExisting)) {
+                    aiMessage.text = rendered
+                }
+            }
+            val now = SystemClock.elapsedRealtime()
+            val terminal = event !is AiResponseEvent.Text && event !is AiResponseEvent.Channel
+            if (terminal || lastUiUpdateMs == 0L || now - lastUiUpdateMs >= 80L) {
+                lastUiUpdateMs = now
+                chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+            }
+        }
+        return kind
+    }
+
     private fun sendLibraryAnswer(prompt: String) {
         val preprompt = getString(R.string.identify_preprompt)
-        messages.add(ChatMessage(MessageSender.USER, "$preprompt $prompt"))
-        val aiMessageIndex = messages.size
         val aiMessage = ChatMessage(MessageSender.AI, "...")
-        messages.add(aiMessage)
-        chatAdapter.notifyItemRangeInserted(aiMessageIndex - 1, 2)
+        val generation = beginIdentifyTurn(
+            listOf(ChatMessage(MessageSender.USER, "$preprompt $prompt"), aiMessage),
+        )
+        val aiMessageIndex = 1
         val recyclerView = findViewById<RecyclerView>(R.id.rv_chat_messages)
         recyclerView.scrollToPosition(aiMessageIndex)
         setSearching(active = true)
-        lifecycleScope.launch(Dispatchers.Main) {
+        identifyJob = lifecycleScope.launch(Dispatchers.Main) {
             try {
                 localAiManager.answerExplanation(prompt).collect { result ->
-                    if (isDestroyed) return@collect
+                    if (isDestroyed || generation != identifyGeneration) return@collect
                     aiMessage.text = result.message
                     aiMessage.sourceLinks = result.links
                     aiMessage.imagePath = result.imagePath
@@ -1318,32 +1163,33 @@ class AiChatActivity : AppCompatActivity() {
                     // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
-                if (!isDestroyed && (aiMessage.text.isBlank() || aiMessage.text == "...")) {
+                if (!isDestroyed && generation == identifyGeneration &&
+                    (aiMessage.text.isBlank() || aiMessage.text == "...")
+                ) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (!isDestroyed) {
+                if (!isDestroyed && generation == identifyGeneration) {
                     aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
             } finally {
-                if (!isDestroyed) setSearching(active = false)
+                if (!isDestroyed && generation == identifyGeneration) setSearching(active = false)
             }
         }
     }
 
     private fun setSearching(active: Boolean) {
+        // Identify keeps Photo and Send enabled so a second search can replace
+        // a search that is still running. Chat mode uses setGenerating instead.
         generating = active
-        findViewById<EditText>(R.id.et_prompt_input).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_send_prompt).isEnabled = !active
-        findViewById<MaterialButton>(R.id.btn_identify_camera).isEnabled = !active
     }
 
     private fun launchIdentifyCamera() {
-        if (generating || !identifyMode) return
+        if (!identifyMode) return
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted) {
@@ -1428,10 +1274,156 @@ class AiChatActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Center Identify control. Stays until the chat model file and the
+     * OpenPlants package are both installed, then the whole group is removed.
+     */
+    private fun refreshIdentifyRequirements() {
+        val layout = findViewById<View>(R.id.layout_identify_requirements) ?: return
+        if (!identifyMode) {
+            layout.visibility = View.GONE
+            return
+        }
+        val modelReady = chatModelInstalled()
+        val identifierReady = PlantIdentificationManager(this).isInstalled()
+        if (modelReady && identifierReady) {
+            layout.visibility = View.GONE
+            return
+        }
+        layout.visibility = View.VISIBLE
+        val btn = findViewById<MaterialButton>(R.id.btn_download_identify_requirements) ?: return
+        val modelBusy = modelDownloadRunning || ChatModelDownload.isRunning()
+        val identifierBusy = identifierDownloadRunning || PlantModelTransfer.isRunning()
+        btn.isEnabled = !modelBusy && !identifierBusy
+        btn.text = getString(
+            if (modelBusy || identifierBusy) {
+                R.string.identify_requirements_downloading
+            } else {
+                R.string.identify_requirements_download_button
+            },
+        )
+        val modelBar = findViewById<ProgressBar>(R.id.progress_identify_model)
+        val modelStatus = findViewById<TextView>(R.id.tv_identify_model_status)
+        if (modelBusy) {
+            modelBar?.visibility = View.VISIBLE
+            modelStatus?.visibility = View.VISIBLE
+        } else if (modelReady) {
+            modelBar?.visibility = View.GONE
+            modelStatus?.visibility = View.GONE
+        }
+        val identifierBar = findViewById<ProgressBar>(R.id.progress_identify_identifier)
+        val identifierStatus = findViewById<TextView>(R.id.tv_identify_identifier_status)
+        when {
+            identifierBusy -> {
+                identifierBar?.visibility = View.VISIBLE
+                identifierStatus?.visibility = View.VISIBLE
+                if (identifierStatus?.text.isNullOrBlank()) {
+                    identifierStatus?.text = getString(R.string.plant_model_downloading)
+                }
+            }
+            !plantModelError.isNullOrBlank() && !identifierReady -> {
+                identifierBar?.visibility = View.GONE
+                identifierStatus?.visibility = View.VISIBLE
+                identifierStatus?.text = plantModelError
+            }
+            else -> {
+                identifierBar?.visibility = View.GONE
+                identifierStatus?.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun showPlantModelProgress(percent: Int, written: Long, total: Long) {
+        if (isDestroyed) return
+        val bar = findViewById<ProgressBar>(R.id.progress_identify_identifier)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = total <= 0L
+        if (total > 0L) bar?.progress = percent
+        val status = findViewById<TextView>(R.id.tv_identify_identifier_status)
+        status?.visibility = View.VISIBLE
+        status?.text = if (total > 0L) {
+            getString(
+                R.string.identify_identifier_progress,
+                percent,
+                LibraryDownloadService.formatBytes(written),
+                LibraryDownloadService.formatBytes(total),
+            )
+        } else {
+            getString(R.string.plant_model_downloading)
+        }
+    }
+
+    private fun startPlantModelDownload() {
+        if (!identifyMode || identifierDownloadRunning || PlantModelTransfer.isRunning()) return
+        if (PlantIdentificationManager(this).isInstalled()) {
+            refreshIdentifyRequirements()
+            return
+        }
+        plantModelError = null
+        identifierDownloadRunning = true
+        val bar = findViewById<ProgressBar>(R.id.progress_identify_identifier)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = true
+        findViewById<TextView>(R.id.tv_identify_identifier_status)?.apply {
+            visibility = View.VISIBLE
+            text = getString(R.string.plant_model_downloading)
+        }
+        PlantModelTransfer.start(this)
+        refreshIdentifyRequirements()
+    }
+
+    private fun resumePlantDatabaseDownload() {
+        if (PlantDatabase.isInstalled(this)) return
+        val id = PlantWebDownloader.rememberedId(this) ?: return
+        if (!PlantWebDownloader.isPending(this, id)) return
+        watchPlantDownload(id)
+    }
+
+    /** Continues a DownloadManager transfer after this screen was left. */
+    private fun watchPlantDownload(id: Long) {
+        if (plantWebJob?.isActive == true || plantImportJob?.isActive == true) return
+        val bar = findViewById<ProgressBar>(R.id.progress_plant_db)
+        bar?.visibility = View.VISIBLE
+        bar?.isIndeterminate = true
+        plantWebJob = lifecycleScope.launch {
+            var installed = false
+            try {
+                val downloaded = PlantWebDownloader.await(this@AiChatActivity, id) { percent, downloadedBytes, totalBytes ->
+                    showPlantProgress(percent, downloadedBytes, totalBytes)
+                }
+                if (downloaded != null) {
+                    installed = PlantDatabase.importLocalCopy(this@AiChatActivity, downloaded) { percent, downloadedBytes, totalBytes ->
+                        lifecycleScope.launch(Dispatchers.Main) {
+                            showPlantProgress(percent, downloadedBytes, totalBytes)
+                        }
+                    }
+                }
+            } catch (_: CancellationException) {
+                installed = false
+            }
+            withContext(Dispatchers.Main) {
+                if (isDestroyed) return@withContext
+                findViewById<FrameLayout>(R.id.plant_web_host)?.visibility = View.GONE
+                findViewById<ProgressBar>(R.id.progress_plant_db)?.visibility = View.GONE
+                if (installed) {
+                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
+                }
+                refreshPlantDatabaseRow()
+            }
+        }
+        refreshPlantDatabaseRow()
+    }
+
     private fun startPlantDatabaseDownload() {
         if (plantImportJob?.isActive == true || plantWebJob?.isActive == true ||
             PlantDatabase.isInstalled(this)
         ) {
+            return
+        }
+        val pending = PlantWebDownloader.rememberedId(this)
+        if (pending != null && PlantWebDownloader.isPending(this, pending)) {
+            watchPlantDownload(pending)
             return
         }
         val alreadyDownloaded = PlantWebDownloader.downloadedFile(this)
@@ -1580,12 +1572,6 @@ class AiChatActivity : AppCompatActivity() {
         return GREETING_PATTERN.matches(normalized)
     }
 
-    private data class PreparedPrompt(
-        val promptText: String,
-        val imageHit: com.example.arkmobile.library.rag.RagHit?,
-        val hits: List<com.example.arkmobile.library.rag.RagHit>,
-    )
-
     /**
      * The user question before the one just sent, and the answer that followed
      * it. The current question and the empty assistant placeholder are skipped.
@@ -1605,19 +1591,54 @@ class AiChatActivity : AppCompatActivity() {
         return question to answer
     }
 
-    private fun modelPrompt(prompt: String, attached: String?): PreparedPrompt {
-        // Contextual Ask (from a reader): the attached page/chapter excerpt
-        // scopes the answer to that document, as before.
-        if (!attached.isNullOrBlank()) {
-            return PreparedPrompt(ZimText.prompt(attached, prompt), null, emptyList())
+    /** Follow-up context, included only when retrieval keeps the previous subject. */
+    private fun priorExchangeBlock(prompt: String): String? {
+        val earlier = earlierExchange() ?: return null
+        val retrievalQuestion = RagRetriever.retrievalQuestion(prompt, earlier.first, earlier.second)
+        if (retrievalQuestion == prompt) return null
+        return buildString {
+            append("Earlier question: ").append(earlier.first.take(240))
+            if (earlier.second.isNotBlank()) {
+                append("\nEarlier answer: ").append(earlier.second.take(280))
+            }
         }
-        // Global Ask Ark:retrieve cited passages from every indexed source
-        // in the library (documents, ZIMs, Bible verses/notes, map
-        // metadata) and let the local model reason over them offline.
+    }
+
+    /** The question alone, so the first tokens do not wait on the library. */
+    private fun ownAnswerPrompt(prompt: String): String {
+        val (text, _) = RagRetriever.buildPrompt(
+            prompt,
+            emptyList(),
+            priorExchange = priorExchangeBlock(prompt),
+        )
+        return text
+    }
+
+    /**
+     * One later pass over the passages. The draft stays in the prompt so the
+     * model can keep an answer the files agree with, or correct it.
+     */
+    private fun revisionPrompt(prompt: String, hits: List<RagHit>, draft: String): String {
+        val budget = com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this)
+        val (base, _) = RagRetriever.buildPrompt(
+            prompt,
+            hits,
+            budget,
+            priorExchangeBlock(prompt),
+        )
+        val clipped = draft.trim().take(480)
+        if (clipped.isEmpty()) return base
+        return base +
+            "\n\nDraft answer already shown to the user:\n" +
+            clipped +
+            "\n\nUpdate that draft. Keep it when the library passages agree. " +
+            "Change it where those passages correct it or add a specific fact. " +
+            "Do not add or keep a Bible quotation unless the user asked about the Bible or a verse. " +
+            "Do not mention the draft."
+    }
+
+    private fun retrieveLibraryHits(prompt: String): List<RagHit> {
         return try {
-            // The "agent decides which tool to use" step: the plant database
-            // is only searched for plant/food/medicine questions; everything
-            // else searches the rest of the library. Identify always uses it.
             val earlier = earlierExchange()
             val retrievalQuestion = RagRetriever.retrievalQuestion(
                 prompt,
@@ -1625,40 +1646,60 @@ class AiChatActivity : AppCompatActivity() {
                 earlier?.second,
             )
             val plantIntent = PlantIntent.isPlantQuestion(retrievalQuestion)
-            val prior = if (retrievalQuestion == prompt || earlier == null) {
-                null
-            } else {
-                buildString {
-                    append("Earlier question: ").append(earlier.first.take(240))
-                    if (earlier.second.isNotBlank()) {
-                        append("\nEarlier answer: ").append(earlier.second.take(280))
-                    }
-                }
-            }
-            // One rank across documents, ZIM, and the Bible. Weak passages
-            // stay out, duplicates collapse, and the list fits the context budget.
+            val prior = priorExchangeBlock(prompt)
             val promptBudget = com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this)
-            val hits = RagRetriever.mergeSources(
+            RagRetriever.mergeSources(
                 RagRetriever.retrieve(applicationContext, storageManager.libraryDir, retrievalQuestion)
                     .filter { hit -> plantIntent || !hit.source.startsWith(PlantDatabase.FILE_NAME) },
                 retrievalQuestion,
                 maxPromptChars = promptBudget,
                 priorExchange = prior,
             )
-            val (builtPrompt, _) = RagRetriever.buildPrompt(
-                prompt,
-                hits,
-                promptBudget,
-                prior,
-            )
-            PreparedPrompt(builtPrompt, hits.firstOrNull { it.imagePath != null }, hits)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            PreparedPrompt(prompt, null, emptyList())
+            emptyList()
         } catch (_: LinkageError) {
-            PreparedPrompt(prompt, null, emptyList())
+            emptyList()
         }
+    }
+
+    /** Quotes and the tappable Sources line. A PDF opens on the cited page. */
+    private suspend fun appendSourceCitations(
+        aiMessage: ChatMessage,
+        aiMessageIndex: Int,
+        prompt: String,
+        hits: List<RagHit>,
+        imageHit: RagHit?,
+    ) {
+        if (isDestroyed || hits.isEmpty()) return
+        val terms = RagRetriever.termsOf(prompt)
+        val primaryHit = imageHit ?: hits.firstOrNull()
+        val primaryText = primaryHit?.let { hit ->
+            withContext(Dispatchers.IO) {
+                RagRetriever.pageText(applicationContext, storageManager.libraryDir, hit)
+            }
+        } ?: ""
+        val quotes = IdentifyScoring.chatSourceQuotes(primaryText, terms)
+        val sections = quotes.joinToString("\n") { "\"$it\"" }
+        val orderedHits = buildList {
+            primaryHit?.let { add(it) }
+            hits.filter { it !== primaryHit }.forEach { add(it) }
+        }
+        val chatLinks = RagRetriever.sourceCitations(orderedHits)
+        val sourceLine = RagRetriever.sourceLine(chatLinks)
+        if (sections.isBlank() && sourceLine.isEmpty()) return
+        aiMessage.text = buildString {
+            append(aiMessage.text.trimEnd())
+            if (sections.isNotBlank()) {
+                append("\n\nFrom the sources:\n").append(sections)
+            }
+            if (sourceLine.isNotEmpty()) {
+                append("\n\n").append(sourceLine)
+            }
+        }
+        aiMessage.sourceLinks = chatLinks
+        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
     }
 
     private fun renderResponse(
@@ -1718,10 +1759,12 @@ class AiChatActivity : AppCompatActivity() {
             getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback)
         }
         plantWebJob?.cancel()
-        modelDownloadJob?.cancel()
+        identifyJob?.cancel()
+        suppressLibraryRevision = true
+        librarySearch?.cancel()
         generating = false
-        // The chat model stays loaded after this screen closes. It was started
-        // with the app and is released only under memory pressure.
+        // onStop already unloads the chat engine when the user leaves AI Chat.
+        // Downloads keep running. Cancel a reply that is still on this screen.
         localAiManager.cancelGeneration()
         // The vision model is only used from this screen; release its ~2.6 GB
         // engine when the user leaves instead of holding it for the process.
@@ -1740,7 +1783,6 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<ImageButton>(R.id.btn_ai_menu)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<ImageView>(R.id.iv_header_dropdown)?.imageTintList = ColorStateList.valueOf(accentColor)
-        findViewById<ImageView>(R.id.iv_toggle_model_card)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_chat_header).setTextColor(accentColor)
 
         val cardStatus = findViewById<MaterialCardView>(R.id.card_model_status)
@@ -1757,15 +1799,26 @@ class AiChatActivity : AppCompatActivity() {
         btnCamera.setTextColor(accentColor)
         btnCamera.strokeColor = ColorStateList.valueOf(accentColor)
 
-        findViewById<TextView>(R.id.tv_download_heading)?.setTextColor(accentColor)
-        findViewById<TextView>(R.id.tv_download_progress)?.setTextColor(accentColor)
-        findViewById<ProgressBar>(R.id.progress_model_download)?.apply {
+        findViewById<TextView>(R.id.tv_ai_download_progress)?.setTextColor(accentColor)
+        findViewById<ProgressBar>(R.id.progress_ai_model_download)?.apply {
             progressTintList = ColorStateList.valueOf(accentColor)
             indeterminateTintList = ColorStateList.valueOf(accentColor)
         }
-        findViewById<MaterialButton>(R.id.btn_download_model)?.apply {
+        findViewById<MaterialButton>(R.id.btn_download_ai_model)?.apply {
             setTextColor(accentColor)
             strokeColor = ColorStateList.valueOf(accentColor)
+        }
+        findViewById<MaterialButton>(R.id.btn_download_identify_requirements)?.apply {
+            setTextColor(accentColor)
+            strokeColor = ColorStateList.valueOf(accentColor)
+        }
+        findViewById<TextView>(R.id.tv_identify_model_status)?.setTextColor(accentColor)
+        findViewById<TextView>(R.id.tv_identify_identifier_status)?.setTextColor(accentColor)
+        listOf(R.id.progress_identify_model, R.id.progress_identify_identifier).forEach { id ->
+            findViewById<ProgressBar>(id)?.apply {
+                progressTintList = ColorStateList.valueOf(accentColor)
+                indeterminateTintList = ColorStateList.valueOf(accentColor)
+            }
         }
 
         ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
@@ -1783,31 +1836,13 @@ class AiChatActivity : AppCompatActivity() {
 
     private val modelTiers = listOf(
         AiModelTier(
-            levelName = "Level 1: Fast & Compact (0.6B)",
+            levelName = "Fast & Compact (0.6B)",
             modelFileName = "Qwen3-0.6B.litertlm",
             sizeMB = "585 MB",
             ramRequired = "3+ GB RAM",
             description = "Compact & fast response. Ideal for older devices or low RAM.",
             downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
             expectedSizeBytes = 613_722_264L,
-        ),
-        AiModelTier(
-            levelName = "Level 2: Balanced Standard (1.7B)",
-            modelFileName = "Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
-            sizeMB = "932 MB",
-            ramRequired = "4 - 8 GB RAM",
-            description = "Great balance of reasoning, response speed, and knowledge.",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen3-1.7B/resolve/main/Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm",
-            expectedSizeBytes = 977_184_032L,
-        ),
-        AiModelTier(
-            levelName = "Level 3: High Precision (4B)",
-            modelFileName = "qwen3_4b_mixed_int4.litertlm",
-            sizeMB = "2.12 GB",
-            ramRequired = "8+ GB RAM",
-            description = "Deep reasoning & top accuracy. Requires high-end device.",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen3-4B/resolve/main/qwen3_4b_mixed_int4.litertlm",
-            expectedSizeBytes = 2_272_935_936L,
         ),
     )
 

@@ -23,6 +23,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.LibraryStorageManager
+import com.example.arkmobile.PinchZoom
 import com.example.arkmobile.R
 import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
@@ -154,6 +155,7 @@ class ZimReaderActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             webViewClient = ReaderClient()
         }
+        PinchZoom.webView(webView)
         root.addView(webView, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             0,

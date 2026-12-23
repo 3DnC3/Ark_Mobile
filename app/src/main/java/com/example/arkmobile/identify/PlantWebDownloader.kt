@@ -37,6 +37,8 @@ object PlantWebDownloader {
     private const val TAG = "ArkIdentify"
     private const val START_TIMEOUT_MS = 180_000L
     private const val POLL_INTERVAL_MS = 1_000L
+    private const val PREFS = "ark_plant_download"
+    private const val KEY_ID = "download_id"
 
     fun downloadedFile(context: Context): File =
         File(context.getExternalFilesDir(null), "plantdb/${PlantDatabase.FILE_NAME}")
@@ -100,11 +102,13 @@ object PlantWebDownloader {
                         val file = downloadedFile(activity)
                         val ok = file.isFile && file.length() == PlantDatabase.EXPECTED_BYTES
                         IdentifyLog.write(activity, "web download complete ok=$ok size=${file.length()}")
+                        if (ok) forget(activity)
                         return if (ok) file else null
                     }
                     DownloadManager.STATUS_FAILED -> {
                         Timber.tag(TAG).w("plant web download failed status=%s", status)
                         IdentifyLog.write(activity, "web download FAILED")
+                        forget(activity)
                         return null
                     }
                     else -> {
@@ -122,12 +126,11 @@ object PlantWebDownloader {
                 }
             }
         } catch (cancelled: CancellationException) {
-            downloadId?.let { runCatching { downloadManager(activity)?.remove(it) } }
+            // The DownloadManager transfer keeps going after this screen closes.
             throw cancelled
         } catch (throwable: Throwable) {
             Timber.tag(TAG).w(throwable, "plant web download failed")
             IdentifyLog.write(activity, "web download error ${throwable.javaClass.simpleName}: ${throwable.message}")
-            null
         } finally {
             runCatching {
                 (webView.parent as? ViewGroup)?.removeView(webView)
@@ -161,7 +164,70 @@ object PlantWebDownloader {
             if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
             if (cookies.isNotBlank()) addRequestHeader("Cookie", cookies)
         }
-        return runCatching { downloadManager(context)?.enqueue(request) }.getOrNull()
+        val id = runCatching { downloadManager(context)?.enqueue(request) }.getOrNull()
+        if (id != null) remember(context, id)
+        return id
+    }
+
+    fun rememberedId(context: Context): Long? {
+        val id = prefs(context).getLong(KEY_ID, -1L)
+        return id.takeIf { it >= 0L }
+    }
+
+    /** True while DownloadManager still has this id, including a finished file waiting to be imported. */
+    fun isPending(context: Context, id: Long): Boolean {
+        val status = query(context, id).first
+        return status == DownloadManager.STATUS_PENDING ||
+            status == DownloadManager.STATUS_RUNNING ||
+            status == DownloadManager.STATUS_PAUSED ||
+            status == DownloadManager.STATUS_SUCCESSFUL
+    }
+
+    /**
+     * Watches a download that was already handed to DownloadManager.
+     * Cancelling this coroutine does not remove that download.
+     */
+    suspend fun await(context: Context, id: Long, onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit): File? {
+        var lastPercent = -1
+        while (true) {
+            coroutineContext.ensureActive()
+            val (status, downloaded, total) = query(context, id)
+            when (status) {
+                DownloadManager.STATUS_SUCCESSFUL -> {
+                    val file = downloadedFile(context)
+                    val ok = file.isFile && file.length() == PlantDatabase.EXPECTED_BYTES
+                    if (ok) forget(context)
+                    return if (ok) file else null
+                }
+                DownloadManager.STATUS_FAILED, -1 -> {
+                    forget(context)
+                    return null
+                }
+                else -> {
+                    val percent = if (total > 0L) {
+                        ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        -1
+                    }
+                    if (percent >= 0 && percent != lastPercent) {
+                        lastPercent = percent
+                        onProgress(percent, downloaded, total)
+                    }
+                    delay(POLL_INTERVAL_MS)
+                }
+            }
+        }
+    }
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+
+    private fun remember(context: Context, id: Long) {
+        prefs(context).edit().putLong(KEY_ID, id).apply()
+    }
+
+    private fun forget(context: Context) {
+        prefs(context).edit().remove(KEY_ID).apply()
     }
 
     private fun query(context: Context, id: Long): Triple<Int, Long, Long> {

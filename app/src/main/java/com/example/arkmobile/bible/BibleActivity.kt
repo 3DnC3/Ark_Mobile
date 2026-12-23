@@ -50,6 +50,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.arkmobile.R
@@ -77,9 +79,7 @@ private data class SearchHit(val translation: String, val book: Int, val chapter
 private data class VerseMark(val bookmark: Boolean = false, val highlight: Boolean = false, val note: String = "")
 
 private val TRANSLATIONS = listOf(
-    "KJV" to "King James Version (1769)",
-    "ASV" to "American Standard Version (1901)",
-    "BSB" to "Berean Standard Bible",
+    "WEB" to "World English Bible",
 )
 
 class BibleActivity : ComponentActivity() {
@@ -94,21 +94,36 @@ class BibleActivity : ComponentActivity() {
             isRedFilterActive,
             getColor(R.color.bg_dark),
         )
-        val initialTranslation = intent.getStringExtra(EXTRA_TRANSLATION) ?: "KJV"
+        val initialTranslation = intent.getStringExtra(EXTRA_TRANSLATION) ?: "WEB"
         val initialBookId = intent.getIntExtra(EXTRA_BOOK_ID, 43)
         val initialChapter = intent.getIntExtra(EXTRA_CHAPTER, 3)
         val initialVerse = intent.getIntExtra(EXTRA_VERSE, -1).takeIf { it > 0 }
         setContent {
             MaterialTheme(colorScheme = arkDarkColorScheme()) {
                 var dbFile by remember { mutableStateOf<File?>(null) }
-                var loadFailed by remember { mutableStateOf(false) }
+                var updatePercent by remember { mutableStateOf<Int?>(null) }
+                val updateError by BibleDatabaseInstaller.error.collectAsState()
                 LaunchedEffect(Unit) {
-                    // The bundled database is ~24 MB; never copy it on the UI thread.
+                    val appContext = this@BibleActivity.applicationContext
                     val installed = withContext(Dispatchers.IO) {
-                        BibleDatabaseInstaller.ensureInstalled(this@BibleActivity)
+                        BibleDatabaseInstaller.ensureInstalled(appContext)
                     }
-                    dbFile = installed
-                    loadFailed = installed == null || !installed.isFile
+                    if (installed != null) {
+                        dbFile = installed
+                        return@LaunchedEffect
+                    }
+                    BibleDatabaseWorker.enqueue(appContext)
+                    BibleDatabaseInstaller.progress.collect { percent ->
+                        updatePercent = percent
+                        if (percent == null) {
+                            val ready = withContext(Dispatchers.IO) {
+                                BibleDatabaseInstaller.ensureInstalled(appContext)
+                            }
+                            if (ready != null) {
+                                dbFile = ready
+                            }
+                        }
+                    }
                 }
                 val ready = dbFile
                 if (ready != null && ready.isFile) {
@@ -124,10 +139,28 @@ class BibleActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (loadFailed) {
-                            Text("The Bible database could not be opened.")
+                        if (updateError != null) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    stringResource(R.string.bible_update_failed),
+                                    Modifier.padding(horizontal = 24.dp),
+                                )
+                                TextButton(onClick = {
+                                    BibleDatabaseInstaller.clearError()
+                                    BibleDatabaseWorker.enqueue(this@BibleActivity)
+                                }) { Text(stringResource(R.string.retry)) }
+                            }
                         } else {
-                            CircularProgressIndicator()
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator()
+                                Text(
+                                    stringResource(R.string.bible_updating),
+                                    Modifier.padding(top = 12.dp),
+                                )
+                                updatePercent?.let { percent ->
+                                    Text("$percent%")
+                                }
+                            }
                         }
                     }
                 }
@@ -211,7 +244,7 @@ private class BibleMarksHelper(context: Context) :
 @Composable
 private fun BibleRoute(
     dbFile: File,
-    initialTranslation: String = "KJV",
+    initialTranslation: String = "WEB",
     initialBookId: Int = 43,
     initialChapter: Int = 3,
     initialVerse: Int? = null,
@@ -565,7 +598,7 @@ private fun BibleRoute(
                     }
                     item {
                         Text(
-                            "Texts: KJV / ASV / BSB — public domain, via scrollmapper/bible_databases (MIT).",
+                            "Text: World English Bible — public domain, via midvash/bible-data.",
                             Modifier.padding(vertical = 16.dp),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

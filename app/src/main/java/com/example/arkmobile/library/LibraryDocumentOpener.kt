@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
 import androidx.appcompat.app.AppCompatActivity
+import com.example.arkmobile.ImageViewerActivity
 import com.example.arkmobile.R
 import com.example.arkmobile.map.MapViewerActivity
 import java.io.File
@@ -54,6 +55,8 @@ object LibraryDocumentOpener {
             extension == "epub" -> activity.startActivity(
                 EpubReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
             )
+            extension in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") ->
+                activity.startActivity(ImageViewerActivity.createIntent(activity, file.absolutePath))
             else -> openExternally(activity, file)
         }
     }

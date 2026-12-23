@@ -24,12 +24,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.slider.Slider
+import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlin.math.roundToInt
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var settingsManager: SettingsManager
     private var isRedFilterActive = false
+    private var usbBinding = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,6 +42,11 @@ class SettingsActivity : AppCompatActivity() {
 
         setupUI()
         applyThemeColors()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (this::settingsManager.isInitialized) refreshUsbStorage()
     }
 
     private fun setupUI() {
@@ -55,6 +62,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<MaterialCardView>(R.id.card_storage_settings).setOnClickListener {
             startActivity(StorageBrowserActivity.createIntent(this, isRedFilterActive))
         }
+        setupUsbStorage()
 
         // 3. Library
         findViewById<MaterialCardView>(R.id.card_library_settings).setOnClickListener {
@@ -276,6 +284,7 @@ class SettingsActivity : AppCompatActivity() {
         val cards = listOf(
             findViewById<MaterialCardView>(R.id.card_ai_settings),
             findViewById<MaterialCardView>(R.id.card_storage_settings),
+            findViewById<MaterialCardView>(R.id.card_usb_storage),
             findViewById<MaterialCardView>(R.id.card_library_settings),
             findViewById<MaterialCardView>(R.id.card_import_settings),
             findViewById<MaterialCardView>(R.id.card_privacy_settings),
@@ -291,6 +300,7 @@ class SettingsActivity : AppCompatActivity() {
         val icons = listOf(
             findViewById<ImageView>(R.id.iv_ai_icon),
             findViewById<ImageView>(R.id.iv_storage_icon),
+            findViewById<ImageView>(R.id.iv_usb_icon),
             findViewById<ImageView>(R.id.iv_library_icon),
             findViewById<ImageView>(R.id.iv_import_icon),
             findViewById<ImageView>(R.id.iv_privacy_icon),
@@ -305,6 +315,7 @@ class SettingsActivity : AppCompatActivity() {
         val titles = listOf(
             findViewById<TextView>(R.id.tv_ai_title),
             findViewById<TextView>(R.id.tv_storage_title),
+            findViewById<TextView>(R.id.tv_usb_title),
             findViewById<TextView>(R.id.tv_library_title),
             findViewById<TextView>(R.id.tv_import_title),
             findViewById<TextView>(R.id.tv_privacy_title),
@@ -316,6 +327,75 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         ScreenDisplay.apply(window, settingsManager, isRedFilterActive, bgColor)
+    }
+
+    private fun setupUsbStorage() {
+        val switch = findViewById<SwitchMaterial>(R.id.switch_usb_storage)
+        switch.isUseMaterialThemeColors = false
+        switch.thumbTintList = ContextCompat.getColorStateList(this, R.color.ark_switch_thumb)
+        switch.trackTintList = ContextCompat.getColorStateList(this, R.color.ark_switch_track)
+        switch.setOnCheckedChangeListener { _, checked ->
+            if (usbBinding) return@setOnCheckedChangeListener
+            if (!checked) {
+                settingsManager.libraryVolumeId = LibraryVolume.PRIMARY_ID
+                refreshUsbStorage()
+                return@setOnCheckedChangeListener
+            }
+            val volumes = LibraryStorageManager.removableVolumes(this)
+            when {
+                volumes.isEmpty() -> {
+                    settingsManager.libraryVolumeId = LibraryVolume.PRIMARY_ID
+                    refreshUsbStorage()
+                }
+                volumes.size == 1 -> {
+                    settingsManager.libraryVolumeId = volumes.first().id
+                    refreshUsbStorage()
+                }
+                else -> showUsbPicker(volumes)
+            }
+        }
+        findViewById<View>(R.id.layout_usb_storage).setOnClickListener {
+            if (switch.isEnabled) switch.toggle()
+        }
+        refreshUsbStorage()
+    }
+
+    private fun showUsbPicker(volumes: List<LibraryVolume.Volume>) {
+        val labels = volumes.map { it.label }.toTypedArray()
+        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
+            .setTitle(R.string.setting_usb_pick)
+            .setItems(labels) { _, which ->
+                settingsManager.libraryVolumeId = volumes[which].id
+                refreshUsbStorage()
+            }
+            .setOnCancelListener { refreshUsbStorage() }
+            .create()
+        dialog.setOnShowListener {
+            styleDisplayDialog(dialog)
+            dialog.listView?.setBackgroundColor(ContextCompat.getColor(this, R.color.bg_dark))
+        }
+        dialog.show()
+    }
+
+    private fun refreshUsbStorage() {
+        val switch = findViewById<SwitchMaterial>(R.id.switch_usb_storage)
+        val subtitle = findViewById<TextView>(R.id.tv_usb_subtitle)
+        val volumes = LibraryStorageManager.removableVolumes(this)
+        val selected = settingsManager.libraryVolumeId
+        val active = volumes.firstOrNull { it.id == selected }
+        val missing = selected != LibraryVolume.PRIMARY_ID && active == null
+        val offer = active ?: volumes.firstOrNull()
+        usbBinding = true
+        switch.isChecked = active != null || missing
+        switch.isEnabled = offer != null || missing
+        subtitle.text = when {
+            missing -> getString(R.string.setting_usb_missing)
+            active != null -> getString(R.string.setting_usb_on, active.label)
+            volumes.size > 1 -> getString(R.string.setting_usb_ready_many)
+            offer != null -> getString(R.string.setting_usb_ready, offer.label)
+            else -> getString(R.string.setting_usb_none)
+        }
+        usbBinding = false
     }
 
     companion object {

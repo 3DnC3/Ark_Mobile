@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.ScaleGestureDetector
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -162,6 +163,24 @@ class PdfReaderActivity : AppCompatActivity() {
             0,
             1f,
         ))
+        val pinch = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    zoom = (zoom * detector.scaleFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    zoomLabel.text = getString(R.string.pdf_zoom_percent, (zoom * 100).toInt())
+                    return true
+                }
+
+                override fun onScaleEnd(detector: ScaleGestureDetector) {
+                    pageAdapter?.zoomChanged()
+                }
+            },
+        )
+        pages.setOnTouchListener { _, event ->
+            pinch.onTouchEvent(event)
+            false
+        }
         setContentView(root)
         val settings = SettingsManager(this)
         ScreenDisplay.apply(window, settings, settings.isRedFilterActive, Color.rgb(32, 35, 34))

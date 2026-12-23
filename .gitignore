@@ -13,3 +13,5 @@ local.properties
 /app/src/main/assets/bioclip/flora_student_fp32.onnx
 /app/src/main/assets/bioclip/taxa_table_fp16.bin
 /app/src/main/assets/mobilenet_v3_large.tflite
+
+/app/release/

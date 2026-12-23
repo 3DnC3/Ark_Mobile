@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
@@ -122,6 +123,50 @@ class ChatAdapter(
         val tvSender: TextView = view.findViewById(R.id.tv_sender_name)
         val tvMessage: TextView = view.findViewById(R.id.tv_message_text)
         val photo: ImageView = view.findViewById(R.id.iv_message_photo)
+        private var thinkingTick: Runnable? = null
+        private var thinkingPhase = 0
+        private var thinkingBase: CharSequence = ""
+        private var thinkingTrailing = false
+
+        /**
+         * Placeholder bubbles cycle ".", "..", "...". A real answer that is
+         * still being searched or revised keeps its text and animates dots
+         * after it until the turn is finished.
+         */
+        fun setThinking(placeholder: Boolean, trailing: Boolean, base: CharSequence) {
+            thinkingBase = base
+            if (!placeholder && !trailing) {
+                thinkingTick?.let { tvMessage.removeCallbacks(it) }
+                thinkingTick = null
+                thinkingTrailing = false
+                tvMessage.text = base
+                return
+            }
+            val modeChanged = thinkingTick != null && thinkingTrailing != trailing
+            thinkingTrailing = trailing
+            if (thinkingTick != null && !modeChanged) {
+                applyThinkingFrame()
+                return
+            }
+            thinkingTick?.let { tvMessage.removeCallbacks(it) }
+            val next = object : Runnable {
+                override fun run() {
+                    if (thinkingTick !== this) return
+                    thinkingPhase = (thinkingPhase + 1) % 3
+                    applyThinkingFrame()
+                    tvMessage.postDelayed(this, 420L)
+                }
+            }
+            thinkingTick = next
+            thinkingPhase = 2
+            applyThinkingFrame()
+            tvMessage.postDelayed(next, 420L)
+        }
+
+        private fun applyThinkingFrame() {
+            val dots = ".".repeat(thinkingPhase + 1)
+            tvMessage.text = if (thinkingTrailing) TextUtils.concat(thinkingBase, dots) else dots
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -145,12 +190,17 @@ class ChatAdapter(
 
         holder.tvMessage.movementMethod =
             if (msg.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
-        holder.tvMessage.text = styledText(
+        val styled = styledText(
             displayText(msg, context),
             msg.sourceLinks,
             ContextCompat.getColor(context, R.color.field_green),
             { link -> openSourceLink(holder.itemView.context, link) },
             warningPrefixes(context),
+        )
+        holder.setThinking(
+            placeholder = msg.sender == MessageSender.AI && msg.text == "...",
+            trailing = msg.sender == MessageSender.AI && msg.stillWorking && msg.text != "...",
+            base = styled,
         )
         holder.tvMessage.setTextColor(accentColor)
         holder.tvSender.setTextColor(accentColor)
@@ -188,12 +238,17 @@ class ChatAdapter(
             val context = holder.itemView.context
             holder.tvMessage.movementMethod =
                 if (message.sourceLinks.isEmpty()) null else LinkMovementMethod.getInstance()
-            holder.tvMessage.text = styledText(
+            val styled = styledText(
                 displayText(message, context),
                 message.sourceLinks,
                 ContextCompat.getColor(context, R.color.field_green),
                 { link -> openSourceLink(context, link) },
                 warningPrefixes(context),
+            )
+            holder.setThinking(
+                placeholder = message.sender == MessageSender.AI && message.text == "...",
+                trailing = message.sender == MessageSender.AI && message.stillWorking && message.text != "...",
+                base = styled,
             )
             // Photo bubble may have been attached after the initial bind
             // (e.g. a picture found by retrieval for this answer).
@@ -204,6 +259,11 @@ class ChatAdapter(
     }
 
     override fun getItemCount(): Int = messages.size
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        holder.setThinking(placeholder = false, trailing = false, base = "")
+        super.onViewRecycled(holder)
+    }
 
     private fun warningPrefixes(context: Context): List<String> =
         WARNING_LINE_PREFIXES + context.getString(R.string.chat_gutenberg_caution)
@@ -299,12 +359,11 @@ class ChatAdapter(
         holder.cardPhoto.visibility = View.VISIBLE
         photo.visibility = View.VISIBLE
         photo.contentDescription = message.text
-        // Tapping the picture opens the article it was retrieved from.
-        photo.setOnClickListener(
-            message.imageLink?.let { link ->
-                View.OnClickListener { openSourceLink(holder.itemView.context, link) }
-            },
-        )
+        photo.setOnClickListener {
+            holder.itemView.context.startActivity(
+                ImageViewerActivity.createIntent(holder.itemView.context, path),
+            )
+        }
         val cached = photoCache.get(path)
         if (cached != null) {
             photo.setTag(path)

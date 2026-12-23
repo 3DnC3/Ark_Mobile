@@ -62,7 +62,7 @@ data class RagHit(
  *  - document passages from the persistent index (file name, page, section),
  *    with the extracted sidecar used only until that index has the file,
  *  - indexed passages, including ZIM articles, plus libzim search (`ZimReference`),
- *  - Bible verses (KJV FTS) plus the user's bookmarks/highlights/notes,
+ *  - Bible verses (WEB FTS) plus the user's bookmarks/highlights/notes,
  *  - map metadata (MBTiles `metadata` table, GPX/KML text).
  *
  * Scoring is BM25-style term frequency with document-frequency weighting
@@ -111,30 +111,13 @@ object RagRetriever {
      * stay gaps: the model must not fill them or walk every file.
      */
     private const val ANSWER_INSTRUCTION =
-        "Answer the question directly first. " +
-            "Combine facts the sources agree on into one answer. " +
-            "When sources disagree, say so and cite both. " +
-            "Cite each claim by number or name like [1]. " +
-            "Say what the sources do not cover. " +
-            "Use short headings for distinct aspects the question touches. " +
-            "Do not invent facts, and do not summarize every source. " +
-            "Use the numbered passages as library evidence. " +
-            "Do not merge conflicting statements into one fact. " +
-            "Keep the page number, heading, and ZIM article URL shown with each passage. " +
-            "Do not invent a citation, page number, or ZIM article. " +
-            "If the passages do not cover the question, say the library evidence is insufficient. " +
-            "Label any added remark that is not in the passages as general knowledge."
+        "Answer the question directly first. Combine facts the sources agree on into one answer. " +
+            "When sources disagree, say so and cite both. Cite each claim by number or name like [1]. " +
+            "Say what the sources do not cover. Do not invent facts, and do not summarize every source. " +
+            "Use short headings for distinct aspects. " +
+            "Do not quote the Bible, scripture, or a verse reference unless the user asked about the Bible or a specific verse."
 
-    /**
-     * Sent to the model when the library has nothing relevant, so a general
-     * answer is labeled as general knowledge and never presented as if it
-     * came from the user's documents.
-     */
-    private const val NO_LIBRARY_MATCH_INSTRUCTION =
-        "No relevant passages were found in the user's downloaded library for this question. " +
-            "The library evidence is insufficient for this question. " +
-            "Say that no library source covers it. Label any further answer as general knowledge, " +
-            "and state that it does not come from the library. Do not invent library sources."
+    private const val NO_LIBRARY_MATCH_INSTRUCTION = ""
 
     /** Whole-file parse results kept between questions; entries are re-read when the file changes. */
     private const val MAX_CACHED_FILES = 24
@@ -157,21 +140,22 @@ object RagRetriever {
      * hardcoding one library-wide constant.
      */
     fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int? = null): List<RagHit> {
-        val terms = termsOf(question)
+        val expandedQueries = HybridSearch.expandQueries(question)
+        val terms = expandedQueries.flatMap { termsOf(it) }.distinct()
         if (terms.isEmpty()) return emptyList()
         val matches = runCatching {
             LibraryAnalysisRepository(context.applicationContext, libraryDir).use { repository ->
                 repository.searchAnalysis(terms)
             }
         }.getOrDefault(emptyList())
-        val passageHits = passageHits(context, libraryDir, question)
+        val passageHits = expandedQueries.flatMap { passageHits(context, libraryDir, it) }
         val coveredPaths = passageHits.mapNotNull { it.linkTarget }.toSet()
         val hits = mutableListOf<RagHit>()
         hits += passageHits
         if (matches.isNotEmpty()) {
             hits += hitsFromMatchedFiles(context, libraryDir, matches, terms, coveredPaths)
         }
-        hits += bibleHits(context, terms)
+        if (asksAboutBible(question)) hits += bibleHits(context, terms)
         val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
         val rankedHits = rankByRelevance(
             hits.distinctBy { it.source to it.locator },
@@ -351,9 +335,7 @@ object RagRetriever {
     ): Pair<String, String?> {
         val priorBlock = earlierBlock(priorExchange)
         if (hits.isEmpty()) {
-            // No relevant library material: say so explicitly instead of
-            // letting a general answer look library-backed.
-            return "$priorBlock$NO_LIBRARY_MATCH_INSTRUCTION\n\nQuestion: $question" to null
+            return "${priorBlock}Question: $question" to null
         }
         val contextText = StringBuilder()
         val included = mutableListOf<RagHit>()
@@ -365,10 +347,31 @@ object RagRetriever {
             contextText.append(block)
             included += hit
         }
-        val prompt = "$ANSWER_INSTRUCTION\n\n$priorBlock$contextText\n\nQuestion: $question"
+        val prompt = "$ANSWER_INSTRUCTION\n\n${priorBlock}Additional Library Resources & Information:\n$contextText\n\nQuestion: $question"
         val label = included.map { it.source }.distinct().joinToString("; ").take(140)
         return prompt to label
     }
+
+    /**
+     * Bible verses are retrieved only when the question asks for them.
+     * A general survival or how-to question does not.
+     */
+    fun asksAboutBible(question: String): Boolean {
+        val text = question.trim()
+        if (text.isEmpty()) return false
+        if (bibleAsk.containsMatchIn(text)) return true
+        return bibleCitation.containsMatchIn(text)
+    }
+
+    private val bibleAsk = Regex(
+        """\b(bible|biblical|scripture|scriptures|gospel|testament|kjv|psalm|psalms|proverb|proverbs)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val bibleCitation = Regex(
+        """\b(?:[1-3]\s+)?(?:genesis|exodus|leviticus|numbers|deuteronomy|joshua|judges|ruth|samuel|kings|chronicles|ezra|nehemiah|esther|job|psalm|psalms|proverb|proverbs|ecclesiastes|isaiah|jeremiah|lamentations|ezekiel|daniel|hosea|joel|amos|obadiah|jonah|micah|nahum|habakkuk|zephaniah|haggai|zechariah|malachi|matthew|mark|luke|john|acts|romans|corinthians|galatians|ephesians|philippians|colossians|thessalonians|timothy|titus|philemon|hebrews|james|peter|jude|revelation)\s+\d+\s*[:.]\s*\d+""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun termsOf(question: String): List<String> =
         question.lowercase()
@@ -997,7 +1000,7 @@ object RagRetriever {
     }
 
     // ------------------------------------------------------------------
-    // Bible: KJV FTS verses + user notes/highlights.
+    // Bible: WEB FTS verses + user notes/highlights.
     // ------------------------------------------------------------------
 
     private fun bibleHits(context: Context, terms: List<String>): List<RagHit> {
@@ -1012,12 +1015,13 @@ object RagRetriever {
                 while (cursor.moveToNext()) bookNames[cursor.getInt(0)] = cursor.getString(1)
             }
             val ftsQuery = terms.joinToString(" ") { "\"${it.replace("\"", "")}\"" }
+            var ftsWorked = false
             if (ftsQuery.isNotBlank()) {
                 runCatching {
                     db.rawQuery(
                         "SELECT v.book, v.chapter, v.verse, v.text FROM verses_fts " +
                             "JOIN verses v ON v.id = verses_fts.rowid " +
-                            "WHERE verses_fts MATCH ? AND v.translation = 'KJV' " +
+                            "WHERE verses_fts MATCH ? AND v.translation = 'WEB' " +
                             "ORDER BY bm25(verses_fts) LIMIT 5",
                         arrayOf(ftsQuery),
                     ).use { cursor ->
@@ -1027,22 +1031,64 @@ object RagRetriever {
                             val book = bookNames[bookId] ?: "Book $bookId"
                             val chapter = cursor.getInt(1)
                             val verse = cursor.getInt(2)
-                            val locator = "$book $chapter:$verse (KJV)"
-                            val target = "KJV:$bookId:$chapter:$verse"
+                            val locator = "$book $chapter:$verse (WEB)"
+                            val target = "WEB:$bookId:$chapter:$verse"
                             hits += RagHit(
-                                source = "Bible (KJV)",
+                                source = "Bible (WEB)",
                                 locator = locator,
                                 text = cursor.getString(3).take(500),
                                 score = 55.0 - rank * 5.0,
                                 linkKind = SourceLinkKind.BIBLE,
                                 linkTarget = target,
-                                fileName = "Bible (KJV)",
-                                sourceId = "KJV",
+                                fileName = "Bible (WEB)",
+                                sourceId = "WEB",
                                 articleId = target,
                                 chapter = "Chapter $chapter",
                                 heading = locator,
                             )
                             rank += 1
+                        }
+                    }
+                    ftsWorked = true
+                }
+            }
+            if (!ftsWorked) {
+                val queryTerms = terms.filter { it.isNotBlank() }
+                if (queryTerms.isNotEmpty()) {
+                    val selection = queryTerms.joinToString(" AND ") {
+                        "LOWER(v.text) LIKE LOWER(?)"
+                    }
+                    val args = queryTerms.map { "%$it%" }.toTypedArray()
+                    runCatching {
+                        db.rawQuery(
+                            "SELECT v.book, v.chapter, v.verse, v.text FROM verses v " +
+                                "WHERE v.translation = 'WEB' AND $selection " +
+                                "ORDER BY v.id LIMIT 5",
+                            args,
+                        ).use { cursor ->
+                            var rank = 0
+                            while (cursor.moveToNext()) {
+                                val bookId = cursor.getInt(0)
+                                val book = bookNames[bookId] ?: "Book $bookId"
+                                val chapter = cursor.getInt(1)
+                                val verse = cursor.getInt(2)
+                                val locator = "$book $chapter:$verse (WEB)"
+                                val target = "WEB:$bookId:$chapter:$verse"
+                                hits += RagHit(
+                                    source = "Bible (WEB)",
+                                    locator = locator,
+                                    text = cursor.getString(3).take(500),
+                                    score = 55.0 - rank * 5.0,
+                                    linkKind = SourceLinkKind.BIBLE,
+                                    linkTarget = target,
+                                    fileName = "Bible (WEB)",
+                                    sourceId = "WEB",
+                                    articleId = target,
+                                    chapter = "Chapter $chapter",
+                                    heading = locator,
+                                )
+                                rank += 1
+                            }
                         }
                     }
                 }
@@ -1106,13 +1152,13 @@ object RagRetriever {
                     }
                     val target = "$translation:$bookId:$chapter:$verse"
                     hits += RagHit(
-                        source = "Bible (KJV)",
+                        source = "Bible ($translation)",
                         locator = locator,
                         text = combined.take(700),
                         score = 40.0 + matched * 3.0,
                         linkKind = SourceLinkKind.BIBLE,
                         linkTarget = target,
-                        fileName = "Bible (KJV)",
+                        fileName = "Bible ($translation)",
                         sourceId = translation,
                         articleId = target,
                         chapter = "Chapter $chapter",

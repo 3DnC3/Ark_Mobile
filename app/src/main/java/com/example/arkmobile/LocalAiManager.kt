@@ -72,6 +72,7 @@ class LocalAiManager(context: Context) {
     private var activeGeneration = 0
     private var terminalSeen = false
     private var cancelRequested = false
+    private var unloadRequested = false
     private var pendingSwitchModel: String? = null
 
     /**
@@ -135,9 +136,19 @@ class LocalAiManager(context: Context) {
         if (disposed.get()) return
         worker().execute {
             if (disposed.get()) return@execute
-            if (phase == Phase.Idle || phase == Phase.Failed) {
-                openEngineIfPresent()
+            if (
+                phase == Phase.Initializing ||
+                phase == Phase.Ready ||
+                phase == Phase.Generating ||
+                phase == Phase.Closing
+            ) {
+                return@execute
             }
+            // A miss cached before the file was saved must not hide a finished download.
+            invalidateModelFileCache()
+            phase = Phase.Idle
+            errorMessage = null
+            openEngineIfPresent()
         }
     }
 
@@ -153,6 +164,19 @@ class LocalAiManager(context: Context) {
                 return@execute
             }
             performModelSwitch(modelFileName)
+        }
+    }
+
+    fun refreshModel() {
+        if (disposed.get()) return
+        worker().execute {
+            if (disposed.get()) return@execute
+            invalidateModelFileCache()
+            closeConversationOnce()
+            closeEngineOnce()
+            phase = Phase.Idle
+            errorMessage = null
+            openEngineIfPresent()
         }
     }
 
@@ -378,6 +402,30 @@ class LocalAiManager(context: Context) {
         }
     }
 
+    /**
+     * Closes the chat engine when the user leaves AI Chat. A reply that is
+     * still generating is cancelled, and the engine closes when that turn ends.
+     * The next [start] loads it again. Downloads are not touched.
+     */
+    fun unload() {
+        if (disposed.get()) return
+        worker().execute {
+            if (disposed.get()) return@execute
+            pendingSwitchModel = null
+            if (phase == Phase.Generating) {
+                unloadRequested = true
+                requestCancel(activeGeneration)
+                return@execute
+            }
+            unloadRequested = false
+            closeConversationOnce()
+            closeEngineOnce()
+            phase = Phase.Idle
+            errorMessage = null
+            publish()
+        }
+    }
+
     private val identifyUseCase: IdentifyUseCase by lazy { IdentifyUseCase(appContext) }
 
     fun identifyPhoto(path: String, description: String? = null): Flow<IdentifyResult> = flow {
@@ -534,16 +582,25 @@ class LocalAiManager(context: Context) {
         terminalSeen = true
         val poisoned = cancelled || cancelRequested
         cancelRequested = false
-        if (poisoned || disposed.get()) {
+        if (unloadRequested || disposed.get()) {
+            closeConversationOnce()
+            closeEngineOnce()
+            pendingSwitchModel = null
+            unloadRequested = false
+            if (disposed.get()) {
+                phase = Phase.Closed
+                publish()
+                shutdownWorker()
+            } else {
+                phase = Phase.Idle
+                errorMessage = null
+                publish()
+            }
+            return
+        }
+        if (poisoned) {
             // CancelProcess poisons the conversation. Close it once, only after generation ends.
             closeConversationOnce()
-        }
-        if (disposed.get()) {
-            closeEngineOnce()
-            phase = Phase.Closed
-            publish()
-            shutdownWorker()
-            return
         }
         val pendingSwitch = pendingSwitchModel
         pendingSwitchModel = null
@@ -620,7 +677,8 @@ class LocalAiManager(context: Context) {
                     "not a catalogue: do not enumerate every possibility or add unrelated material. " +
                     "Retrieved library sources may be unrelated to the question: use only what is " +
                     "relevant, and never force plant, edible or medicinal categories unless the " +
-                    "question is about plants, food or medicine.",
+                    "question is about plants, food or medicine. " +
+                    "Do not quote the Bible, scripture, or a verse reference unless the user asked about the Bible or a specific verse.",
             ),
             thinkingConfig = ThinkingConfig(
                 enableThinking = false,

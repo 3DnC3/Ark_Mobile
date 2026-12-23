@@ -35,4 +35,9 @@ data class ChatMessage(
     var sourceLinks: List<SourceLink> = emptyList(),
     /** Article the attached picture was retrieved from (photo tap target). */
     var imageLink: SourceLink? = null,
+    /**
+     * Chat is still searching or revising after the first answer is visible.
+     * Not saved in history. Identify leaves this false.
+     */
+    var stillWorking: Boolean = false,
 )

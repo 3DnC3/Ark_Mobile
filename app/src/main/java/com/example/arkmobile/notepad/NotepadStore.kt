@@ -2,6 +2,7 @@ package com.example.arkmobile.notepad
 
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 
 data class NoteFile(
     val name: String,
@@ -77,10 +78,51 @@ class NotepadStore(private val directory: File) {
         val file = safeFile(name) ?: return@synchronized false
         val deleted = !file.exists() || file.delete()
         if (deleted) {
+            attachmentsDirectory(name)?.deleteRecursively()
             val titles = readTitles()
             if (titles.remove(file.name) != null) writeTitles(titles)
         }
         deleted
+    }
+
+    /** Image files saved beside this note. The note text file stays plain text. */
+    fun listAttachments(name: String): List<File> = synchronized(lock) {
+        val dir = attachmentsDirectory(name) ?: return emptyList()
+        if (!dir.isDirectory) return emptyList()
+        dir.listFiles()
+            .orEmpty()
+            .filter { it.isFile && isImageFile(it) }
+            .sortedBy { it.name }
+    }
+
+    fun addAttachment(name: String, source: File): File? {
+        if (!source.isFile) return null
+        return source.inputStream().use { input ->
+            addAttachment(name, input, source.extension.ifBlank { "jpg" })
+        }
+    }
+
+    fun addAttachment(name: String, input: InputStream, extension: String): File? = synchronized(lock) {
+        val note = safeFile(name) ?: return null
+        if (!note.isFile) return null
+        val dir = attachmentsDirectory(name) ?: return null
+        dir.mkdirs()
+        val dest = File(
+            dir,
+            "photo-${System.currentTimeMillis()}-${dir.list()?.size ?: 0}.${cleanExtension(extension)}",
+        )
+        try {
+            dest.outputStream().use { output -> input.copyTo(output) }
+            if (dest.length() <= 0L) {
+                dest.delete()
+                null
+            } else {
+                dest
+            }
+        } catch (_: Exception) {
+            dest.delete()
+            null
+        }
     }
 
     private fun readTitles(): MutableMap<String, String> {
@@ -124,6 +166,30 @@ class NotepadStore(private val directory: File) {
         val base = name.substringAfterLast('/').substringAfterLast('\\')
         if (base.isBlank() || base == "." || base == "..") return null
         return File(directory, base)
+    }
+
+    private fun attachmentsDirectory(name: String): File? {
+        val note = safeFile(name) ?: return null
+        if (!note.name.lowercase().endsWith(".txt")) return null
+        val key = note.name.dropLast(4)
+        if (key.isBlank()) return null
+        return File(directory, "attachments/$key")
+    }
+
+    private fun isImageFile(file: File): Boolean {
+        val lower = file.name.lowercase()
+        return lower.endsWith(".jpg") ||
+            lower.endsWith(".jpeg") ||
+            lower.endsWith(".png") ||
+            lower.endsWith(".webp") ||
+            lower.endsWith(".gif") ||
+            lower.endsWith(".heic") ||
+            lower.endsWith(".heif")
+    }
+
+    private fun cleanExtension(extension: String): String {
+        val raw = extension.lowercase().substringAfterLast('.').filter { it.isLetterOrDigit() }
+        return if (raw.length in 1..5) raw else "jpg"
     }
 
     companion object {

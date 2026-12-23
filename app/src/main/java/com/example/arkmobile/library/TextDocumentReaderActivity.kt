@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
+import com.example.arkmobile.PinchZoom
 import com.example.arkmobile.R
 import com.example.arkmobile.SettingsManager
 import com.example.arkmobile.LibraryStorageManager
@@ -102,13 +103,15 @@ class TextDocumentReaderActivity : AppCompatActivity() {
             setPadding(dp(18), dp(14), dp(18), dp(24))
             text = getString(R.string.library_reader_loading)
         }
-        root.addView(ScrollView(this).apply {
+        val scroller = ScrollView(this).apply {
             isFillViewport = true
             addView(body, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+        PinchZoom.textSize(scroller, body)
+        root.addView(scroller, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         openOriginal = Button(this).apply {
             text = getString(R.string.library_open_original)

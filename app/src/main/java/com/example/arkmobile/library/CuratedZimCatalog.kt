@@ -318,6 +318,18 @@ object CuratedZimCatalog {
         }
     }
 
+    /**
+     * Drops entries whose card is already installed. A finished download must
+     * leave the selection, or the next tap transfers that file again.
+     */
+    fun withoutInstalled(selection: Collection<CuratedZim>, cards: List<CuratedCard>): List<CuratedZim> {
+        val installed = cards.asSequence()
+            .filter { it.state == WikipediaTierState.ALREADY_INSTALLED }
+            .map { it.entry }
+            .toSet()
+        return selection.filter { it !in installed }
+    }
+
     /** Newest locally installed file for [prefix] among [fileNames], or null. */
     fun installedFor(prefix: String, fileNames: Collection<String>): String? {
         val matches = fileNames
