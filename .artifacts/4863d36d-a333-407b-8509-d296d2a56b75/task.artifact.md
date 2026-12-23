@@ -1,3 +1,0 @@
-- [ ] Implement `CuratedCatalogRepository` singleton to cache resolved curated entries across activity lifecycles and prevent duplicate concurrent jobs
-- [ ] Refactor `DownloadCenterActivity` to use `CuratedCatalogRepository`, displaying cached results immediately and avoiding repeated curation on screen reopen
-- [ ] Verify functionality with unit tests and manual verification steps
