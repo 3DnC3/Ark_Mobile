@@ -1,5 +1,6 @@
 package com.example.arkmobile.importing
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -60,11 +61,19 @@ class ImportActivity : AppCompatActivity() {
         }
         applyThemeColors()
         updateBatchLabel()
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_FILES, false)) {
+        val queued = if (savedInstanceState == null) initialUris() else emptyList()
+        if (queued.isNotEmpty()) {
+            startImport(queued)
+        } else if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_OPEN_FILES, false)) {
             closeIfPickerEmpty = true
             categoryOverride = null
             picker.launch(arrayOf("*/*"))
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun initialUris(): List<Uri> {
+        return intent.getParcelableArrayListExtra<Uri>(EXTRA_INITIAL_URIS).orEmpty()
     }
 
     private fun startImport(uris: List<Uri>) {
@@ -199,15 +208,24 @@ class ImportActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
         private const val EXTRA_OPEN_FILES = "extra_open_files"
+        private const val EXTRA_INITIAL_URIS = "extra_initial_uris"
 
         fun createIntent(
             context: Context,
             isRedFilterActive: Boolean,
             openFiles: Boolean = false,
+            uris: List<Uri> = emptyList(),
         ): Intent {
             return Intent(context, ImportActivity::class.java).apply {
                 putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive)
                 putExtra(EXTRA_OPEN_FILES, openFiles)
+                if (uris.isNotEmpty()) {
+                    putParcelableArrayListExtra(EXTRA_INITIAL_URIS, ArrayList(uris))
+                    val clip = ClipData.newRawUri("import", uris.first())
+                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    clipData = clip
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
             }
         }
     }
