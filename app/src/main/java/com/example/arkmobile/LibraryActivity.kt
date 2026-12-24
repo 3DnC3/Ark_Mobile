@@ -4,15 +4,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -29,7 +34,6 @@ import com.example.arkmobile.library.LibraryFileVisibility
 import com.example.arkmobile.library.LibraryDocumentOpener
 import com.example.arkmobile.library.LibraryPaths
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -41,6 +45,16 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var storageManager: LibraryStorageManager
     private var isRedFilterActive = false
     private var fileAdapter: RepositoryAdapter? = null
+    private var ready = false
+    private var loadGeneration = 0
+    private var cachedFiles = emptyList<File>()
+    private var submittedQuery = ""
+    private var blockCategoryCallback = false
+
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
+        startActivity(ImportActivity.createIntent(this, isRedFilterActive, uris = uris))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,9 +65,6 @@ class LibraryActivity : AppCompatActivity() {
 
         applyThemeColors()
 
-        val tvRepositoryPath = findViewById<TextView>(R.id.tv_repository_path)
-        tvRepositoryPath.text = storageManager.documentsDir.absolutePath
-
         val btnBack = findViewById<ImageButton>(R.id.btn_back)
         btnBack.setOnClickListener { finish() }
 
@@ -62,7 +73,18 @@ class LibraryActivity : AppCompatActivity() {
 
         val btnImportDoc = findViewById<MaterialButton>(R.id.btn_import_document)
         btnImportDoc.setOnClickListener {
-            startActivity(ImportActivity.createIntent(this, isRedFilterActive))
+            filePicker.launch(arrayOf("*/*"))
+        }
+
+        findViewById<EditText>(R.id.et_library_search).setOnEditorActionListener { _, actionId, event ->
+            val searchAction = actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_GO
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN
+            if (!searchAction && !enter) return@setOnEditorActionListener false
+            submitSearch()
+            true
         }
 
         findViewById<MaterialButton>(R.id.btn_delete_files).setOnClickListener {
@@ -84,10 +106,37 @@ class LibraryActivity : AppCompatActivity() {
         spinner.adapter = categories
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                loadRepositories()
+                if (blockCategoryCallback || !ready) return
+                if (submittedQuery.isNotEmpty()) {
+                    submittedQuery = ""
+                    findViewById<EditText>(R.id.et_library_search).setText("")
+                }
+                showRepositories()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+    }
+
+    private fun submitSearch() {
+        val search = findViewById<EditText>(R.id.et_library_search)
+        submittedQuery = search.text?.toString()?.trim().orEmpty()
+        if (search.text?.toString() != submittedQuery) {
+            search.setText(submittedQuery)
+            search.setSelection(submittedQuery.length)
+        }
+        getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(search.windowToken, 0)
+        search.clearFocus()
+        val spinner = findViewById<Spinner>(R.id.spinner_library_category)
+        if (spinner.selectedItemPosition != 0) {
+            blockCategoryCallback = true
+            spinner.setSelection(0)
+            blockCategoryCallback = false
+        }
+        if (ready) {
+            showRepositories()
+            findViewById<RecyclerView>(R.id.rv_repository_list).scrollToPosition(0)
         }
     }
 
@@ -103,56 +152,82 @@ class LibraryActivity : AppCompatActivity() {
     }
 
     private fun loadRepositories() {
-        val filter = selectedFilter()
-        // Listing and filtering walk the filesystem; keep that off the UI thread.
+        val generation = ++loadGeneration
+        // Listing walks the filesystem; keep that off the UI thread.
         lifecycleScope.launch {
-            val groups = withContext(Dispatchers.IO) {
-                val listed = LibraryFileQuery.listed(storageManager.getDownloadedFiles())
+            val listed = withContext(Dispatchers.IO) {
+                LibraryFileQuery.listed(storageManager.getDownloadedFiles())
                     .filter { file ->
                         LibraryFileVisibility.isUserContent(storageManager.libraryDir, file)
                     }
-                LibraryFileQuery.applyGroups(
-                    libraryDir = storageManager.libraryDir,
-                    files = listed,
-                    query = "",
-                    filterId = filter.id,
-                    sort = LibraryFileQuery.Sort.NAME_ASC,
-                )
             }
-            if (isFinishing || isDestroyed) return@launch
-            val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
-            val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
-            val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
-            val emptySubtitle = findViewById<TextView>(R.id.tv_empty_subtitle)
-            if (filter.id.isEmpty()) {
-                emptyTitle.setText(R.string.empty_library_title)
-                emptySubtitle.setText(R.string.empty_library_subtitle)
-            } else {
-                emptyTitle.text = getString(R.string.library_empty_category, filter.label)
-                emptySubtitle.setText(R.string.library_empty_category_subtitle)
-            }
-
-            if (groups.isEmpty()) {
-                emptyLayout.visibility = View.VISIBLE
-                recyclerView.visibility = View.GONE
-                fileAdapter = null
-                showSelection(emptyList())
-            } else {
-                emptyLayout.visibility = View.GONE
-                recyclerView.visibility = View.VISIBLE
-                if (recyclerView.layoutManager == null) {
-                    recyclerView.layoutManager = LinearLayoutManager(this@LibraryActivity)
-                }
-                val adapter = RepositoryAdapter(
-                    groups = groups,
-                    onOpen = ::openGroup,
-                    onSelectionChanged = ::showSelection,
-                )
-                fileAdapter = adapter
-                recyclerView.adapter = adapter
-                showSelection(emptyList())
-            }
+            if (generation != loadGeneration || isFinishing || isDestroyed) return@launch
+            cachedFiles = listed
+            ready = true
+            showRepositories()
         }
+    }
+
+    private fun showRepositories() {
+        val filter = if (submittedQuery.isEmpty()) {
+            selectedFilter()
+        } else {
+            LibraryCategoryOption(LibraryFileQuery.FILTER_ALL, getString(R.string.library_category_all))
+        }
+        val query = submittedQuery
+        val groups = LibraryFileQuery.applyGroups(
+            libraryDir = storageManager.libraryDir,
+            files = cachedFiles,
+            query = query,
+            filterId = filter.id,
+            sort = LibraryFileQuery.Sort.NAME_ASC,
+        )
+        val emptyLayout = findViewById<LinearLayout>(R.id.layout_empty_state)
+        val recyclerView = findViewById<RecyclerView>(R.id.rv_repository_list)
+        val emptyTitle = findViewById<TextView>(R.id.tv_empty_title)
+        val emptySubtitle = findViewById<TextView>(R.id.tv_empty_subtitle)
+        val download = findViewById<MaterialButton>(R.id.btn_open_download_center)
+        val noMatch = groups.isEmpty() && cachedFiles.isNotEmpty() && query.isNotBlank()
+        if (noMatch) {
+            emptyTitle.setText(R.string.library_files_no_match)
+            emptySubtitle.text = ""
+            emptySubtitle.visibility = View.GONE
+            download.visibility = View.GONE
+        } else if (filter.id.isEmpty()) {
+            emptyTitle.setText(R.string.empty_library_title)
+            emptySubtitle.setText(R.string.empty_library_subtitle)
+            emptySubtitle.visibility = View.VISIBLE
+            download.visibility = View.VISIBLE
+        } else {
+            emptyTitle.text = getString(R.string.library_empty_category, filter.label)
+            emptySubtitle.setText(R.string.library_empty_category_subtitle)
+            emptySubtitle.visibility = View.VISIBLE
+            download.visibility = View.VISIBLE
+        }
+
+        if (groups.isEmpty()) {
+            emptyLayout.visibility = View.VISIBLE
+            recyclerView.visibility = View.GONE
+            fileAdapter = null
+            showSelection(emptyList())
+            return
+        }
+
+        emptyLayout.visibility = View.GONE
+        recyclerView.visibility = View.VISIBLE
+        if (recyclerView.layoutManager == null) {
+            recyclerView.layoutManager = LinearLayoutManager(this)
+        }
+        val kept = fileAdapter?.selectedFiles()?.map { it.absolutePath }?.toSet().orEmpty()
+        val adapter = RepositoryAdapter(
+            groups = groups,
+            onOpen = ::openGroup,
+            onSelectionChanged = ::showSelection,
+            initialSelection = kept,
+        )
+        fileAdapter = adapter
+        recyclerView.adapter = adapter
+        showSelection(adapter.selectedFiles())
     }
 
     private fun showSelection(selected: List<File>) {
@@ -212,7 +287,6 @@ class LibraryActivity : AppCompatActivity() {
         val accentColor = ContextCompat.getColor(this, R.color.amber_accent)
         val bgColor = ContextCompat.getColor(this, R.color.bg_dark)
         val cardBgColor = ContextCompat.getColor(this, R.color.card_bg)
-        val cardStrokeColor = ContextCompat.getColor(this, R.color.card_stroke)
         val secondaryColor = ContextCompat.getColor(this, R.color.text_secondary)
         val deleteColor = ContextCompat.getColor(this, R.color.red_accent)
 
@@ -220,13 +294,11 @@ class LibraryActivity : AppCompatActivity() {
 
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_library_header).setTextColor(accentColor)
-        findViewById<TextView>(R.id.tv_repository_path).setTextColor(accentColor)
         findViewById<TextView>(R.id.tv_library_category_label).setTextColor(secondaryColor)
         findViewById<TextView>(R.id.tv_selection_count).setTextColor(secondaryColor)
-
-        val cardPath = findViewById<MaterialCardView>(R.id.card_path_info)
-        cardPath.setCardBackgroundColor(cardBgColor)
-        cardPath.strokeColor = cardStrokeColor
+        val search = findViewById<EditText>(R.id.et_library_search)
+        search.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        search.setHintTextColor(secondaryColor)
 
         findViewById<ImageView>(R.id.iv_empty_icon).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_empty_title).setTextColor(accentColor)

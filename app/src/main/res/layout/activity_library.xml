@@ -41,63 +41,46 @@
 
     </LinearLayout>
 
-    <!-- Path Info Card -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/card_path_info"
+    <!-- 1. Import Files Button -->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_import_document"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
-        android:layout_marginBottom="16dp"
-        app:cardBackgroundColor="@color/card_bg"
-        app:cardCornerRadius="12dp"
-        app:strokeColor="@color/card_stroke"
-        app:strokeWidth="1dp">
+        android:layout_marginBottom="12dp"
+        android:backgroundTint="@color/card_bg"
+        android:text="@string/btn_import_document"
+        android:textColor="@color/amber_accent"
+        app:cornerRadius="8dp"
+        app:icon="@drawable/ic_library"
+        app:iconTint="@color/amber_accent"
+        app:strokeColor="@color/amber_accent"
+        app:strokeWidth="1.5dp" />
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="12dp">
+    <!-- 2. Search Box -->
+    <EditText
+        android:id="@+id/et_library_search"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/bg_input"
+        android:drawableStart="@android:drawable/ic_menu_search"
+        android:drawablePadding="8dp"
+        android:drawableTint="@color/text_secondary"
+        android:hint="@string/library_search_hint"
+        android:imeOptions="actionSearch"
+        android:importantForAutofill="no"
+        android:inputType="text"
+        android:maxLines="1"
+        android:minHeight="48dp"
+        android:paddingHorizontal="12dp"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
+        android:textCursorDrawable="@drawable/text_cursor"
+        android:textSize="16sp" />
 
-            <TextView
-                android:id="@+id/tv_path_label"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/repository_directory_label"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tv_repository_path"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:ellipsize="middle"
-                android:fontFamily="monospace"
-                android:singleLine="true"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                tools:text="/storage/emulated/0/Android/data/com.example.arkmobile/files/library/repositories" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_import_document"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:backgroundTint="@color/card_bg"
-                android:text="@string/btn_import_document"
-                android:textColor="@color/amber_accent"
-                app:cornerRadius="8dp"
-                app:icon="@drawable/ic_library"
-                app:iconTint="@color/amber_accent"
-                app:strokeColor="@color/amber_accent"
-                app:strokeWidth="1.5dp" />
-
-        </LinearLayout>
-
-    </com.google.android.material.card.MaterialCardView>
-
+    <!-- 3. Library Catalog Drop Down Menu -->
     <TextView
         android:id="@+id/tv_library_category_label"
         android:layout_width="match_parent"
