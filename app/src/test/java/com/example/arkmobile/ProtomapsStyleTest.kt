@@ -43,7 +43,13 @@ class ProtomapsStyleTest {
         assertTrue(style.contains("\"minzoom\":14"))
         assertTrue(style.contains("[\"get\",\"kind\"],\"peak\""))
         assertTrue(style.contains("minor_road"))
-        assertTrue(style.contains("https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf"))
+        assertTrue(style.contains("asset://fonts/{fontstack}/{range}.pbf"))
+        assertFalse(style.contains("protomaps.github.io"))
+        val glyphs = findProjectFile("src/main/assets/fonts/Noto Sans Regular/0-255.pbf").parentFile
+            ?: error("glyph directory missing")
+        val glyphCount = glyphs.listFiles()?.count { it.extension == "pbf" }
+        assertEquals(256, glyphCount)
+        assertTrue(findProjectFile("src/main/assets/fonts/OFL.txt").readText().contains("SIL Open Font License"))
         assertTrue(style.contains("\"id\":\"road-highway\""))
         assertTrue(style.contains("\"id\":\"water-fill\""))
         assertTrue(style.contains("\"id\":\"buildings\""))
@@ -52,5 +58,10 @@ class ProtomapsStyleTest {
             listOf("road-highway", "road-major", "road-minor"),
             ProtomapsStyle.STREETS,
         )
+    }
+
+    private fun findProjectFile(relative: String): File {
+        val candidates = listOf(File(relative), File("app/$relative"))
+        return candidates.firstOrNull { it.isFile } ?: error("$relative not found from ${File(".").absolutePath}")
     }
 }

@@ -5,8 +5,8 @@ import java.io.File
 
 /**
  * Dark vector style for a local Protomaps basemap.
- * Roads, rail, water, and buildings come from the file. Place names use the
- * Protomaps font files when the phone is online.
+ * Roads, rail, water, and buildings come from the file. Labels use the
+ * bundled Noto Sans glyph files in assets/fonts.
  */
 internal object ProtomapsStyle {
     const val SOURCE = "basemap"
@@ -45,7 +45,7 @@ internal object ProtomapsStyle {
                   "attribution": "© OpenStreetMap"
                 }
               },
-              "glyphs": "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf",
+              "glyphs": "asset://fonts/{fontstack}/{range}.pbf",
               "layers": [
                 {"id":"background","type":"background","paint":{"background-color":"#163044"}},
                 {"id":"earth","type":"fill","source":"$SOURCE","source-layer":"earth","paint":{"fill-color":"#2c2924"}},
