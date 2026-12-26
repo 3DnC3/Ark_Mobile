@@ -1,5 +1,7 @@
 package com.example.arkmobile.storage
 
+
+import com.example.arkmobile.TopToast
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -529,7 +531,7 @@ class StorageBrowserActivity : AppCompatActivity() {
             when (message) {
                 null -> Unit
                 StorageMaintenance.KEPT_CATALOG -> toast(R.string.storage_kept)
-                else -> Toast.makeText(this@StorageBrowserActivity, message, Toast.LENGTH_LONG).show()
+                else -> TopToast.makeText(this@StorageBrowserActivity, message, Toast.LENGTH_LONG).show()
             }
             reload()
         }
@@ -662,7 +664,7 @@ class StorageBrowserActivity : AppCompatActivity() {
     private fun stamp(modified: Long): String = dateFormat.format(Date(modified))
 
     private fun toast(message: Int) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private data class Transfer(val files: List<File>, val move: Boolean)

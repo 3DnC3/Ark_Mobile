@@ -122,11 +122,14 @@ class ChatAdapter(
         val cardPhoto: MaterialCardView = view.findViewById(R.id.card_chat_photo)
         val tvSender: TextView = view.findViewById(R.id.tv_sender_name)
         val tvMessage: TextView = view.findViewById(R.id.tv_message_text)
+        val tvSearchStatus: TextView = view.findViewById(R.id.tv_search_status)
         val photo: ImageView = view.findViewById(R.id.iv_message_photo)
         private var thinkingTick: Runnable? = null
         private var thinkingPhase = 0
         private var thinkingBase: CharSequence = ""
         private var thinkingTrailing = false
+        private var searchStatusTick: Runnable? = null
+        private var searchStatusPhase = 2
 
         /**
          * Placeholder bubbles cycle ".", "..", "...". A real answer that is
@@ -167,6 +170,47 @@ class ChatAdapter(
             val dots = ".".repeat(thinkingPhase + 1)
             tvMessage.text = if (thinkingTrailing) TextUtils.concat(thinkingBase, dots) else dots
         }
+
+        /**
+         * After the first answer is visible, the model searches the library
+         * for more information. Show animated dots followed by animated
+         * search text under the original answer until new text arrives.
+         */
+        fun setSearchingMoreInfo(active: Boolean) {
+            if (!active) {
+                searchStatusTick?.let { tvSearchStatus.removeCallbacks(it) }
+                searchStatusTick = null
+                tvSearchStatus.visibility = View.GONE
+                tvSearchStatus.alpha = 1f
+                return
+            }
+            tvSearchStatus.visibility = View.VISIBLE
+            if (searchStatusTick != null) return
+            val phase = object : Runnable {
+                override fun run() {
+                    if (searchStatusTick !== this) return
+                    searchStatusPhase = (searchStatusPhase + 1) % 3
+                    applySearchStatusFrame()
+                    tvSearchStatus.postDelayed(this, 420L)
+                }
+            }
+            searchStatusTick = phase
+            searchStatusPhase = 2
+            applySearchStatusFrame()
+            tvSearchStatus.postDelayed(phase, 420L)
+        }
+
+        private fun applySearchStatusFrame() {
+            val dots = ".".repeat(searchStatusPhase + 1)
+            val label = tvSearchStatus.context.getString(R.string.ai_searching_more_info)
+            tvSearchStatus.text = "$label$dots"
+            // Pulse the text between full and dimmed once per dot phase.
+            tvSearchStatus.alpha = when (searchStatusPhase) {
+                0 -> 0.55f
+                1 -> 0.78f
+                else -> 1f
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -197,11 +241,14 @@ class ChatAdapter(
             { link -> openSourceLink(holder.itemView.context, link) },
             warningPrefixes(context),
         )
+        val searchingMore = msg.sender == MessageSender.AI && msg.searchingMoreInfo
         holder.setThinking(
-            placeholder = msg.sender == MessageSender.AI && msg.text == "...",
-            trailing = msg.sender == MessageSender.AI && msg.stillWorking && msg.text != "...",
+            placeholder = msg.sender == MessageSender.AI && msg.text == "..." && !searchingMore,
+            trailing = msg.sender == MessageSender.AI && msg.stillWorking &&
+                msg.text != "..." && !searchingMore,
             base = styled,
         )
+        holder.setSearchingMoreInfo(searchingMore)
         holder.tvMessage.setTextColor(accentColor)
         holder.tvSender.setTextColor(accentColor)
         bindPhoto(holder, msg)
@@ -245,11 +292,15 @@ class ChatAdapter(
                 { link -> openSourceLink(context, link) },
                 warningPrefixes(context),
             )
+            val searchingMore = message.sender == MessageSender.AI && message.searchingMoreInfo
             holder.setThinking(
-                placeholder = message.sender == MessageSender.AI && message.text == "...",
-                trailing = message.sender == MessageSender.AI && message.stillWorking && message.text != "...",
+                placeholder = message.sender == MessageSender.AI &&
+                    message.text == "..." && !searchingMore,
+                trailing = message.sender == MessageSender.AI && message.stillWorking &&
+                    message.text != "..." && !searchingMore,
                 base = styled,
             )
+            holder.setSearchingMoreInfo(searchingMore)
             // Photo bubble may have been attached after the initial bind
             // (e.g. a picture found by retrieval for this answer).
             bindPhoto(holder, message)
@@ -262,6 +313,7 @@ class ChatAdapter(
 
     override fun onViewRecycled(holder: ViewHolder) {
         holder.setThinking(placeholder = false, trailing = false, base = "")
+        holder.setSearchingMoreInfo(false)
         super.onViewRecycled(holder)
     }
 

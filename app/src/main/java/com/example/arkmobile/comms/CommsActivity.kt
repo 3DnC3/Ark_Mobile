@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -35,7 +37,7 @@ class CommsActivity : AppCompatActivity() {
         if (MeshPermissions.bluetoothGranted(this)) {
             MeshConnectionService.start(this)
         } else {
-            Toast.makeText(this, R.string.comms_permission_required, Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, R.string.comms_permission_required, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -123,7 +125,7 @@ class CommsActivity : AppCompatActivity() {
         val state = MeshRadio.ui.value
         val people = state.nodes.filter { ((it.nodeNum != 0) && (it.nodeNum != state.selfNode)) }
         if (people.isEmpty()) {
-            Toast.makeText(this, R.string.comms_no_nodes, Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, R.string.comms_no_nodes, Toast.LENGTH_LONG).show()
             return
         }
         val labels = people.map { MeshThreads.senderLabel(it.longName, it.shortName) }.toTypedArray()

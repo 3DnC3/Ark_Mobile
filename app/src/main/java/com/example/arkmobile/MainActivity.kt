@@ -150,7 +150,7 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 val title = getString(selectedItem.titleResId)
-                Toast.makeText(this, "$title selected", Toast.LENGTH_SHORT).show()
+                TopToast.makeText(this, "$title selected", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -178,7 +178,7 @@ class MainActivity : AppCompatActivity() {
 
         if (showToast) {
             val message = if (active) "Red Filter Enabled" else "Red Filter Disabled"
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            TopToast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 }

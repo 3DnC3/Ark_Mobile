@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -55,10 +57,10 @@ class CommsNodeActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val error = MeshRadio.setOwnNames(longName, shortName)
             if (error == null) {
-                Toast.makeText(this@CommsNodeActivity, R.string.comms_name_saved, Toast.LENGTH_LONG).show()
+                TopToast.makeText(this@CommsNodeActivity, R.string.comms_name_saved, Toast.LENGTH_LONG).show()
                 finish()
             } else {
-                Toast.makeText(this@CommsNodeActivity, error, Toast.LENGTH_LONG).show()
+                TopToast.makeText(this@CommsNodeActivity, error, Toast.LENGTH_LONG).show()
             }
         }
     }

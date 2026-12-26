@@ -1,5 +1,6 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.document.DocumentFormats
 import java.io.Reader
 
 /**
@@ -23,11 +24,6 @@ internal object PassageText {
     const val INDEX_NOTE_LIMIT = 500
     const val PASSAGE_CAP_NOTE =
         "Indexing stopped at the passage limit before the end of the document."
-
-    private val passageExtensions = setOf(
-        "pdf", "txt", "md", "markdown", "mdown", "docx", "epub",
-        "html", "htm", "csv", "json", "xml", "yaml", "yml",
-    )
 
     private val labelLine = Regex("""^\[([^\]\r\n]{1,160})]$""")
     private val pageSuffix = Regex("""^(.*) - Page (\d+)$""")
@@ -54,7 +50,7 @@ internal object PassageText {
     /** Documents with extracted text. ZIM, maps, and other packs are excluded. */
     fun isPassageSource(extension: String): Boolean {
         val normalized = extension.lowercase().trimStart('.')
-        return normalized != "zim" && normalized in passageExtensions
+        return DocumentFormats.isIndexed(normalized)
     }
 
     /**

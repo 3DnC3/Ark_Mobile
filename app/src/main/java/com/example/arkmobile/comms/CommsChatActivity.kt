@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -98,7 +100,7 @@ class CommsChatActivity : AppCompatActivity() {
             if (error == null) {
                 input.setText("")
             } else {
-                Toast.makeText(this@CommsChatActivity, error, Toast.LENGTH_LONG).show()
+                TopToast.makeText(this@CommsChatActivity, error, Toast.LENGTH_LONG).show()
             }
             reload()
         }

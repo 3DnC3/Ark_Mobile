@@ -68,6 +68,12 @@ internal data class PmEntry(
     val runLength: Int,
 )
 
+/** One already-compressed tile blob, addressed by its Hilbert tile id. */
+internal data class EncodedTile(
+    val tileId: Long,
+    val bytes: ByteArray,
+)
+
 internal object PmTiles {
     const val HEADER_BYTES = 127
     const val MAX_ROOT_BYTES = 16_384
@@ -336,6 +342,87 @@ internal object PmTiles {
         for ((sourceOffset, _) in placement.entries.sortedBy { it.value }) {
             output.write(readTile(sourceOffset, lengths.getValue(sourceOffset)))
         }
+    }
+
+    /**
+     * Writes a PMTiles archive from tiles this app encoded.
+     * An empty list still writes a header so a finished scan is not repeated.
+     */
+    fun writeGenerated(
+        tiles: List<EncodedTile>,
+        bounds: LonLatBounds,
+        metadata: ByteArray,
+        output: OutputStream,
+        minZoom: Int,
+        maxZoom: Int,
+    ) {
+        if (tiles.isEmpty()) {
+            writeEmpty(bounds, metadata, output, minZoom, maxZoom)
+            return
+        }
+        val sorted = tiles.sortedBy { it.tileId }
+        val blob = ByteArrayOutputStream()
+        val spans = ArrayList<TileSpan>(sorted.size)
+        for (tile in sorted) {
+            val offset = blob.size().toLong()
+            blob.write(tile.bytes)
+            spans += TileSpan(tile.tileId, 1, offset, tile.bytes.size)
+        }
+        val all = blob.toByteArray()
+        writeArchive(
+            spans = spans,
+            readTile = { offset, length -> all.copyOfRange(offset.toInt(), offset.toInt() + length) },
+            bounds = bounds,
+            metadata = metadata,
+            tileCompression = COMPRESSION_GZIP,
+            output = output,
+        )
+    }
+
+    private fun writeEmpty(
+        bounds: LonLatBounds,
+        metadata: ByteArray,
+        output: OutputStream,
+        minZoom: Int,
+        maxZoom: Int,
+    ) {
+        val root = gzip(encodeDirectory(emptyList()))
+        val meta = gzip(metadata)
+        val rootOffset = HEADER_BYTES.toLong()
+        val metadataOffset = rootOffset + root.size
+        val leafOffset = metadataOffset + meta.size
+        output.write(
+            headerBytes(
+                PmHeader(
+                    rootOffset = rootOffset,
+                    rootLength = root.size.toLong(),
+                    metadataOffset = metadataOffset,
+                    metadataLength = meta.size.toLong(),
+                    leafOffset = leafOffset,
+                    leafLength = 0L,
+                    tileOffset = leafOffset,
+                    tileLength = 0L,
+                    addressedTiles = 0L,
+                    tileEntries = 0L,
+                    tileContents = 0L,
+                    clustered = true,
+                    internalCompression = COMPRESSION_GZIP,
+                    tileCompression = COMPRESSION_GZIP,
+                    tileType = TILE_MVT,
+                    minZoom = minZoom,
+                    maxZoom = maxZoom,
+                    minLon = bounds.west,
+                    minLat = bounds.south,
+                    maxLon = bounds.east,
+                    maxLat = bounds.north,
+                    centerZoom = 6.coerceIn(minZoom, maxZoom),
+                    centerLon = (bounds.west + bounds.east) / 2.0,
+                    centerLat = (bounds.south + bounds.north) / 2.0,
+                ),
+            ),
+        )
+        output.write(root)
+        output.write(meta)
     }
 
     fun defaultMetadata(): ByteArray {

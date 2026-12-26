@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -71,12 +73,12 @@ class PdfReaderActivity : AppCompatActivity() {
         openPage = intent.getIntExtra(EXTRA_PAGE, 0)
         val file = runCatching { LibraryFileAccess.resolve(libraryDir, relativePath) }
             .getOrElse {
-                Toast.makeText(this, it.message ?: getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
+                TopToast.makeText(this, it.message ?: getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
                 finish()
                 return
             }
         if (file.length() <= 0L) {
-            Toast.makeText(this, R.string.library_pdf_empty, Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, R.string.library_pdf_empty, Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -213,7 +215,7 @@ class PdfReaderActivity : AppCompatActivity() {
                         widthPx = { max(dp(240), pages.width - dp(20)) },
                         zoom = { zoom },
                     ) { message ->
-                        if (!closing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                        if (!closing) TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
                     }
                     pages.adapter = pageAdapter
                     val requested = openPage
@@ -227,7 +229,7 @@ class PdfReaderActivity : AppCompatActivity() {
             } catch (error: Throwable) {
                 mainHandler.post {
                     if (!closing && !isFinishing && !isDestroyed) {
-                        Toast.makeText(
+                        TopToast.makeText(
                             this,
                             getString(R.string.library_pdf_open_failed, error.message ?: error.javaClass.simpleName),
                             Toast.LENGTH_LONG,
@@ -270,7 +272,7 @@ class PdfReaderActivity : AppCompatActivity() {
             }
             if (isFinishing || isDestroyed || closing) return@launch
             if (excerpt.isNullOrBlank()) {
-                Toast.makeText(this@PdfReaderActivity, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
+                TopToast.makeText(this@PdfReaderActivity, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
                 return@launch
             }
             startActivity(
@@ -305,7 +307,7 @@ class PdfReaderActivity : AppCompatActivity() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 val requested = input.text.toString().toIntOrNull()
                 if ((requested == null) || (requested !in (1..pageCount))) {
-                    Toast.makeText(this, R.string.library_page_number_invalid, Toast.LENGTH_SHORT).show()
+                    TopToast.makeText(this, R.string.library_page_number_invalid, Toast.LENGTH_SHORT).show()
                 } else {
                     pages.scrollToPosition(requested - 1)
                     pageLabel.text = getString(R.string.library_page_of, requested, pageCount)

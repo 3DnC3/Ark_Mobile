@@ -1,6 +1,9 @@
 package com.example.arkmobile
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
@@ -19,6 +22,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -35,12 +39,18 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.example.arkmobile.ai.LiteRtChatCatalog
+import com.example.arkmobile.ai.LiteRtModelRegistry
+import com.example.arkmobile.ai.VisionCompanion
+import com.example.arkmobile.ai.resource.DeviceCapabilityDetector
+import androidx.lifecycle.Lifecycle
 import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
 import com.example.arkmobile.identify.IdentifyEntry
@@ -111,16 +121,35 @@ class AiChatActivity : AppCompatActivity() {
      */
     private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
+    private enum class CameraPurpose { IDENTIFY, VISION }
+
+    private var cameraPurpose = CameraPurpose.IDENTIFY
+
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) launchIdentifyCamera() else showPhotoMissing()
+        val purpose = cameraPurpose
+        if (!granted) {
+            if (purpose == CameraPurpose.VISION) {
+                showVisionBanner(null)
+                TopToast.makeText(this, R.string.vision_camera_denied, Toast.LENGTH_LONG).show()
+            } else {
+                showPhotoMissing()
+            }
+            return@registerForActivityResult
+        }
+        if (purpose == CameraPurpose.VISION) openVisionCamera() else launchIdentifyCamera()
     }
 
     private var plantImportJob: Job? = null
     private var plantWebJob: Job? = null
     private var plantModelError: String? = null
-    private var modelLoadAttempts = 0
+    private var pendingChatImage: String? = null
+    private var visionBanner: String? = null
+    private var visionUseWarned = false
+    private var visionOfferDialog: AlertDialog? = null
+    /** Verified primary models before the download that is starting. -1 when unknown. */
+    private var primariesVerifiedBeforeDownload = -1
 
     private var plantPickerFallbackLaunched = false
 
@@ -166,6 +195,16 @@ class AiChatActivity : AppCompatActivity() {
     // In-app CameraX capture (full-resolution JPEG path returned via the
     // result intent). The system camera intent proved unreliable on device:
     // the LG camera silently ignored the EXTRA_OUTPUT FileProvider URI.
+    private val chatImagePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) {
+            showVisionBanner(null)
+            return@registerForActivityResult
+        }
+        prepareVisionAttachment(null, uri)
+    }
+
     private val identifyCameraLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -177,6 +216,19 @@ class AiChatActivity : AppCompatActivity() {
         } else {
             showPhotoMissing()
         }
+    }
+
+    private val visionCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val path = result.data?.getStringExtra(IdentifyCameraActivity.EXTRA_PHOTO_PATH)
+        if (result.resultCode != RESULT_OK || path.isNullOrBlank() ||
+            !File(path).let { it.isFile && it.length() > 0L }
+        ) {
+            showVisionBanner(null)
+            return@registerForActivityResult
+        }
+        prepareVisionAttachment(File(path))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -221,6 +273,22 @@ class AiChatActivity : AppCompatActivity() {
             }
         }
         lifecycleScope.launch {
+            localAiManager.switchMessage.collect { message ->
+                if (message.isNullOrBlank() || isDestroyed) return@collect
+                localAiManager.consumeSwitchMessage()
+                showModelNotice(message)
+                renderModelMenu()
+                updateChatImageButton()
+            }
+        }
+        lifecycleScope.launch {
+            localAiManager.visionLoaded.collect {
+                if (isDestroyed) return@collect
+                renderModelMenu()
+                updateChatImageButton()
+            }
+        }
+        lifecycleScope.launch {
             LibraryDownloads.ui.collect { ui ->
                 if (!isDestroyed) refreshPlantDatabaseRow(ui)
             }
@@ -255,12 +323,19 @@ class AiChatActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!identifyMode) loadChatModelWhenSafe()
+        if (!identifyMode) {
+            localAiManager.start()
+            maybeShowPendingVisionOffer()
+        }
+        updateChatImageButton()
     }
 
     override fun onStop() {
-        // Rotation keeps the engine. Leaving AI Chat frees it. Identify never loaded it.
-        if (!identifyMode && !isChangingConfigurations) localAiManager.unload()
+        // Rotation keeps the engine. Leaving AI Chat frees it unless the
+        // user chose to keep the model loaded in AI & Model Settings.
+        if (!identifyMode && !isChangingConfigurations && !chatSettings().keepAiModelLoaded) {
+            localAiManager.unload()
+        }
         super.onStop()
     }
 
@@ -277,6 +352,11 @@ class AiChatActivity : AppCompatActivity() {
      * the adapter. [parseChatHistory] also stats every referenced image.
      */
     private suspend fun loadChatHistoryNow() {
+        // Saving disabled: remove stale transcripts and start with a blank chat.
+        if (!chatSettings().saveChatHistory) {
+            withContext(Dispatchers.IO) { AiStorage.clearChatHistory(applicationContext) }
+            return
+        }
         // Resolve the mode-specific file on the caller thread: identifyMode
         // may change before the IO read runs.
         val file = chatHistoryFile()
@@ -360,12 +440,26 @@ class AiChatActivity : AppCompatActivity() {
                 timestamp = item.optString("timestamp"),
                 sourceLinks = links,
                 imageLink = imageLink,
+                visionAnalysis = item.optString("visionAnalysis").takeIf { it.isNotBlank() },
             )
         }
         return loaded
     }
 
     private fun saveChatHistory() {
+        // Resolve the mode-specific path on the caller thread: identifyMode
+        // can change before the queued IO write runs.
+        val file = chatHistoryFile()
+        if (!chatSettings().saveChatHistory) {
+            // Do not persist new messages; also remove anything saved earlier.
+            historyScope.launch {
+                runCatching {
+                    file.delete()
+                    File(file.parentFile, "${file.name}.tmp").delete()
+                }
+            }
+            return
+        }
         // Snapshot on the caller thread, then serialize and write on IO.
         // Unbounded text is capped by total characters, not just by message
         // count, so a few huge messages cannot bloat the file.
@@ -376,19 +470,14 @@ class AiChatActivity : AppCompatActivity() {
             if (message.text.isBlank() || message.text == "...") continue
             if (message.text.length > budget) break
             budget -= message.text.length
-            snapshot += ChatMessage(
-                message.sender,
-                message.text.take(MAX_HISTORY_TEXT_CHARS),
-                message.imagePath,
-                message.timestamp,
-                message.sourceLinks,
-                message.imageLink,
+            snapshot += message.copy(
+                text = message.text.take(MAX_HISTORY_TEXT_CHARS),
+                visionAnalysis = message.visionAnalysis?.take(MAX_VISION_ANALYSIS_CHARS),
+                stillWorking = false,
+                searchingMoreInfo = false,
             )
         }
         snapshot.reverse()
-        // Resolve the mode-specific path on the caller thread: identifyMode
-        // can change before the queued IO write runs.
-        val file = chatHistoryFile()
         if (snapshot.isEmpty()) {
             // Nothing to persist (e.g. after Clear chat): remove any older
             // history file so the cleared state survives an app restart.
@@ -418,6 +507,7 @@ class AiChatActivity : AppCompatActivity() {
                             .put("sender", message.sender.name)
                             .put("text", message.text)
                             .put("imagePath", message.imagePath ?: "")
+                            .put("visionAnalysis", message.visionAnalysis ?: "")
                             .put("timestamp", message.timestamp)
                             .put("links", linksArray)
                             .put(
@@ -500,7 +590,7 @@ class AiChatActivity : AppCompatActivity() {
                 runCatching { startIdentifyRequirementsDownload() }
                     .onFailure { error ->
                         Timber.e(error, "Identify model download could not start")
-                        Toast.makeText(
+                        TopToast.makeText(
                             this,
                             error.message ?: getString(R.string.plant_model_failed),
                             Toast.LENGTH_LONG,
@@ -566,7 +656,7 @@ class AiChatActivity : AppCompatActivity() {
                                 File(historyFile.parentFile, "${historyFile.name}.tmp").delete()
                             }
                         }
-                        Toast.makeText(this, getString(R.string.ai_menu_chat_cleared), Toast.LENGTH_SHORT).show()
+                        TopToast.makeText(this, getString(R.string.ai_menu_chat_cleared), Toast.LENGTH_SHORT).show()
                     }
                     true
                 }
@@ -581,68 +671,46 @@ class AiChatActivity : AppCompatActivity() {
     private var identifierDownloadRunning = false
 
     private fun setupModelDownloadSection() {
-        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_ai_model) ?: return
-        btnDownload.setOnClickListener {
-            val tier = modelTiers.firstOrNull() ?: return@setOnClickListener
-            val tierFile = File(storageManager.modelsDir, tier.modelFileName)
-            val isDownloaded = tierFile.isFile && tierFile.length() > 0L
-            if (isDownloaded && tierFile.length() == tier.expectedSizeBytes) {
-                localAiManager.switchModel(tier.modelFileName)
-            } else {
-                startModelDownload(tier)
-            }
+        findViewById<View>(R.id.layout_card_header)?.setOnClickListener {
+            isModelCardExpanded = !isModelCardExpanded
+            renderModelMenu()
         }
+        findViewById<MaterialButton>(R.id.btn_chat_camera)?.setOnClickListener {
+            launchVisionCamera()
+        }
+        findViewById<MaterialButton>(R.id.btn_chat_image)?.setOnClickListener {
+            launchVisionPicker()
+        }
+        val menu = findViewById<View>(R.id.layout_model_menu)
+        menu?.visibility = if (isModelCardExpanded) View.VISIBLE else View.GONE
         updateModelControls()
+        renderModelMenu()
     }
 
     private fun updateModelControls() {
-        val btnDownload = findViewById<MaterialButton>(R.id.btn_download_ai_model) ?: return
-        val selected = modelTiers.firstOrNull() ?: return
-        val modelsDir = storageManager.modelsDir
-        val selectedFile = File(modelsDir, selected.modelFileName)
-        val isSelectedDownloaded = selectedFile.isFile && selectedFile.length() > 0L
-
-        val topDownloadLayout = findViewById<View>(R.id.layout_ai_download_top)
-        topDownloadLayout?.visibility = if (identifyMode || isSelectedDownloaded) View.GONE else View.VISIBLE
-
+        val anyInstalled = LiteRtChatCatalog.primaryModels().any { model ->
+            LiteRtModelRegistry.isVerified(storageManager.modelsDir, model)
+        }
         val status = localAiManager.getModelStatus()
         val downloading = modelDownloadRunning || ChatModelDownload.isRunning()
-        val busy = downloading || status is AiModelStatus.Loading
-
-        btnDownload.isEnabled = !busy
-        when {
-            downloading -> {
-                btnDownload.text = getString(R.string.btn_downloading_model)
-            }
-            status is AiModelStatus.Loading -> {
-                btnDownload.text = getString(R.string.ai_status_loading)
-            }
-            isSelectedDownloaded && status !is AiModelStatus.Error -> {
-                btnDownload.text = getString(R.string.btn_load_model)
-            }
-            else -> {
-                val hasPartial = File(storageManager.modelsDir, "${selected.modelFileName}.partial")
-                    .let { it.isFile && it.length() > 0L }
-                btnDownload.text = getString(
-                    if (hasPartial) R.string.download_resume else R.string.btn_download_ai_model,
-                )
-            }
-        }
+        val progressText = findViewById<TextView>(R.id.tv_ai_download_progress)
+        val showProgress = !identifyMode && !anyInstalled &&
+            (downloading || status is AiModelStatus.Loading ||
+                progressText?.visibility == View.VISIBLE)
+        findViewById<View>(R.id.layout_ai_download_top)?.visibility =
+            if (showProgress) View.VISIBLE else View.GONE
         refreshIdentifyRequirements()
+        updateChatImageButton()
     }
 
-    private fun chatModelInstalled(): Boolean {
-        val tier = modelTiers.firstOrNull() ?: return false
-        val file = File(storageManager.modelsDir, tier.modelFileName)
-        return file.isFile && file.length() > 0L
-    }
+    private fun chatModelInstalled(): Boolean =
+        LiteRtModelRegistry.isVerified(storageManager.modelsDir, LiteRtChatCatalog.defaultModel)
 
     /** Identify screen: one tap starts the chat model and the plant identifier. */
     private fun startIdentifyRequirementsDownload() {
         if (!identifyMode) return
-        val tier = modelTiers.firstOrNull()
-        if (tier != null && !chatModelInstalled() && !ChatModelDownload.isRunning()) {
-            startModelDownload(tier)
+        if (!chatModelInstalled() && !ChatModelDownload.isRunning()) {
+            startModelDownload(LiteRtChatCatalog.defaultModel)
         }
         if (!PlantIdentificationManager(this).isInstalled() && !PlantModelTransfer.isRunning()) {
             startPlantModelDownload()
@@ -650,15 +718,31 @@ class AiChatActivity : AppCompatActivity() {
         refreshIdentifyRequirements()
     }
 
-    private fun startModelDownload(tier: AiModelTier) {
-        val targetFile = File(storageManager.modelsDir, tier.modelFileName)
-        if (
-            targetFile.isFile &&
-            targetFile.length() == tier.expectedSizeBytes &&
-            localAiManager.getModelStatus() !is AiModelStatus.Error
-        ) {
-            Toast.makeText(this, "${tier.modelFileName} is already downloaded!", Toast.LENGTH_SHORT).show()
-            loadChatModelWhenSafe()
+    private fun startModelDownload(model: LiteRtChatCatalog.Model) {
+        if (ChatModelDownload.isRunning() && ChatModelDownload.ui.value.fileName != model.fileName) {
+            TopToast.makeText(this, R.string.model_download_busy, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!model.specialist) {
+            primariesVerifiedBeforeDownload = LiteRtChatCatalog.primaryModels().count { primary ->
+                LiteRtModelRegistry.isVerified(storageManager.modelsDir, primary)
+            }
+        }
+        val started = ChatModelDownload.start(this, model)
+        val ui = ChatModelDownload.ui.value
+        if (!started) {
+            TopToast.makeText(
+                this,
+                ui.message.ifBlank { getString(R.string.model_download_busy) },
+                Toast.LENGTH_LONG,
+            ).show()
+            renderModelMenu()
+            return
+        }
+        if (ui.finished && !ui.running) {
+            onCatalogDownloadReady(model)
+            renderModelMenu()
+            updateModelControls()
             return
         }
         modelDownloadRunning = true
@@ -668,40 +752,21 @@ class AiChatActivity : AppCompatActivity() {
         val tvProgress = findViewById<TextView>(
             if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
         )
-        val btnDownload = findViewById<MaterialButton>(
-            if (identifyMode) R.id.btn_download_identify_requirements else R.id.btn_download_ai_model,
-        )
+        val btnDownload = if (identifyMode) {
+            findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
+        } else {
+            null
+        }
         btnDownload?.isEnabled = false
-        btnDownload?.text = getString(
-            if (identifyMode) R.string.identify_requirements_downloading else R.string.btn_downloading_model,
-        )
+        btnDownload?.text = getString(R.string.identify_requirements_downloading)
         progressBar?.visibility = View.VISIBLE
         tvProgress?.visibility = View.VISIBLE
         progressBar?.isIndeterminate = true
         tvProgress?.text = getString(
             if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting,
         )
-        ChatModelDownload.start(this, tier.modelFileName, tier.downloadUrl, tier.expectedSizeBytes)
         updateModelControls()
-    }
-
-    /**
-     * Loads the chat engine after the file is on disk. Identify does not
-     * load it; the engine is only opened from AI Chat.
-     */
-    private fun loadChatModelWhenSafe() {
-        if (identifyMode) return
-        if (!chatModelInstalled()) return
-        val status = localAiManager.getModelStatus()
-        if (status is AiModelStatus.Ready && status.isLoaded) {
-            modelLoadAttempts = 0
-            return
-        }
-        if (status is AiModelStatus.Loading) return
-        if (modelLoadAttempts >= 2) return
-        modelLoadAttempts++
-        val name = modelTiers.firstOrNull()?.modelFileName ?: return
-        localAiManager.switchModel(name)
+        renderModelMenu()
     }
 
     private fun showModelDownload(ui: ChatModelDownload.Ui, justFinished: Boolean, justFailed: Boolean) {
@@ -713,14 +778,14 @@ class AiChatActivity : AppCompatActivity() {
         val tvProgress = findViewById<TextView>(
             if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
         )
-        val btnDownload = findViewById<MaterialButton>(
-            if (identifyMode) R.id.btn_download_identify_requirements else R.id.btn_download_ai_model,
-        )
+        val btnDownload = if (identifyMode) {
+            findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
+        } else {
+            null
+        }
         if (ui.running) {
             btnDownload?.isEnabled = false
-            btnDownload?.text = getString(
-                if (identifyMode) R.string.identify_requirements_downloading else R.string.btn_downloading_model,
-            )
+            btnDownload?.text = getString(R.string.identify_requirements_downloading)
             progressBar?.visibility = View.VISIBLE
             tvProgress?.visibility = View.VISIBLE
             val known = ui.totalBytes > 0L
@@ -728,28 +793,29 @@ class AiChatActivity : AppCompatActivity() {
             if (known) progressBar?.progress = ui.percent
             val writtenMb = (ui.writtenBytes / (1024 * 1024)).toInt()
             val totalMb = (ui.totalBytes / (1024 * 1024)).toInt()
-            tvProgress?.text = if (!known) {
-                getString(if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting)
-            } else if (identifyMode) {
-                getString(R.string.identify_model_progress, ui.percent, writtenMb, totalMb)
-            } else {
-                getString(R.string.ai_downloading_progress, ui.percent, writtenMb, totalMb)
+            tvProgress?.text = when {
+                ui.message == ChatModelDownload.CHECKING_MESSAGE -> ui.message
+                !known -> getString(
+                    if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting,
+                )
+                identifyMode -> getString(R.string.identify_model_progress, ui.percent, writtenMb, totalMb)
+                else -> getString(R.string.ai_downloading_progress, ui.percent, writtenMb, totalMb)
             }
         } else if (justFailed) {
             progressBar?.visibility = View.GONE
             tvProgress?.visibility = View.VISIBLE
             tvProgress?.text = getString(R.string.ai_download_failed, ui.message)
-            Toast.makeText(this, getString(R.string.ai_download_failed, ui.message), Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, getString(R.string.ai_download_failed, ui.message), Toast.LENGTH_LONG).show()
         } else if (justFinished) {
             progressBar?.visibility = View.GONE
             tvProgress?.visibility = View.GONE
-            if (ui.fileName.isNotBlank()) {
-                Toast.makeText(this, "Downloaded ${ui.fileName}!", Toast.LENGTH_SHORT).show()
-            }
-            loadChatModelWhenSafe()
+            val model = LiteRtChatCatalog.byFileName(ui.fileName)
+            if (model != null) onCatalogDownloadReady(model)
         }
         updateModelControls()
         refreshIdentifyRequirements()
+        refreshModelHeader(localAiManager.getModelStatus())
+        renderModelMenu()
     }
 
     private fun showPlantModelTransfer(ui: PlantModelTransfer.Ui, justFinished: Boolean) {
@@ -759,7 +825,7 @@ class AiChatActivity : AppCompatActivity() {
             showPlantModelProgress(ui.percent, ui.written, ui.total)
         } else if (justFinished) {
             plantModelError = null
-            Toast.makeText(this, R.string.plant_model_downloaded, Toast.LENGTH_SHORT).show()
+            TopToast.makeText(this, R.string.plant_model_downloaded, Toast.LENGTH_SHORT).show()
         } else if (!ui.error.isNullOrBlank() && !ui.error.contains("cancelled")) {
             plantModelError = ui.error
         }
@@ -779,8 +845,8 @@ class AiChatActivity : AppCompatActivity() {
         dotView?.visibility = View.VISIBLE
         tvLoadState?.visibility = View.VISIBLE
 
-        val isLoaded = status is AiModelStatus.Ready && status.isLoaded
-        val isLoading = status is AiModelStatus.Loading
+        val isLoaded = status is AiModelStatus.Ready && status.isLoaded && visionBanner.isNullOrBlank()
+        val isLoading = status is AiModelStatus.Loading || !visionBanner.isNullOrBlank()
         val indicatorColor = ContextCompat.getColor(
             this,
             when {
@@ -790,7 +856,7 @@ class AiChatActivity : AppCompatActivity() {
             },
         )
         dotView?.backgroundTintList = ColorStateList.valueOf(indicatorColor)
-        tvLoadState?.text = getString(
+        tvLoadState?.text = visionBanner ?: getString(
             when {
                 isLoaded -> R.string.ai_status_loaded
                 isLoading -> R.string.ai_status_loading
@@ -798,13 +864,9 @@ class AiChatActivity : AppCompatActivity() {
             },
         )
         tvLoadState?.setTextColor(indicatorColor)
-
+        refreshModelHeader(status)
         updateModelControls()
-        if (status is AiModelStatus.Ready && status.isLoaded) {
-            modelLoadAttempts = 0
-        } else if (status is AiModelStatus.Error && chatModelInstalled()) {
-            loadChatModelWhenSafe()
-        }
+        renderModelMenu()
     }
 
     private fun setGenerating(active: Boolean) {
@@ -842,6 +904,16 @@ class AiChatActivity : AppCompatActivity() {
         if (identifyMode && pendingIdentifyPhoto != null) {
             etInput.setText("")
             submitStagedIdentification(promptText)
+            return
+        }
+        val attachedImage = if (identifyMode || !visionControlsAvailable()) null else pendingChatImage
+        if (attachedImage != null) {
+            val text = promptText.ifBlank { getString(R.string.chat_image_prompt) }
+            if (!confirmVisionMemory(text, attachedImage)) return
+            etInput.setText("")
+            pendingChatImage = null
+            updateChatImageButton()
+            sendPrompt(text, attachedImage)
             return
         }
         if (promptText.isNotEmpty()) {
@@ -956,14 +1028,14 @@ class AiChatActivity : AppCompatActivity() {
         return generation
     }
 
-    private fun sendPrompt(prompt: String) {
+    private fun sendPrompt(prompt: String, imagePath: String? = null) {
         if (generating && !identifyMode) return
         if (identifyMode) {
             sendLibraryAnswer(prompt)
             return
         }
         // Add User Message
-        messages.add(ChatMessage(MessageSender.USER, prompt))
+        messages.add(ChatMessage(MessageSender.USER, prompt, imagePath))
         val userIndex = messages.size - 1
         chatAdapter.notifyItemInserted(userIndex)
 
@@ -985,7 +1057,7 @@ class AiChatActivity : AppCompatActivity() {
         // Pure greetings ("hello", "hi there", "good morning") get a simple
         // greeting reply. Retrieval would otherwise match passages that
         // merely contain the word and derail the answer into source talk.
-        if (!useAttached && isGreetingPrompt(prompt)) {
+        if (imagePath == null && !useAttached && isGreetingPrompt(prompt)) {
             aiMessage.stillWorking = false
             aiMessage.text = getString(R.string.ai_greeting_reply)
             chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
@@ -993,25 +1065,95 @@ class AiChatActivity : AppCompatActivity() {
         }
         setGenerating(true)
         suppressLibraryRevision = false
+        val searchMode = chatSettings().aiLibrarySearchMode
         lifecycleScope.launch(Dispatchers.Main) {
-            // Search while the model answers from its own knowledge. The engine
-            // is one thread, so a library revision starts only after that answer.
-            val search = if (useAttached) {
+            // MODEL_AND_LIBRARY searches while the model answers, then appends
+            // new facts. LIBRARY_FIRST waits for passages before answering.
+            // MODEL_ONLY skips the library entirely.
+            val search = if (useAttached || searchMode == AiLibrarySearchMode.MODEL_ONLY) {
                 null
             } else {
                 async(Dispatchers.IO) { retrieveLibraryHits(prompt) }.also { librarySearch = it }
             }
             try {
-                val firstPrompt = if (useAttached) {
-                    ZimText.prompt(attached.orEmpty(), prompt)
+                val visionContext = if (imagePath != null) {
+                    val produced = collectVisionAnalysis(imagePath, prompt, userIndex, aiMessage, aiMessageIndex)
+                    if (produced == null) {
+                        search?.cancel()
+                        return@launch
+                    }
+                    produced
                 } else {
-                    ownAnswerPrompt(prompt)
+                    latestVisionContext()
                 }
-                val first = streamAnswer(aiMessage, aiMessageIndex, firstPrompt, replaceExisting = false)
+                if (imagePath != null && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    search?.cancel()
+                    aiMessage.stillWorking = false
+                    aiMessage.text = getString(R.string.vision_screen_closed)
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                    saveChatHistory()
+                    return@launch
+                }
+                if (imagePath != null) {
+                    val generatingLabel = getString(R.string.vision_stage_generating)
+                    showVisionBanner(generatingLabel)
+                    aiMessage.text = generatingLabel
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
+                val preloadedHits: List<RagHit> = if (searchMode == AiLibrarySearchMode.LIBRARY_FIRST && search != null) {
+                    try {
+                        search.await()
+                    } catch (cancelled: CancellationException) {
+                        if (!isActive || !suppressLibraryRevision) throw cancelled
+                        return@launch
+                    }
+                } else {
+                    emptyList()
+                }
                 if (isDestroyed) return@launch
+                val firstPrompt = when {
+                    useAttached -> VisionCompanion.appendToPrompt(
+                        ZimText.prompt(attached.orEmpty(), prompt),
+                        visionContext,
+                    )
+                    searchMode == AiLibrarySearchMode.LIBRARY_FIRST && preloadedHits.isNotEmpty() ->
+                        VisionCompanion.appendToPrompt(
+                            libraryFirstPrompt(prompt, preloadedHits),
+                            visionContext,
+                        )
+                    else -> VisionCompanion.appendToPrompt(ownAnswerPrompt(prompt), visionContext)
+                }
+                val first = streamAnswer(
+                    aiMessage,
+                    aiMessageIndex,
+                    firstPrompt,
+                    replaceExisting = false,
+                )
+                if (isDestroyed) return@launch
+                if (searchMode == AiLibrarySearchMode.LIBRARY_FIRST) {
+                    if (first == StreamKind.Completed && !suppressLibraryRevision &&
+                        preloadedHits.isNotEmpty()
+                    ) {
+                        val imageHit = applyImageHit(aiMessage, aiMessageIndex, preloadedHits)
+                        if (chatSettings().aiShowSourceCitations) {
+                            appendSourceCitations(
+                                aiMessage,
+                                aiMessageIndex,
+                                prompt,
+                                preloadedHits,
+                                imageHit,
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 if (first != StreamKind.Completed || suppressLibraryRevision) {
                     search?.cancel()
                     return@launch
+                }
+                if (search != null) {
+                    aiMessage.searchingMoreInfo = true
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
                 val hits = if (search == null) {
                     emptyList()
@@ -1024,31 +1166,31 @@ class AiChatActivity : AppCompatActivity() {
                     }
                 }
                 if (isDestroyed || suppressLibraryRevision || hits.isEmpty()) return@launch
-                val imageHit = hits.firstOrNull { it.imagePath != null }
-                imageHit?.let { hit ->
-                    val imageFile = hit.imagePath
-                    if (imageFile != null && File(imageFile).isFile) {
-                        aiMessage.imagePath = imageFile
-                        aiMessage.imageLink = RagRetriever.sourceCitations(listOf(hit)).firstOrNull()
-                        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
-                    }
-                }
+                val imageHit = applyImageHit(aiMessage, aiMessageIndex, hits)
                 val draft = aiMessage.text.takeIf { it.isNotBlank() && it != "..." }.orEmpty()
+                if (!aiMessage.searchingMoreInfo) {
+                    aiMessage.searchingMoreInfo = true
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
                 val revised = streamAnswer(
                     aiMessage,
                     aiMessageIndex,
-                    revisionPrompt(prompt, hits, draft),
-                    replaceExisting = true,
+                    VisionCompanion.appendToPrompt(revisionPrompt(prompt, hits, draft), visionContext),
+                    replaceExisting = false,
+                    originalToAppend = draft,
                 )
                 if (!isDestroyed && !suppressLibraryRevision &&
-                    (revised == StreamKind.Completed || revised == StreamKind.Failed)
+                    (revised == StreamKind.Completed || revised == StreamKind.Failed) &&
+                    chatSettings().aiShowSourceCitations
                 ) {
                     appendSourceCitations(aiMessage, aiMessageIndex, prompt, hits, imageHit)
                 }
             } finally {
+                showVisionBanner(null)
                 if (librarySearch === search) librarySearch = null
                 if (!isDestroyed) {
                     aiMessage.stillWorking = false
+                    aiMessage.searchingMoreInfo = false
                     if (aiMessage.text.isBlank() || aiMessage.text == "...") {
                         aiMessage.text = getString(R.string.ai_empty_response)
                     }
@@ -1062,18 +1204,21 @@ class AiChatActivity : AppCompatActivity() {
     private enum class StreamKind { Completed, Stopped, Failed }
 
     /**
-     * Streams one model reply into [aiMessage]. When [replaceExisting] is set,
-     * the text already on screen stays until the first new token arrives.
+     * Streams one model reply into [aiMessage]. When [originalToAppend] is
+     * non-null, the answer already in the bubble stays untouched and only
+     * text beyond it is appended, starting on a new line.
      */
     private suspend fun streamAnswer(
         aiMessage: ChatMessage,
         aiMessageIndex: Int,
         promptText: String,
         replaceExisting: Boolean,
+        originalToAppend: String? = null,
     ): StreamKind {
         val answer = StringBuilder()
         val channels = linkedMapOf<String, StringBuilder>()
         val kept = if (replaceExisting) aiMessage.text else null
+        val original = originalToAppend?.trimEnd()?.takeIf { it.isNotEmpty() }
         var started = false
         var kind = StreamKind.Completed
         var lastUiUpdateMs = 0L
@@ -1090,10 +1235,11 @@ class AiChatActivity : AppCompatActivity() {
                 }
                 AiResponseEvent.ModelMissing -> {
                     kind = StreamKind.Failed
-                    if (answer.isBlank() && !kept.isNullOrBlank() && kept != "...") {
-                        aiMessage.text = kept
-                    } else {
-                        aiMessage.text = getString(
+                    aiMessage.searchingMoreInfo = false
+                    aiMessage.text = when {
+                        original != null -> original
+                        answer.isBlank() && !kept.isNullOrBlank() && kept != "..." -> kept
+                        else -> getString(
                             R.string.setting_ai_missing,
                             AppConstants.AI_MODEL_FILENAME,
                             storageManager.modelsDir.absolutePath,
@@ -1102,9 +1248,18 @@ class AiChatActivity : AppCompatActivity() {
                 }
                 AiResponseEvent.Stopped -> {
                     kind = StreamKind.Stopped
+                    aiMessage.searchingMoreInfo = false
                     val partial = renderResponse(channels, answer)
                     val stopped = getString(R.string.ai_response_stopped)
                     aiMessage.text = when {
+                        original != null -> {
+                            val addition = ChatAnswerMerge.additionalOnly(original, partial)
+                            if (addition.isNotBlank()) {
+                                original + "\n" + addition + "\n\n" + stopped
+                            } else {
+                                original + "\n\n" + stopped
+                            }
+                        }
                         partial.isNotBlank() -> partial + "\n\n" + stopped
                         !kept.isNullOrBlank() && kept != "..." -> kept.trimEnd() + "\n\n" + stopped
                         else -> stopped
@@ -1114,7 +1269,12 @@ class AiChatActivity : AppCompatActivity() {
                     val nothingNew = answer.isBlank()
                     val emptyModel = nothingNew &&
                         event.message.contains("no response", ignoreCase = true)
-                    if (replaceExisting && nothingNew && !kept.isNullOrBlank() && kept != "...") {
+                    if (original != null) {
+                        // Keep the first answer intact if the library pass adds
+                        // nothing or fails; any streamed addition is already shown.
+                        aiMessage.searchingMoreInfo = false
+                        kind = StreamKind.Failed
+                    } else if (replaceExisting && nothingNew && !kept.isNullOrBlank() && kept != "...") {
                         aiMessage.text = kept
                         kind = StreamKind.Failed
                     } else if (!replaceExisting && emptyModel) {
@@ -1128,7 +1288,15 @@ class AiChatActivity : AppCompatActivity() {
             }
             if (event is AiResponseEvent.Text || event is AiResponseEvent.Channel) {
                 val rendered = renderResponse(channels, answer)
-                if (rendered.isNotEmpty() && (started || !replaceExisting)) {
+                if (original != null) {
+                    val addition = ChatAnswerMerge.additionalOnly(original, rendered)
+                    if (addition.isNotEmpty()) {
+                        aiMessage.text = original + "\n" + addition
+                        aiMessage.searchingMoreInfo = false
+                        // Stop the placeholder dots once the addition streams.
+                        aiMessage.stillWorking = false
+                    }
+                } else if (rendered.isNotEmpty() && (started || !replaceExisting)) {
                     aiMessage.text = rendered
                 }
             }
@@ -1190,6 +1358,7 @@ class AiChatActivity : AppCompatActivity() {
 
     private fun launchIdentifyCamera() {
         if (!identifyMode) return
+        cameraPurpose = CameraPurpose.IDENTIFY
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
         if (!granted) {
@@ -1199,7 +1368,7 @@ class AiChatActivity : AppCompatActivity() {
         try {
             identifyCameraLauncher.launch(IdentifyCameraActivity.createIntent(this))
         } catch (_: Exception) {
-            Toast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
             showPhotoMissing()
         }
     }
@@ -1406,7 +1575,7 @@ class AiChatActivity : AppCompatActivity() {
                 findViewById<FrameLayout>(R.id.plant_web_host)?.visibility = View.GONE
                 findViewById<ProgressBar>(R.id.progress_plant_db)?.visibility = View.GONE
                 if (installed) {
-                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    TopToast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
                     PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
                 }
                 refreshPlantDatabaseRow()
@@ -1490,7 +1659,7 @@ class AiChatActivity : AppCompatActivity() {
                 host.visibility = View.GONE
                 bar?.visibility = View.GONE
                 if (installed) {
-                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    TopToast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
                     PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
                     refreshPlantDatabaseRow()
                     return@withContext
@@ -1540,7 +1709,7 @@ class AiChatActivity : AppCompatActivity() {
                 if (isDestroyed) return@withContext
                 bar?.visibility = View.GONE
                 if (installed) {
-                    Toast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
+                    TopToast.makeText(this@AiChatActivity, R.string.plant_db_downloaded, Toast.LENGTH_SHORT).show()
                     PlantVisualSearch.maybeBuildAsync(this@AiChatActivity)
                 } else {
                     status?.visibility = View.VISIBLE
@@ -1615,8 +1784,8 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     /**
-     * One later pass over the passages. The draft stays in the prompt so the
-     * model can keep an answer the files agree with, or correct it.
+     * One later pass over the passages. The first answer stays in the bubble,
+     * so this asks only for facts the draft does not already contain.
      */
     private fun revisionPrompt(prompt: String, hits: List<RagHit>, draft: String): String {
         val budget = com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this)
@@ -1629,12 +1798,42 @@ class AiChatActivity : AppCompatActivity() {
         val clipped = draft.trim().take(480)
         if (clipped.isEmpty()) return base
         return base +
-            "\n\nDraft answer already shown to the user:\n" +
+            "\n\nAnswer already shown to the user:\n" +
             clipped +
-            "\n\nUpdate that draft. Keep it when the library passages agree. " +
-            "Change it where those passages correct it or add a specific fact. " +
-            "Do not add or keep a Bible quotation unless the user asked about the Bible or a verse. " +
-            "Do not mention the draft."
+            "\n\nWrite ONLY new facts from the passages above that are not already in the answer. " +
+            "Do not repeat, restate, or rewrite the answer or any sentence already shown. " +
+            "Start directly with the additional information on a new line. " +
+            "If the passages add nothing new, reply with nothing. " +
+            "Do not mention the answer above. " +
+            "Do not add or keep a Bible quotation unless the user asked about the Bible or a verse."
+    }
+
+    /** Attaches a matching library picture to the answer and returns the hit. */
+    private fun applyImageHit(
+        aiMessage: ChatMessage,
+        aiMessageIndex: Int,
+        hits: List<RagHit>,
+    ): RagHit? {
+        val imageHit = hits.firstOrNull { it.imagePath != null } ?: return null
+        val imageFile = imageHit.imagePath
+        if (imageFile != null && File(imageFile).isFile) {
+            aiMessage.imagePath = imageFile
+            aiMessage.imageLink = RagRetriever.sourceCitations(listOf(imageHit)).firstOrNull()
+            chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+        }
+        return imageHit
+    }
+
+    /** Prompt for Library-first mode: matching passages go in before the model answers. */
+    private fun libraryFirstPrompt(prompt: String, hits: List<RagHit>): String {
+        val budget = com.example.arkmobile.ai.resource.AIResourceManager.retrievalPromptChars(this)
+        val (text, _) = RagRetriever.buildPrompt(
+            prompt,
+            hits,
+            budget,
+            priorExchangeBlock(prompt),
+        )
+        return text
     }
 
     private fun retrieveLibraryHits(prompt: String): List<RagHit> {
@@ -1783,6 +1982,7 @@ class AiChatActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btn_back).imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<ImageButton>(R.id.btn_ai_menu)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<ImageView>(R.id.iv_header_dropdown)?.imageTintList = ColorStateList.valueOf(accentColor)
+        findViewById<ImageView>(R.id.iv_model_dropdown)?.imageTintList = ColorStateList.valueOf(accentColor)
         findViewById<TextView>(R.id.tv_chat_header).setTextColor(accentColor)
 
         val cardStatus = findViewById<MaterialCardView>(R.id.card_model_status)
@@ -1798,15 +1998,19 @@ class AiChatActivity : AppCompatActivity() {
         btnCamera.setBackgroundColor(cardBgColor)
         btnCamera.setTextColor(accentColor)
         btnCamera.strokeColor = ColorStateList.valueOf(accentColor)
+        listOf(R.id.btn_chat_image, R.id.btn_chat_camera).forEach { id ->
+            findViewById<MaterialButton>(id)?.apply {
+                setBackgroundColor(cardBgColor)
+                setTextColor(accentColor)
+                strokeColor = ColorStateList.valueOf(accentColor)
+                iconTint = ColorStateList.valueOf(accentColor)
+            }
+        }
 
         findViewById<TextView>(R.id.tv_ai_download_progress)?.setTextColor(accentColor)
         findViewById<ProgressBar>(R.id.progress_ai_model_download)?.apply {
             progressTintList = ColorStateList.valueOf(accentColor)
             indeterminateTintList = ColorStateList.valueOf(accentColor)
-        }
-        findViewById<MaterialButton>(R.id.btn_download_ai_model)?.apply {
-            setTextColor(accentColor)
-            strokeColor = ColorStateList.valueOf(accentColor)
         }
         findViewById<MaterialButton>(R.id.btn_download_identify_requirements)?.apply {
             setTextColor(accentColor)
@@ -1824,27 +2028,687 @@ class AiChatActivity : AppCompatActivity() {
         ScreenDisplay.apply(window, SettingsManager(this), isRedFilterActive, bgColor)
     }
 
-    private data class AiModelTier(
-        val levelName: String,
-        val modelFileName: String,
-        val sizeMB: String,
-        val ramRequired: String,
-        val description: String,
-        val downloadUrl: String,
-        val expectedSizeBytes: Long,
+    private fun refreshModelHeader(status: AiModelStatus) {
+        val label = findViewById<TextView>(R.id.tv_status_label) ?: return
+        visionBanner?.let { banner ->
+            label.text = banner
+            return
+        }
+        val download = ChatModelDownload.ui.value
+        if (download.running) {
+            val name = LiteRtChatCatalog.byFileName(download.fileName)?.displayName ?: download.fileName
+            val progress = when {
+                download.message == ChatModelDownload.CHECKING_MESSAGE -> download.message
+                download.totalBytes > 0L -> "${download.percent}%"
+                else -> getString(R.string.ai_download_connecting)
+            }
+            label.text = "$name · $progress"
+            return
+        }
+        val activeName = when {
+            status is AiModelStatus.Ready && status.isLoaded ->
+                LiteRtChatCatalog.byFileName(status.modelFile.name)?.displayName
+            status is AiModelStatus.Loading ->
+                LiteRtChatCatalog.byFileName(localAiManager.selectedModelFileName)?.displayName
+            else -> null
+        }
+        label.text = if (activeName.isNullOrBlank()) {
+            getString(R.string.label_local_ai_status)
+        } else {
+            getString(R.string.model_status_with_name, activeName)
+        }
+    }
+
+    private fun renderModelMenu() {
+        val menu = findViewById<LinearLayout>(R.id.layout_model_menu) ?: return
+        findViewById<ImageView>(R.id.iv_model_dropdown)?.rotation =
+            if (isModelCardExpanded) 180f else 0f
+        if (!isModelCardExpanded || identifyMode) {
+            menu.visibility = View.GONE
+            return
+        }
+        menu.visibility = View.VISIBLE
+        menu.removeAllViews()
+        val snapshot = DeviceCapabilityDetector.snapshot(this)
+        val recommended = LiteRtChatCatalog.bestFit(snapshot.totalRamBytes)
+        val status = localAiManager.getModelStatus()
+        val loadedName = (status as? AiModelStatus.Ready)?.takeIf { it.isLoaded }?.modelFile?.name
+        val loadingName = if (status is AiModelStatus.Loading) localAiManager.selectedModelFileName else null
+        val download = ChatModelDownload.ui.value
+        val green = ContextCompat.getColor(this, R.color.field_green)
+        val amber = ContextCompat.getColor(this, R.color.amber_accent)
+        val red = ContextCompat.getColor(this, R.color.red_accent)
+        val inflater = LayoutInflater.from(this)
+        fun addRow(model: LiteRtChatCatalog.Model, parent: ViewGroup) {
+            val row = inflater.inflate(R.layout.item_chat_model_option, parent, false)
+            val nameView = row.findViewById<TextView>(R.id.tv_model_name)
+            val metaView = row.findViewById<TextView>(R.id.tv_model_meta)
+            val actionView = row.findViewById<TextView>(R.id.tv_model_action)
+            val progress = row.findViewById<ProgressBar>(R.id.progress_model_row)
+            val recommendedMark = model.id == recommended.id
+            val title = if (recommendedMark) {
+                "${model.displayName}  ${getString(R.string.model_badge_recommended)}"
+            } else {
+                model.displayName
+            }
+            val span = SpannableString(title)
+            if (recommendedMark) {
+                span.setSpan(
+                    ForegroundColorSpan(green),
+                    model.displayName.length,
+                    title.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            nameView.text = span
+            if (model.specialist) {
+                val fit = LiteRtChatCatalog.visionCompatibility(snapshot.totalRamBytes)
+                val experimental = fit == LiteRtChatCatalog.VisionCompatibility.EXPERIMENTAL
+                val fitLabel = getString(
+                    if (experimental) R.string.model_meta_experimental else R.string.model_badge_recommended,
+                )
+                val meta = "${LiteRtChatCatalog.sizeLabel(model.exactBytes)} | " +
+                    "${getString(R.string.vision_meta_shared)} | $fitLabel"
+                val metaSpan = SpannableString(meta)
+                metaSpan.setSpan(
+                    ForegroundColorSpan(if (experimental) amber else green),
+                    meta.length - fitLabel.length,
+                    meta.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+                metaView.text = metaSpan
+            } else {
+                metaView.text = buildString {
+                    append(LiteRtChatCatalog.sizeLabel(model.exactBytes))
+                    append(" | ")
+                    append(getString(R.string.model_meta_text))
+                    if (model.experimental) {
+                        append(" | ")
+                        append(getString(R.string.model_meta_experimental))
+                    }
+                }
+            }
+            val verified = LiteRtModelRegistry.isVerified(storageManager.modelsDir, model)
+            val partial = File(storageManager.modelsDir, "${model.fileName}.partial")
+                .let { it.isFile && it.length() > 0L }
+            val thisDownload = download.fileName == model.fileName
+            val visionOn = chatSettings().visionEnabled
+            when {
+                model.specialist && localAiManager.visionLoaded.value -> {
+                    actionView.text = getString(R.string.vision_state_loaded)
+                    actionView.setTextColor(green)
+                    progress.visibility = View.GONE
+                }
+                model.specialist && thisDownload && download.running -> {
+                    actionView.text = when {
+                        download.message == ChatModelDownload.CHECKING_MESSAGE -> download.message
+                        download.totalBytes > 0L -> "${download.percent}%"
+                        else -> getString(R.string.ai_download_connecting)
+                    }
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.VISIBLE
+                    progress.isIndeterminate = download.totalBytes <= 0L
+                    if (download.totalBytes > 0L) progress.progress = download.percent
+                }
+                model.specialist && thisDownload && download.failed && !verified -> {
+                    actionView.text = getString(R.string.vision_state_error)
+                    actionView.setTextColor(red)
+                    progress.visibility = View.GONE
+                }
+                model.specialist && verified && visionOn -> {
+                    actionView.text = getString(R.string.vision_state_ready)
+                    actionView.setTextColor(green)
+                    progress.visibility = View.GONE
+                }
+                model.specialist && verified -> {
+                    actionView.text = getString(R.string.vision_state_downloaded)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+                model.specialist && partial -> {
+                    actionView.text = getString(R.string.model_action_resume)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+                model.specialist -> {
+                    actionView.text = getString(R.string.vision_state_not_downloaded)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+                loadedName == model.fileName -> {
+                    actionView.text = getString(R.string.model_badge_loaded)
+                    actionView.setTextColor(green)
+                    progress.visibility = View.GONE
+                }
+                loadingName == model.fileName -> {
+                    actionView.text = getString(R.string.ai_status_loading)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.VISIBLE
+                    progress.isIndeterminate = true
+                }
+                thisDownload && download.running -> {
+                    actionView.text = when {
+                        download.message == ChatModelDownload.CHECKING_MESSAGE -> download.message
+                        download.totalBytes > 0L -> "${download.percent}%"
+                        else -> getString(R.string.ai_download_connecting)
+                    }
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.VISIBLE
+                    progress.isIndeterminate = download.totalBytes <= 0L
+                    if (download.totalBytes > 0L) progress.progress = download.percent
+                }
+                thisDownload && download.failed -> {
+                    actionView.text = getString(R.string.model_action_retry)
+                    actionView.setTextColor(red)
+                    progress.visibility = View.GONE
+                }
+                verified -> {
+                    actionView.text = getString(R.string.model_action_load)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+                partial -> {
+                    actionView.text = getString(R.string.model_action_resume)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+                else -> {
+                    actionView.text = getString(R.string.model_action_download)
+                    actionView.setTextColor(amber)
+                    progress.visibility = View.GONE
+                }
+            }
+            val click = View.OnClickListener {
+                if (model.specialist) onVisionChosen(model) else onModelChosen(model)
+            }
+            actionView.setOnClickListener(click)
+            row.setOnClickListener(click)
+            parent.addView(row)
+        }
+        for (model in LiteRtChatCatalog.primaryModels()) {
+            addRow(model, menu)
+        }
+        val visionBox = inflater.inflate(R.layout.item_chat_vision_box, menu, false)
+        addRow(
+            LiteRtChatCatalog.visionModel(),
+            visionBox.findViewById(R.id.layout_vision_row),
+        )
+        menu.addView(visionBox)
+    }
+
+    private fun onModelChosen(model: LiteRtChatCatalog.Model) {
+        val status = localAiManager.getModelStatus()
+        val loaded = status is AiModelStatus.Ready &&
+            status.isLoaded &&
+            status.modelFile.name == model.fileName
+        if (loaded) return
+        if (status is AiModelStatus.Loading && localAiManager.selectedModelFileName == model.fileName) return
+        val download = ChatModelDownload.ui.value
+        if (download.running && download.fileName == model.fileName) return
+        if (LiteRtModelRegistry.isVerified(storageManager.modelsDir, model)) {
+            confirmLoad(model, afterDownload = false)
+        } else {
+            confirmDownload(model)
+        }
+    }
+
+    private fun confirmDownload(model: LiteRtChatCatalog.Model) {
+        if (ChatModelDownload.isRunning() && ChatModelDownload.ui.value.fileName != model.fileName) {
+            TopToast.makeText(this, R.string.model_download_busy, Toast.LENGTH_LONG).show()
+            return
+        }
+        showModelChoice(
+            getString(
+                R.string.model_download_confirm,
+                model.displayName,
+                LiteRtChatCatalog.sizeLabel(model.exactBytes),
+            ),
+            R.string.model_action_download,
+        ) { startModelDownload(model) }
+    }
+
+    private fun confirmLoad(model: LiteRtChatCatalog.Model, afterDownload: Boolean) {
+        val status = localAiManager.getModelStatus()
+        if (status is AiModelStatus.Ready && status.isLoaded && status.modelFile.name == model.fileName) return
+        val snapshot = DeviceCapabilityDetector.snapshot(this)
+        val block = LiteRtChatCatalog.blockReason(model, snapshot.availableRamBytes, snapshot.lowMemory)
+        if (block != null) {
+            AlertDialog.Builder(this)
+                .setMessage(block)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        val current = (status as? AiModelStatus.Ready)
+            ?.takeIf { it.isLoaded }
+            ?.modelFile
+            ?.name
+            ?.let { name -> LiteRtChatCatalog.byFileName(name)?.displayName ?: name }
+        val base = when {
+            afterDownload -> getString(R.string.model_download_offer_load, model.displayName)
+            current != null -> getString(R.string.model_load_confirm, model.displayName, current)
+            else -> getString(R.string.model_load_confirm_none, model.displayName)
+        }
+        val warning = LiteRtChatCatalog.memoryWarning(model, snapshot.availableRamBytes, snapshot.lowMemory)
+        val text = if (warning.isNullOrBlank()) base else "$base\n\n$warning"
+        showModelChoice(text, R.string.model_action_load) {
+            localAiManager.switchModel(model.fileName)
+        }
+    }
+
+    /** Cancel, Download, and Load stay black on a white dialog. */
+    private fun showModelChoice(message: CharSequence, positiveText: Int, onPositive: () -> Unit) {
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(positiveText) { _, _ -> onPositive() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener { paintModelDialog(dialog) }
+        dialog.show()
+    }
+
+    /** Load failures are longer than a toast, so the whole reason stays on screen. */
+    private fun showModelNotice(message: CharSequence) {
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener { paintModelDialog(dialog) }
+        dialog.show()
+    }
+
+    private fun paintModelDialog(dialog: AlertDialog) {
+        val black = ContextCompat.getColor(this, R.color.black)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.WHITE))
+        dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(black)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(black)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(black)
+    }
+
+    private fun updateChatImageButton() {
+        val show = visionControlsAvailable()
+        if (!show) pendingChatImage = null
+        listOf(R.id.btn_chat_camera, R.id.btn_chat_image).forEach { id ->
+            findViewById<MaterialButton>(id)?.apply {
+                visibility = if (show) View.VISIBLE else View.GONE
+                isEnabled = show && !generating
+            }
+        }
+    }
+
+    private fun visionControlsAvailable(): Boolean {
+        if (identifyMode) return false
+        return VisionCompanion.controlsVisible(
+            installed = LiteRtModelRegistry.isVerified(storageManager.modelsDir, LiteRtChatCatalog.visionModel()),
+            enabled = chatSettings().visionEnabled,
+        )
+    }
+
+    private fun chatSettings(): SettingsManager = SettingsManager(this)
+
+    private fun showVisionBanner(text: String?) {
+        visionBanner = text
+        if (!isDestroyed) showModelStatus(localAiManager.getModelStatus())
+    }
+
+    private fun onCatalogDownloadReady(model: LiteRtChatCatalog.Model) {
+        val settings = chatSettings()
+        val offer = VisionCompanion.shouldOffer(
+            finishedIsPrimary = !model.specialist,
+            verifiedPrimaryCountBefore = primariesVerifiedBeforeDownload,
+            offerAnswered = settings.visionOfferAnswered,
+        )
+        primariesVerifiedBeforeDownload = -1
+        if (model.specialist) {
+            updateChatImageButton()
+            return
+        }
+        if (!offer) {
+            if (!identifyMode) confirmLoad(model, afterDownload = true)
+            return
+        }
+        if (identifyMode) {
+            settings.visionOfferPending = true
+            return
+        }
+        settings.visionOfferPending = false
+        showVisionOffer { confirmLoad(model, afterDownload = true) }
+    }
+
+    private fun maybeShowPendingVisionOffer() {
+        val settings = chatSettings()
+        if (!settings.visionOfferPending || settings.visionOfferAnswered || identifyMode) return
+        if (visionOfferDialog?.isShowing == true) return
+        settings.visionOfferPending = false
+        showVisionOffer { }
+    }
+
+    private fun showVisionOffer(after: () -> Unit) {
+        if (isDestroyed || isFinishing) {
+            after()
+            return
+        }
+        if (visionOfferDialog?.isShowing == true) return
+        var finished = false
+        fun finish(download: Boolean) {
+            if (finished) return
+            finished = true
+            val settings = chatSettings()
+            settings.visionOfferAnswered = true
+            settings.visionOfferPending = false
+            settings.visionEnabled = download
+            if (download) startModelDownload(LiteRtChatCatalog.visionModel())
+            updateChatImageButton()
+            renderModelMenu()
+            after()
+        }
+        visionOfferDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.vision_offer_title)
+            .setMessage(R.string.vision_offer_message)
+            .setPositiveButton(R.string.vision_offer_download) { _, _ -> finish(true) }
+            .setNegativeButton(R.string.vision_offer_skip) { _, _ -> finish(false) }
+            .setOnCancelListener { finish(false) }
+            .show()
+    }
+
+    private fun onVisionChosen(model: LiteRtChatCatalog.Model) {
+        val download = ChatModelDownload.ui.value
+        if (download.running && download.fileName == model.fileName) return
+        val verified = LiteRtModelRegistry.isVerified(storageManager.modelsDir, model)
+        if (!verified) {
+            confirmDownload(model)
+            return
+        }
+        val enabled = chatSettings().visionEnabled
+        val loaded = localAiManager.visionLoaded.value
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        labels += getString(if (enabled) R.string.vision_action_disable else R.string.vision_action_enable)
+        actions += { setVisionEnabled(!enabled) }
+        if (loaded) {
+            labels += getString(R.string.vision_action_unload)
+            actions += { localAiManager.unloadVisionIfIdle() }
+        }
+        labels += getString(R.string.vision_action_delete)
+        actions += { confirmDeleteVision() }
+        AlertDialog.Builder(this)
+            .setTitle(model.displayName)
+            .setItems(labels.toTypedArray()) { _, which -> actions[which].invoke() }
+            .show()
+    }
+
+    private fun setVisionEnabled(enabled: Boolean) {
+        val model = LiteRtChatCatalog.visionModel()
+        val installed = LiteRtModelRegistry.isVerified(storageManager.modelsDir, model)
+        if (enabled && !installed) {
+            chatSettings().visionEnabled = true
+            confirmDownload(model)
+            return
+        }
+        val snapshot = DeviceCapabilityDetector.snapshot(this)
+        val experimental = enabled &&
+            LiteRtChatCatalog.visionCompatibility(snapshot.totalRamBytes) ==
+            LiteRtChatCatalog.VisionCompatibility.EXPERIMENTAL
+        if (experimental) {
+            AlertDialog.Builder(this)
+                .setMessage(R.string.vision_experimental_warning)
+                .setPositiveButton(R.string.vision_action_enable) { _, _ -> applyVisionEnabled(true) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        applyVisionEnabled(enabled)
+    }
+
+    private fun applyVisionEnabled(enabled: Boolean) {
+        chatSettings().visionEnabled = enabled
+        TopToast.makeText(
+            this,
+            if (enabled) R.string.vision_enabled_toast else R.string.vision_disabled_toast,
+            Toast.LENGTH_LONG,
+        ).show()
+        updateChatImageButton()
+        renderModelMenu()
+    }
+
+    private fun confirmDeleteVision() {
+        if (localAiManager.visionLoaded.value) {
+            TopToast.makeText(this, R.string.vision_busy_delete, Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setMessage(R.string.vision_delete_confirm)
+            .setPositiveButton(R.string.vision_action_delete) { _, _ ->
+                chatSettings().visionEnabled = false
+                localAiManager.deleteVisionModel()
+                pendingChatImage = null
+                updateChatImageButton()
+                renderModelMenu()
+                TopToast.makeText(this, R.string.vision_deleted, Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun launchVisionCamera() {
+        if (!visionControlsAvailable() || generating) return
+        cameraPurpose = CameraPurpose.VISION
+        showVisionBanner(getString(R.string.vision_stage_opening_camera))
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        openVisionCamera()
+    }
+
+    private fun openVisionCamera() {
+        try {
+            visionCameraLauncher.launch(IdentifyCameraActivity.createIntent(this))
+        } catch (_: Exception) {
+            showVisionBanner(null)
+            TopToast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun launchVisionPicker() {
+        if (!visionControlsAvailable() || generating) return
+        try {
+            chatImagePicker.launch(arrayOf("image/*"))
+        } catch (security: SecurityException) {
+            showVisionBanner(null)
+            TopToast.makeText(this, R.string.vision_image_denied, Toast.LENGTH_LONG).show()
+            Timber.w(security, "Image picker permission denied")
+        } catch (_: Exception) {
+            showVisionBanner(null)
+            TopToast.makeText(this, R.string.chat_image_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun prepareVisionAttachment(source: File?, uri: Uri? = null) {
+        showVisionBanner(getString(R.string.vision_stage_preparing))
+        lifecycleScope.launch(Dispatchers.IO) {
+            val copied = when {
+                uri != null -> try {
+                    copyChatImage(uri)
+                } catch (security: SecurityException) {
+                    withContext(Dispatchers.Main) {
+                        if (isDestroyed) return@withContext
+                        showVisionBanner(null)
+                        TopToast.makeText(this@AiChatActivity, R.string.vision_image_denied, Toast.LENGTH_LONG).show()
+                    }
+                    return@launch
+                }
+                source != null -> source
+                else -> null
+            }
+            val prepared = copied?.let { prepareChatImage(it) }
+            withContext(Dispatchers.Main) {
+                if (isDestroyed) return@withContext
+                showVisionBanner(null)
+                pendingChatImage = prepared?.absolutePath
+                if (prepared == null) {
+                    TopToast.makeText(this@AiChatActivity, R.string.chat_image_failed, Toast.LENGTH_LONG).show()
+                } else {
+                    TopToast.makeText(this@AiChatActivity, R.string.vision_photo_ready, Toast.LENGTH_LONG).show()
+                }
+                updateChatImageButton()
+            }
+        }
+    }
+
+    private fun confirmVisionMemory(question: String, imagePath: String): Boolean {
+        val snapshot = DeviceCapabilityDetector.snapshot(this)
+        val vision = LiteRtChatCatalog.visionModel()
+        val block = LiteRtChatCatalog.blockReason(vision, snapshot.availableRamBytes, snapshot.lowMemory)
+        if (block != null) {
+            AlertDialog.Builder(this)
+                .setMessage(block)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return false
+        }
+        val experimental = LiteRtChatCatalog.visionCompatibility(snapshot.totalRamBytes) ==
+            LiteRtChatCatalog.VisionCompatibility.EXPERIMENTAL
+        val warning = LiteRtChatCatalog.memoryWarning(vision, snapshot.availableRamBytes, snapshot.lowMemory)
+        if ((experimental && !visionUseWarned) || !warning.isNullOrBlank()) {
+            val message = listOfNotNull(
+                if (experimental) getString(R.string.vision_experimental_warning) else null,
+                warning,
+            ).joinToString(separator = "\n\n")
+            AlertDialog.Builder(this)
+                .setMessage(message)
+                .setPositiveButton(R.string.vision_continue) { _, _ ->
+                    visionUseWarned = true
+                    val input = findViewById<EditText>(R.id.et_prompt_input)
+                    input?.setText("")
+                    pendingChatImage = null
+                    updateChatImageButton()
+                    sendPrompt(question, imagePath)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return false
+        }
+        return true
+    }
+
+    private suspend fun collectVisionAnalysis(
+        imagePath: String,
+        question: String,
+        userIndex: Int,
+        aiMessage: ChatMessage,
+        aiMessageIndex: Int,
+    ): String? {
+        var context: String? = null
+        var failed = false
+        showVisionBanner(getString(R.string.vision_stage_preparing))
+        aiMessage.text = getString(R.string.vision_stage_preparing)
+        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+        localAiManager.analyzePhotograph(imagePath, question).collect { event ->
+            if (isDestroyed) return@collect
+            when (event) {
+                is VisionEvent.Stage -> {
+                    val label = visionStageLabel(event.stage)
+                    showVisionBanner(label)
+                    if (!suppressLibraryRevision) {
+                        aiMessage.text = label
+                        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                    }
+                }
+                is VisionEvent.Done -> {
+                    val result = event.result
+                    val analysis = result.analysis?.take(MAX_VISION_ANALYSIS_CHARS)
+                    if (!analysis.isNullOrBlank() && userIndex in messages.indices) {
+                        messages[userIndex].visionAnalysis = analysis
+                        saveChatHistory()
+                    }
+                    val ready = !analysis.isNullOrBlank() &&
+                        result.failure.isNullOrBlank() &&
+                        result.primaryRestored &&
+                        !suppressLibraryRevision
+                    if (ready && !analysis.isNullOrBlank()) {
+                        context = VisionCompanion.analysisContext(question, analysis)
+                    } else {
+                        failed = true
+                        aiMessage.stillWorking = false
+                        aiMessage.text = if (suppressLibraryRevision) {
+                            getString(R.string.ai_response_stopped)
+                        } else {
+                            visionFailureText(result)
+                        }
+                        chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                        saveChatHistory()
+                        if (!suppressLibraryRevision && result.unloadedPrimary && !result.primaryRestored) {
+                            offerVisionRestore()
+                        }
+                    }
+                }
+            }
+        }
+        if (suppressLibraryRevision) return null
+        if (failed || context.isNullOrBlank()) return null
+        return context
+    }
+
+    private fun visionStageLabel(stage: VisionStage): String = getString(
+        when (stage) {
+            VisionStage.SWITCHING -> R.string.vision_stage_switching
+            VisionStage.ANALYZING -> R.string.vision_stage_analyzing
+            VisionStage.RESTORING -> R.string.vision_stage_restoring
+        },
     )
 
-    private val modelTiers = listOf(
-        AiModelTier(
-            levelName = "Fast & Compact (0.6B)",
-            modelFileName = "Qwen3-0.6B.litertlm",
-            sizeMB = "585 MB",
-            ramRequired = "3+ GB RAM",
-            description = "Compact & fast response. Ideal for older devices or low RAM.",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
-            expectedSizeBytes = 613_722_264L,
-        ),
-    )
+    private fun visionFailureText(result: VisionHandoffResult): String {
+        val reason = result.failure?.takeIf { it.isNotBlank() } ?: getString(R.string.chat_image_failed)
+        if (!result.unloadedPrimary) return reason
+        val recovery = getString(
+            if (result.primaryRestored) R.string.vision_restored_after_failure else R.string.vision_restore_failed,
+        )
+        return "$reason\n\n$recovery"
+    }
+
+    private fun offerVisionRestore() {
+        if (isDestroyed || isFinishing) return
+        AlertDialog.Builder(this)
+            .setMessage(R.string.vision_restore_failed)
+            .setPositiveButton(R.string.vision_restore_retry) { _, _ -> localAiManager.start() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun latestVisionContext(): String? {
+        val message = messages.lastOrNull { it.sender == MessageSender.USER && !it.visionAnalysis.isNullOrBlank() }
+            ?: return null
+        val analysis = message.visionAnalysis ?: return null
+        return VisionCompanion.analysisContext(message.text, analysis)
+    }
+
+    private fun copyChatImage(uri: Uri): File? {
+        try {
+            val dest = File(cacheDir, "chat-attach-source.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                dest.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            return dest.takeIf { it.isFile && it.length() > 0L }
+        } catch (security: SecurityException) {
+            throw security
+        } catch (_: Exception) {
+            return null
+        }
+    }
+
+    private fun prepareChatImage(source: File): File? {
+        val bitmap = PhotoBitmaps.decodeUpright(source.absolutePath, 1024) ?: return null
+        val dest = File(cacheDir, "chat-attach.jpg")
+        return try {
+            dest.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            dest.takeIf { it.isFile && it.length() > 0L }
+        } finally {
+            bitmap.recycle()
+        }
+    }
 
     companion object {
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
@@ -1853,6 +2717,7 @@ class AiChatActivity : AppCompatActivity() {
         private const val MAX_HISTORY_MESSAGES = 200
         private const val MAX_HISTORY_TEXT_CHARS = 20_000
         private const val MAX_HISTORY_FILE_CHARS = 1_000_000
+        private const val MAX_VISION_ANALYSIS_CHARS = 8_000
         private const val STATE_IDENTIFY_MODE = "state_identify_mode"
         private const val STATE_MODEL_CARD_EXPANDED = "state_model_card_expanded"
         private const val STATE_PLANT_HINT = "state_plant_download_hint"

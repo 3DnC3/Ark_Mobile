@@ -21,4 +21,10 @@
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:windowBackground">@color/bg_dark</item>
     </style>
+
+    <style name="ThemeOverlay.Ark.MapSpinner" parent="ThemeOverlay.Ark.DisplayDialog">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="colorControlNormal">@color/text_primary</item>
+        <item name="android:popupBackground">@color/bg_dark</item>
+    </style>
 </resources>

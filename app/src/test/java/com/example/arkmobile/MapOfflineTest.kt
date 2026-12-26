@@ -65,7 +65,7 @@ class MapOfflineTest {
     @Test
     fun catalogListsStatesAndMarylandSample() {
         val regions = MapRegionCatalog.parse(catalogFile().readText())
-        assertEquals(states, regions.filter { it.kind == "state" }.map { it.id.removePrefix("US-") }.toSet())
+        assertEquals(states, regions.filter { it.kind == "state" && it.id.startsWith("US-") }.map { it.id.removePrefix("US-") }.toSet())
         assertEquals(1, regions.count { it.kind == "district" && it.id == "US-DC" })
         assertEquals(
             setOf("US-NORTHEAST", "US-MID-ATLANTIC", "US-SOUTHEAST", "US-MIDWEST", "US-SOUTHWEST", "US-WEST"),

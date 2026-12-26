@@ -5,7 +5,6 @@ import android.net.Uri
 import com.example.arkmobile.document.DocumentContent
 import com.example.arkmobile.document.DocumentExtractor
 import com.example.arkmobile.document.DocumentMetadata
-import com.example.arkmobile.document.DocumentSection
 import com.example.arkmobile.document.ExtractionException
 import com.example.arkmobile.document.FileType
 import com.example.arkmobile.document.SectionSink
@@ -16,8 +15,8 @@ import java.io.InputStream
 import java.nio.charset.Charset
 
 /**
- * Extracts readable text from saved HTML pages for indexing/AI chat:
- * tags and scripts stripped via the EPUB parser's shared HTML cleanup.
+ * Extracts readable HTML text for indexing. Scripts, styles, and embedded
+ * objects are dropped. Headings become section titles.
  */
 class HtmlExtractor : DocumentExtractor {
 
@@ -43,13 +42,12 @@ class HtmlExtractor : DocumentExtractor {
                     ExtractionException("Unable to open HTML file.", metadata.fileType),
                 )
             val html = input.use { stream -> readHtml(stream) }
-            val text = EpubBookParser.stripHtml(html)
-            if (text.isBlank()) {
+            HtmlStructureParser.parse(html, metadata.title, SectionWriter(owned))
+            if (owned.sectionCount == 0) {
                 return@withContext Result.failure(
                     ExtractionException("File is empty or contains no readable text.", metadata.fileType),
                 )
             }
-            owned.emit(DocumentSection(sectionIndex = 0, heading = metadata.title, content = text))
             onProgress(100, "HTML extracted")
             Result.success(owned.build(metadata))
         } catch (e: ExtractionException) {

@@ -148,6 +148,20 @@ class FileTypeDetector(private val context: Context) {
                         "epub" -> FileType.EPUB
                         "xlsx" -> FileType.XLSX
                         "pptx" -> FileType.PPTX
+                        "odt" -> FileType.ODT
+                        "ods" -> FileType.ODS
+                        else -> FileType.UNKNOWN
+                    }
+                }
+
+                if (header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() &&
+                    header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()
+                ) {
+                    val ext = getExtensionFromName(queryUriInfo(uri).displayName)
+                    return when (ext) {
+                        "doc" -> FileType.DOC
+                        "xls" -> FileType.XLS
+                        "ppt" -> FileType.PPT
                         else -> FileType.UNKNOWN
                     }
                 }

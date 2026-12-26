@@ -9,12 +9,19 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Copies one state out of the public Protomaps daily build.
+ * Copies one region out of the public Protomaps daily build.
  * The planet file stays on build.protomaps.com. Only the tiles inside the
  * state bounds are written into the maps folder.
  * The name of the newest build comes from the JSON list the builds page loads.
  * The page itself is an empty HTML shell and does not contain a file name.
  */
+internal class MapStorageShortfall(
+    val workingBytes: Long,
+    val downloadBytes: Long,
+    val installedBytes: Long,
+    val usableBytes: Long,
+) : Exception("Not enough free space.")
+
 internal object ProtomapsTransfer {
     const val MAX_ZOOM = 15
     private const val MAX_STORE_BYTES = 1_500_000_000L
@@ -38,6 +45,7 @@ internal object ProtomapsTransfer {
         bounds: LonLatBounds,
         destination: File,
         cancelled: () -> Boolean,
+        usableBytes: Long = Long.MAX_VALUE,
         onProgress: (stage: String, written: Long, total: Long) -> Unit,
     ) {
         if (!url.startsWith("https://build.protomaps.com/") || BUILD_NAME.find(url)?.value == null) {
@@ -70,7 +78,7 @@ internal object ProtomapsTransfer {
         for (span in spans) unique.putIfAbsent(span.sourceOffset, span.length)
         val stored = unique.values.sumOf { it.toLong() }
         if (stored <= 0L || stored > MAX_STORE_BYTES) {
-            error("This state map is larger than Ark will store on the phone.")
+            error("This regional map is larger than Ark will store on the phone.")
         }
         val ranges = coalesce(
             unique.map { (offset, length) ->
@@ -79,7 +87,12 @@ internal object ProtomapsTransfer {
             GAP_BYTES,
         )
         val downloadBytes = ranges.sumOf { it.length }
-        if (downloadBytes > MAX_DOWNLOAD_BYTES) error("This state map is larger than Ark will download.")
+        if (downloadBytes > MAX_DOWNLOAD_BYTES) error("This regional map is larger than Ark will download.")
+        val installedBytes = stored
+        val workingBytes = downloadBytes + installedBytes
+        if (workingBytes > usableBytes) {
+            throw MapStorageShortfall(workingBytes, downloadBytes, installedBytes, usableBytes)
+        }
         val cache = File(destination.parentFile, destination.name + ".tiles")
         val manifestFile = File(destination.parentFile, destination.name + ".tiles.manifest.json")
         val partial = File(destination.parentFile, destination.name + ".partial")
@@ -188,6 +201,18 @@ internal object ProtomapsTransfer {
         if (!destination.isFile || destination.length() <= PmTiles.HEADER_BYTES) {
             destination.delete()
             error("The map file was not saved.")
+        }
+        val readable = runCatching {
+            destination.inputStream().use { input ->
+                val bytes = ByteArray(PmTiles.HEADER_BYTES)
+                if (input.read(bytes) < PmTiles.HEADER_BYTES) error("short header")
+                val written = PmTiles.readHeader(bytes)
+                if (written.tileType != PmTiles.TILE_MVT) error("not a vector map")
+            }
+        }
+        if (readable.isFailure) {
+            destination.delete()
+            error("The saved map could not be read back.")
         }
     }
 

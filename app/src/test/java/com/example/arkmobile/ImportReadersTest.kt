@@ -145,9 +145,11 @@ class ImportReadersTest {
         assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("note.yml", "title: soup\n".toByteArray()).disposition)
         assertEquals("yml", ImportSniffer.classify("note.yml", "title: soup\n".toByteArray()).extension)
         assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("book.epub", "hello".toByteArray()).disposition)
-        assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("slides.pptx", byteArrayOf(0x50, 0x4B, 0x03, 0x04)).disposition)
-        assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("sheet.xlsx", byteArrayOf(0x50, 0x4B, 0x03, 0x04)).disposition)
-        assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("letter.rtf", "{\\rtf1 hi}".toByteArray()).disposition)
+        val zipHeader = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+        assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("slides.pptx", zipHeader).disposition)
+        assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("sheet.xlsx", zipHeader).disposition)
+        assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("letter.rtf", "{\\rtf1 hi}".toByteArray()).disposition)
+        assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("letter.rtf", "hello".toByteArray()).disposition)
         assertEquals(
             ImportDisposition.MAP,
             ImportSniffer.classify("tiles.mbtiles", "SQLite format 3".toByteArray()).disposition,
@@ -160,11 +162,24 @@ class ImportReadersTest {
         assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("bad.pdf", "hello".toByteArray()).disposition)
         assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("bad.txt", byteArrayOf(0)).disposition)
         assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("data.geojson", "{}".toByteArray()).disposition)
-        assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("old.doc", "hello".toByteArray()).disposition)
-        assertEquals(
-            ImportDisposition.UNSUPPORTED,
-            ImportSniffer.classify("archive.zip", byteArrayOf(0x50, 0x4B, 0x03, 0x04)).disposition,
-        )
+        assertEquals(ImportDisposition.UNSUPPORTED, ImportSniffer.classify("region.pmtiles", byteArrayOf(0x50, 0x4D, 0x54, 0x73)).disposition)
+        assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("old.doc", "hello".toByteArray()).disposition)
+        val ole = ByteArray(8).also {
+            it[0] = 0xD0.toByte()
+            it[1] = 0xCF.toByte()
+            it[2] = 0x11
+            it[3] = 0xE0.toByte()
+        }
+        assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("old.doc", ole).disposition)
+        assertEquals("doc", ImportSniffer.classify("old.doc", ole).extension)
+        val zip = ImportSniffer.classify("archive.zip", byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+        assertEquals(ImportDisposition.ARCHIVE, zip.disposition)
+        assertEquals("zip", zip.extension)
+        assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("archive.zip", "hello".toByteArray()).disposition)
+        val mobi = ByteArray(68)
+        "BOOKMOBI".toByteArray(Charsets.ISO_8859_1).copyInto(mobi, 60)
+        assertEquals(ImportDisposition.DOCUMENT, ImportSniffer.classify("book.mobi", mobi).disposition)
+        assertEquals(ImportDisposition.CORRUPT, ImportSniffer.classify("book.mobi", "hello".toByteArray()).disposition)
         val zim = ImportSniffer.classify("notes.zim", byteArrayOf(0x5A, 0x49, 0x4D, 0x04))
         assertEquals(ImportDisposition.ARCHIVE, zim.disposition)
         assertEquals("zim", zim.extension)

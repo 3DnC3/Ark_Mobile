@@ -22,8 +22,13 @@ enum class FileType(
     RTF("rtf", "application/rtf", "Rich Text Format"),
     CSV("csv", "text/csv", "Comma Separated Values"),
     XML("xml", "text/xml", "XML Document"),
+    ODT("odt", "application/vnd.oasis.opendocument.text", "OpenDocument Text"),
+    MOBI("mobi", "application/x-mobipocket-ebook", "MOBI eBook"),
     PPTX("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "PowerPoint Presentation"),
+    PPT("ppt", "application/vnd.ms-powerpoint", "PowerPoint Presentation (PPT)"),
     XLSX("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel Spreadsheet"),
+    XLS("xls", "application/vnd.ms-excel", "Excel Spreadsheet (XLS)"),
+    ODS("ods", "application/vnd.oasis.opendocument.spreadsheet", "OpenDocument Spreadsheet"),
     IMAGE("img", "image/*", "Image (OCR Required)"),
     ZIM("zim", "application/x-zim", "ZIM Offline Knowledge Archive"),
     UNKNOWN("", "application/octet-stream", "Unknown File Type");

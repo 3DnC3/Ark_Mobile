@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -217,7 +219,7 @@ class CsvReaderActivity : AppCompatActivity() {
     private fun askAboutTable() {
         val text = askButton.tag as? String
         if (text.isNullOrBlank()) {
-            Toast.makeText(this, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
             return
         }
         startActivity(
@@ -231,7 +233,7 @@ class CsvReaderActivity : AppCompatActivity() {
     }
 
     private fun finishWithError(message: String) {
-        if (!isFinishing) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        if (!isFinishing) TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
         finish()
     }
 

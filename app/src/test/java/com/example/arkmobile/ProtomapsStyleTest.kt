@@ -1,6 +1,7 @@
 package com.example.arkmobile
 
 import com.example.arkmobile.map.ProtomapsStyle
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,6 +13,7 @@ class ProtomapsStyleTest {
     @Test
     fun namesToggleIncludesStreetWaterAndPoiLabels() {
         val style = ProtomapsStyle.forFile(File("protomaps-us-md.pmtiles"))
+        JSONObject(style)
         assertEquals(
             listOf(
                 "places",
@@ -22,6 +24,7 @@ class ProtomapsStyleTest {
                 "water-name-area",
                 "poi-peak",
                 "poi-label",
+                "boundaries",
             ),
             ProtomapsStyle.NAMES,
         )
@@ -53,11 +56,74 @@ class ProtomapsStyleTest {
         assertTrue(style.contains("\"id\":\"road-highway\""))
         assertTrue(style.contains("\"id\":\"water-fill\""))
         assertTrue(style.contains("\"id\":\"buildings\""))
+        assertTrue(style.contains("\"visibility\":\"none\""))
+        assertFalse(style.contains("\"id\":\"opt-hospital\""))
+        assertFalse(style.contains("\"survival\""))
         assertFalse(style.contains("memory-pins"))
+        assertFalse(style.contains("opt-food"))
+        assertFalse(style.contains("opt-fuel"))
+        assertFalse(style.contains("\"well\""))
+        assertTrue(style.contains("social_facility"))
+        assertFalse(style.contains("\"Hospital\""))
+        val boundaries = style.substringAfter("\"id\":\"boundaries\"").substringBefore("\"id\":\"places\"")
+        assertFalse(boundaries.contains("visibility"))
         assertEquals(
             listOf("road-highway", "road-major", "road-minor"),
             ProtomapsStyle.STREETS,
         )
+    }
+
+    @Test
+    fun survivalMarkersUseTheAgreedColorsWhenTheStateFileIsPresent() {
+        val dir = java.nio.file.Files.createTempDirectory("ark-style").toFile()
+        val base = java.io.File(dir, "protomaps-us-md.pmtiles")
+        val side = java.io.File(dir, "protomaps-us-md.pois.pmtiles")
+        val neighbor = java.io.File(dir, "protomaps-us-pa.pmtiles")
+        val neighborSide = java.io.File(dir, "protomaps-us-pa.pois.pmtiles")
+        base.writeBytes(ByteArray(200))
+        side.writeBytes(ByteArray(200))
+        val style = ProtomapsStyle.forFile(base)
+        JSONObject(style)
+        assertTrue(style.contains("\"survival\""))
+        assertFalse(style.contains("\"US-PA\""))
+        val markerColors = mapOf(
+            "opt-emergency" to "#6A1B9A",
+            "opt-hut" to "#6A1B9A",
+            "opt-water" to "#00ACC1",
+            "opt-spring" to "#9fd4ea",
+            "opt-camp" to "#d7c4a1",
+            "opt-hospital" to "#ffb4a8",
+            "opt-fire" to "#ffb4a8",
+            "opt-police" to "#ffb4a8",
+        )
+        for ((id, color) in markerColors) {
+            assertTrue(style.contains("\"id\":\"$id\",\"type\":\"circle\""))
+            assertTrue(style.contains("\"circle-color\":\"$color\""))
+            assertTrue(style.contains("\"id\":\"$id-label\",\"type\":\"symbol\""))
+            assertTrue(style.contains("\"id\":\"$id-count\",\"type\":\"symbol\""))
+            assertFalse(ProtomapsStyle.NAMES.contains("$id-label"))
+            assertFalse(ProtomapsStyle.NAMES.contains("$id-count"))
+        }
+        assertTrue(style.contains("\"circle-radius\":[\"interpolate\",[\"exponential\",1.4],[\"zoom\"],10,4,14,7,16,9,18,12]"))
+        assertTrue(style.contains("\"minzoom\":16"))
+        assertTrue(style.contains("\"maxzoom\":12"))
+        assertTrue(style.contains("\"text-optional\":true"))
+        assertTrue(style.contains("\"text-anchor\":\"left\""))
+        assertTrue(style.contains("\"text-offset\":[0.8,0]"))
+        assertFalse(style.contains("\"Hospital\""))
+        assertTrue(style.contains("[\"==\",[\"get\",\"c\"],\"hospital\"]"))
+        assertTrue(style.contains("[\"==\",[\"get\",\"n\"],1]"))
+        neighbor.writeBytes(ByteArray(200))
+        neighborSide.writeBytes(ByteArray(200))
+        val both = ProtomapsStyle.forFiles(listOf(base, neighbor))
+        JSONObject(both)
+        assertTrue(both.contains("\"survival-0\""))
+        assertTrue(both.contains("\"survival-1\""))
+        assertTrue(both.contains("\"id\":\"opt-hospital@0\""))
+        assertTrue(both.contains("\"id\":\"opt-hospital-count@1\""))
+        assertTrue(both.contains("\"US-MD\""))
+        assertTrue(both.contains("\"US-PA\""))
+        dir.deleteRecursively()
     }
 
     private fun findProjectFile(relative: String): File {

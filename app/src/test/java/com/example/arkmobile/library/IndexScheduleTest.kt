@@ -67,7 +67,9 @@ class IndexScheduleTest {
             indexNote = PassageText.PASSAGE_CAP_NOTE,
         )
         assertEquals(IndexJob.NONE, IndexSchedule.plan(request(snapshot = capped)))
-        assertEquals(IndexJob.NONE, IndexSchedule.plan(request(extension = "pptx")))
+        assertEquals(IndexJob.KEYWORD, IndexSchedule.plan(request(extension = "pptx")))
+        assertEquals(IndexJob.NONE, IndexSchedule.plan(request(extension = "hgt")))
+        assertEquals(IndexJob.NONE, IndexSchedule.plan(request(extension = "pmtiles")))
         assertEquals(IndexJob.NONE, IndexSchedule.plan(request(extension = "mbtiles")))
         assertEquals(IndexJob.NONE, IndexSchedule.plan(request(extension = "gpx")))
     }
@@ -205,14 +207,19 @@ class IndexScheduleTest {
         )
 
         assertEquals(
-            listOf("documents/changed.pdf", "documents/failed.pdf", "documents/new.pdf"),
+            listOf(
+                "documents/changed.pdf",
+                "documents/failed.pdf",
+                "documents/new.pdf",
+                "office/deck.pptx",
+            ),
             report.keywordPaths,
         )
         assertTrue(report.withheldPaths.isEmpty())
         assertEquals(listOf("documents/embed.pdf"), report.embeddingPaths)
         assertEquals(listOf("03_ZIM_ARCHIVES/09_Other_Interests/wiki.zim"), report.deferredArchives)
         assertEquals(listOf("documents/missing.pdf"), report.absentPaths)
-        assertEquals(4, report.unchanged)
+        assertEquals(3, report.unchanged)
         assertFalse(report.paused)
         assertFalse(report.keywordPaths.any { it.endsWith(".zim") })
     }

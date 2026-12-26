@@ -1,5 +1,7 @@
 package com.example.arkmobile.notepad
 
+
+import com.example.arkmobile.TopToast
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
@@ -286,7 +288,7 @@ private fun NotepadApp(onFinish: () -> Unit) {
             attachments = withContext(Dispatchers.IO) { store.listAttachments(saved.first) }
             rememberSavedNote(saved.first, textAtStart, titleAtStart)
             if (saved.second == null) {
-                Toast.makeText(context, "Could not attach photo", Toast.LENGTH_SHORT).show()
+                TopToast.makeText(context, "Could not attach photo", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -327,7 +329,7 @@ private fun NotepadApp(onFinish: () -> Unit) {
         if (granted) {
             cameraLauncher.launch(IdentifyCameraActivity.createIntent(context))
         } else {
-            Toast.makeText(context, context.getString(R.string.identify_no_camera), Toast.LENGTH_LONG).show()
+            TopToast.makeText(context, context.getString(R.string.identify_no_camera), Toast.LENGTH_LONG).show()
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
@@ -548,7 +550,7 @@ private fun NotepadApp(onFinish: () -> Unit) {
                     onClick = {
                         val clipboard = context.getSystemService(ClipboardManager::class.java)
                         clipboard?.setPrimaryClip(ClipData.newPlainText("Ark note", field.text))
-                        Toast.makeText(context, "Note copied", Toast.LENGTH_SHORT).show()
+                        TopToast.makeText(context, "Note copied", Toast.LENGTH_SHORT).show()
                     },
                 ) { Text("Copy") }
                 TextButton(

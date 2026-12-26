@@ -145,11 +145,21 @@ class KnowledgeInventoryTest {
     fun unsupportedFormatsAreUnsupportedAndZimIsNotIndexedYet() {
         assertEquals(
             IndexingStatus.UNSUPPORTED,
-            KnowledgeInventory.status(InventorySnapshot(extension = "pptx")),
+            KnowledgeInventory.status(InventorySnapshot(extension = "pmtiles")),
         )
         assertEquals(
             IndexingStatus.UNSUPPORTED,
-            KnowledgeInventory.status(InventorySnapshot(extension = "doc")),
+            KnowledgeInventory.status(InventorySnapshot(extension = "hgt")),
+        )
+        assertEquals(
+            IndexingStatus.QUEUED,
+            KnowledgeInventory.status(InventorySnapshot(extension = "pptx")),
+        )
+        assertEquals(
+            IndexingStatus.NOT_INDEXED,
+            KnowledgeInventory.status(
+                InventorySnapshot(extension = "doc", registered = false, extractionStatus = null),
+            ),
         )
         val zim = InventorySnapshot(extension = "zim", extractionStatus = null, registered = true)
         assertEquals(IndexingStatus.NOT_INDEXED, KnowledgeInventory.status(zim))

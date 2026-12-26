@@ -23,6 +23,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
@@ -120,6 +121,10 @@
 
         <activity
             android:name=".ImportSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".AiSettingsActivity"
             android:exported="false" />
 
         <activity
@@ -240,6 +245,16 @@
 
         <service
             android:name=".map.ProtomapsDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".map.NavigationGuidanceService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <service
+            android:name=".map.ElevationDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

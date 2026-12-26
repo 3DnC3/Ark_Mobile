@@ -309,7 +309,7 @@ class PrivacyRadiosActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private fun toast(message: Int) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     companion object {

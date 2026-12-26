@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- AI Brain / Chip -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 12,5 C 10,5 8.5,6.5 8.5,8.5 C 8.5,9.5 9,10.3 9.7,10.9 C 8.2,11.5 7,12.9 7,14.5 C 7,16.5 8.5,18 10.5,18 C 11.2,18 11.9,17.7 12.4,17.2 C 12.9,17.7 13.6,18 14.3,18 C 16.3,18 17.8,16.5 17.8,14.5 C 17.8,12.9 16.6,11.5 15.1,10.9 C 15.8,10.3 16.3,9.5 16.3,8.5 C 16.3,6.5 14.8,5 12.8,5 Z"/>
+    <!-- Connection lines -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M 12,2 L 12,5 M 12,18 L 12,21 M 5,12 L 7,12 M 17.8,12 L 20,12 M 7,7 L 8.5,8.5 M 17,7 L 15.5,8.5"/>
+</vector>

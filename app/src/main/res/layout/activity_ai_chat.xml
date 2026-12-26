@@ -71,7 +71,9 @@
 
     </LinearLayout>
 
-    <!-- Top AI Model Download Row (Disappears once the model is downloaded) -->
+    <!-- Progress for a model download started from the Local AI Model card.
+         The old top-level Download button was removed; downloads live in the
+         expanded model list. -->
     <LinearLayout
         android:id="@+id/layout_ai_download_top"
         android:layout_width="match_parent"
@@ -80,19 +82,6 @@
         android:paddingHorizontal="16dp"
         android:paddingBottom="12dp"
         android:visibility="gone">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_download_ai_model"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/btn_download_ai_model"
-            android:textColor="@color/amber_accent"
-            android:textSize="14sp"
-            app:backgroundTint="@color/card_bg"
-            app:cornerRadius="8dp"
-            app:strokeColor="@color/amber_accent"
-            app:strokeWidth="1dp" />
 
         <ProgressBar
             android:id="@+id/progress_ai_model_download"
@@ -246,7 +235,23 @@
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
+                <ImageView
+                    android:id="@+id/iv_model_dropdown"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginStart="6dp"
+                    android:contentDescription="@string/label_local_ai_status"
+                    android:src="@drawable/ic_chevron_down"
+                    app:tint="@color/amber_accent" />
+
             </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/layout_model_menu"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone" />
 
         </LinearLayout>
 
@@ -358,6 +363,52 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="12dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_chat_camera"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="@color/card_bg"
+            android:contentDescription="@string/vision_camera"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:visibility="gone"
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_chat_camera"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="22dp"
+            app:iconTint="@color/amber_accent"
+            app:strokeColor="@color/amber_accent"
+            app:strokeWidth="1.5dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_chat_image"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:layout_marginEnd="8dp"
+            android:backgroundTint="@color/card_bg"
+            android:contentDescription="@string/vision_image"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:padding="0dp"
+            android:visibility="gone"
+            app:cornerRadius="12dp"
+            app:icon="@drawable/ic_chat_image"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="22dp"
+            app:iconTint="@color/amber_accent"
+            app:strokeColor="@color/amber_accent"
+            app:strokeWidth="1.5dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_identify_camera"
