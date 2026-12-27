@@ -97,7 +97,12 @@ object KiwixCatalog {
                 } catch (_: Exception) {
                 }
             }
-            KiwixResult.Failed(e.message ?: "The Kiwix catalog could not be reached.")
+            val message = if (DownloadErrors.isTransport(e)) {
+                DownloadErrors.explain("Kiwix catalog", url, e).message
+            } else {
+                e.message ?: "The Kiwix catalog could not be reached."
+            }
+            KiwixResult.Failed(message)
         }
     }
 

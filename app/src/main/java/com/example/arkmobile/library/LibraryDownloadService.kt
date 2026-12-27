@@ -71,7 +71,12 @@ class LibraryDownloadService : Service() {
                     finishFailure("Download stopped.", deletePartial = null)
                 }
             } catch (e: Exception) {
-                finishFailure(e.message ?: "Download failed.", deletePartial = null)
+                val message = if (DownloadErrors.isTransport(e)) {
+                    DownloadErrors.explain(spec.fileName, spec.url, e).message
+                } else {
+                    e.message ?: "Download failed."
+                }
+                finishFailure(message, deletePartial = null)
             } finally {
                 // DETACH would leave the animated download arrow in the status bar.
                 if (!completionPosted) stopForeground(STOP_FOREGROUND_REMOVE)
@@ -176,7 +181,11 @@ class LibraryDownloadService : Service() {
             val head = try {
                 KiwixCatalog.headCheck(spec.url)
             } catch (e: Exception) {
-                val message = e.message ?: "The download source could not be reached."
+                val message = if (DownloadErrors.isTransport(e)) {
+                    DownloadErrors.explain(spec.fileName, spec.url, e).message
+                } else {
+                    e.message ?: "The download source could not be reached."
+                }
                 queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
                 finishFailure(message, deletePartial = null)
                 return
@@ -227,6 +236,7 @@ class LibraryDownloadService : Service() {
                     )
                     startInForeground(message)
                 },
+                sourceName = spec.fileName,
             ) { LibraryDownloads.cancelRequested }
         } catch (_: CancellationException) {
             val tierCancelled = isTierDownload
@@ -305,11 +315,19 @@ class LibraryDownloadService : Service() {
                 }
             }
             is TransferResult.Failure -> {
-                if (!result.resumable) placed.partial.delete()
-                val message = if (result.resumable && placed.partial.length() > 0L) {
-                    "${result.message} Tap Download again to resume."
-                } else {
-                    result.message
+                val kept = placed.partial.isFile && placed.partial.length() > 0L
+                if (result.certificateFailure) {
+                    if (!kept) placed.partial.delete()
+                } else if (!result.resumable) {
+                    placed.partial.delete()
+                }
+                val stillKept = placed.partial.isFile && placed.partial.length() > 0L
+                val message = when {
+                    result.certificateFailure && stillKept ->
+                        "${result.message} The unfinished copy was kept and was not added to the library."
+                    !result.certificateFailure && result.resumable && stillKept ->
+                        "${result.message} Tap Download again to resume."
+                    else -> result.message
                 }
                 if (isTierDownload) queueMark(placed.fileName, WikipediaDownloadQueue.State.FAILED, message)
                 finishFailure(message, deletePartial = null)

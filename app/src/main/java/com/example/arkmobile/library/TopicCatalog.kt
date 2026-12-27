@@ -268,7 +268,10 @@ internal object TopicCatalogLoader {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (DownloadErrors.isTransport(error)) {
+                DownloadErrors.explain(cacheName, url, error)
+            }
             staleOrFallback(cacheFile, parse, fallback)
         }
     }

@@ -187,6 +187,7 @@ object RepositoryPacks {
             onProgress = { _, _ -> },
             skipFileTypeCheck = true,
             cancelled = { false },
+            sourceName = pack.name,
         )
         when (result) {
             is TransferResult.Success -> Unit

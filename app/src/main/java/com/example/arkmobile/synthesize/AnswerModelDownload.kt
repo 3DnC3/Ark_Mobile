@@ -93,6 +93,7 @@ internal object AnswerModelDownload {
                 },
                 skipFileTypeCheck = true,
                 cancelled = { false },
+                sourceName = "answer model",
             )
             when (result) {
                 is TransferResult.Success -> {
@@ -102,10 +103,13 @@ internal object AnswerModelDownload {
                     }
                 }
                 is TransferResult.Failure -> {
-                    return if (result.resumable && incoming.isFile && incoming.length() > 0L) {
-                        "${result.message} Tap Download again to resume."
-                    } else {
-                        result.message
+                    val kept = incoming.isFile && incoming.length() > 0L
+                    return when {
+                        result.certificateFailure && kept ->
+                            "${result.message} The unfinished copy was kept and was not installed."
+                        !result.certificateFailure && result.resumable && kept ->
+                            "${result.message} Tap Download again to resume."
+                        else -> result.message
                     }
                 }
             }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The raw file must stay limited to the five self-signed public roots that
+  some archive hosts omit a bridge for. Do not add server certificates or
+  intermediates. System anchors stay enabled, and hostname checks stay on.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/archive_trust_anchors" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
