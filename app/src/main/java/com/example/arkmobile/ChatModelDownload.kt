@@ -60,6 +60,15 @@ object ChatModelDownload {
         if (job?.isActive == true) return _ui.value.fileName == model.fileName
         val app = context.applicationContext
         val modelsDir = LibraryStorageManager(app).modelsDir
+        val precheck = com.example.arkmobile.storage.DownloadPrecheck.checkDownloadAllowed(
+            context = app,
+            requiredBytes = model.exactBytes,
+            targetDir = modelsDir,
+        )
+        if (!precheck.allowed) {
+            _ui.value = Ui(fileName = model.fileName, failed = true, message = precheck.failureReason ?: "Download blocked by preferences.")
+            return false
+        }
         val targetFile = File(modelsDir, model.fileName)
         val partialFile = File(modelsDir, "${model.fileName}.partial")
         if (!modelsDir.exists() && !modelsDir.mkdirs()) {

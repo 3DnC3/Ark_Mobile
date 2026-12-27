@@ -2,6 +2,7 @@ package com.example.arkmobile
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.bible.BibleDatabaseWorker
 import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.library.work.LibraryMaintenanceWorker
@@ -23,6 +24,11 @@ class ArkMobileApp : Application() {
         // loads only from its button. Library reconciliation is scheduled
         // here so it is not tied to an activity.
         LlamaPassageSynthesizer.register(this)
+        PowerResourceManager.ensureRegistered(this)
+        PowerResourceManager.addResumeListener {
+            runCatching { LibraryMaintenanceWorker.enqueue(this) }
+            runCatching { RepositoryPackWorker.enqueue(this) }
+        }
         SurvivalDiagnosticsStore.noteProcess(this)
         // WorkManager's first database open can take long enough to freeze
         // the first frame, and on a fresh install that becomes an "app isn't

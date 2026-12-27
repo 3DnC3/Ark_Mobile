@@ -26,6 +26,7 @@ internal object ZimArticleIndexer {
         requiredEmbeddingVersion: Int,
         nowMillis: Long,
         contentHash: (File) -> String,
+        shouldContinue: () -> Boolean = { true },
     ): ZimBatchOutcome {
         if (articleLimit <= 0) {
             return idle(IndexJob.PAUSED)
@@ -85,8 +86,16 @@ internal object ZimArticleIndexer {
         var batchPassages = 0
         var batchLast: String? = null
         var capped = false
+        var interrupted = false
         var language = row.language ?: ZimArticleText.cleanLanguage(source.language)
         for (path in batch.paths) {
+            // Stop between articles when power or thermal conditions turn
+            // restrictive. The checkpoint below keeps the partial batch, so
+            // the next run resumes from the last article actually read.
+            if (!shouldContinue()) {
+                interrupted = true
+                break
+            }
             batchLast = path
             batchArticles += 1
             if (!ZimArticlePlan.acceptsArticlePath(path)) continue
@@ -132,7 +141,7 @@ internal object ZimArticleIndexer {
             batchArticles = batchArticles,
             batchFailures = batchFailures,
             batchPassages = batchPassages,
-            reachedEnd = batch.reachedEnd,
+            reachedEnd = batch.reachedEnd && !interrupted,
             capped = capped,
             storedEmbeddingVersion = row.embeddingVersion,
             requiredEmbeddingVersion = requiredEmbeddingVersion,
@@ -169,6 +178,7 @@ internal object ZimArticleIndexer {
         relativePath: String,
         articleLimit: Int,
         requiredEmbeddingVersion: Int = KnowledgeInventory.EMBEDDING_VERSION,
+        shouldContinue: () -> Boolean = { true },
     ): IndexJob {
         if (articleLimit <= 0) return IndexJob.PAUSED
         val source = try {
@@ -196,6 +206,7 @@ internal object ZimArticleIndexer {
                     requiredEmbeddingVersion = requiredEmbeddingVersion,
                     nowMillis = System.currentTimeMillis(),
                     contentHash = { hashed -> LibraryIndexUpkeep.contentKey(hashed) },
+                    shouldContinue = shouldContinue,
                 ).job
             } finally {
                 passages.close()
@@ -215,8 +226,19 @@ internal object ZimArticleIndexer {
         present: List<Pair<String, File>>,
         charging: Boolean,
         archiveLimit: Int,
+        decision: com.example.arkmobile.ai.resource.PowerDecision? = null,
     ) {
         if (archiveLimit <= 0) return
+        if (!com.example.arkmobile.ai.resource.PowerResourceManager
+                .decision(context).backgroundIndexingAllowed
+        ) {
+            return
+        }
+        val articleLimit = decision?.batchLimits?.zimArticles
+            ?: ZimArticlePlan.articleLimit(charging)
+        val passageLimit = decision?.batchLimits?.embeddingPassages
+            ?: com.example.arkmobile.library.PassageEmbeddingPlan.batchLimit(charging)
+        if (articleLimit <= 0) return
         val chosen = try {
             prepare(context, libraryDir, present, archiveLimit)
         } catch (cancelled: CancellationException) {
@@ -225,20 +247,34 @@ internal object ZimArticleIndexer {
             Timber.w(error, "zim checkpoint scan failed")
             return
         } ?: return
-        IndexCoordinator.withBackgroundSlot {
+        IndexCoordinator.withBackgroundSlot(context) {
+            val live = com.example.arkmobile.ai.resource.PowerResourceManager.decision(context)
+            if (!live.backgroundIndexingAllowed) return@withBackgroundSlot
+            val liveArticleLimit = live.batchLimits.zimArticles
+            if (liveArticleLimit <= 0) return@withBackgroundSlot
+            val stillAllowed = {
+                com.example.arkmobile.ai.resource.PowerResourceManager
+                    .decision(context).backgroundIndexingAllowed
+            }
             val articles = openAndIndex(
                 context,
                 libraryDir,
                 chosen.second,
                 chosen.first,
-                ZimArticlePlan.articleLimit(charging),
+                liveArticleLimit,
+                shouldContinue = stillAllowed,
             )
-            if (articles == IndexJob.NONE) {
+            val after = com.example.arkmobile.ai.resource.PowerResourceManager.decision(context)
+            if (articles == IndexJob.NONE &&
+                after.backgroundIndexingAllowed &&
+                after.batchLimits.embeddingPassages > 0
+            ) {
                 PassageEmbeddingIndexer.embedLibrarySource(
                     context,
                     libraryDir,
                     chosen.first,
                     charging,
+                    after.batchLimits.embeddingPassages,
                 )
             }
         }

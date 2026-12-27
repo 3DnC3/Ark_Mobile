@@ -61,32 +61,18 @@ object ResourcePolicy {
     fun indexingAllowed(mode: OperatingMode): Boolean =
         mode != OperatingMode.LOW_MEMORY && mode != OperatingMode.EMERGENCY
 
-    fun decide(snapshot: ResourceSnapshot): OperatingMode {
-        val avail = snapshot.availableRamFraction
-        val batteryKnown = snapshot.batteryPercent in 0..100
-        val discharging = batteryKnown && !snapshot.charging
-        return when {
-            snapshot.lowMemory ||
-                avail < 0.12 ||
-                snapshot.thermalStatus >= 3 ||
-                (discharging && snapshot.batteryPercent < 5) -> OperatingMode.EMERGENCY
-            avail < 0.22 ||
-                snapshot.thermalStatus >= 2 ||
-                (discharging && snapshot.batteryPercent < 15) -> OperatingMode.LOW_MEMORY
-            snapshot.powerSaveMode ||
-                (discharging && snapshot.batteryPercent < 30) -> OperatingMode.BATTERY_SAVER
-            avail >= 0.45 &&
-                snapshot.thermalStatus <= 1 &&
-                (!discharging || snapshot.batteryPercent >= 50) -> OperatingMode.PERFORMANCE
-            else -> OperatingMode.BALANCED
-        }
-    }
+    /**
+     * Device-condition mode for the loaded model. The selected Power Options
+     * profile does not change this; memory, heat, and system power-save do.
+     */
+    fun decide(snapshot: ResourceSnapshot, trimLowMemory: Boolean = false): OperatingMode =
+        PowerPolicy.legacyMode(snapshot, trimLowMemory)
 }
 
 /**
- * Entry point for resource-aware decisions. Stateless snapshot reads are
- * cheap (framework calls only); [ResourceMonitor] adds lifecycle polling
- * for screens that want a live feed.
+ * Entry point for resource-aware decisions. Snapshot reads are cheap
+ * (framework calls only); [PowerResourceManager] caches event-driven thermal
+ * status and notifies visible screens instead of polling.
  */
 object AIResourceManager {
 
@@ -97,14 +83,24 @@ object AIResourceManager {
     private const val CHARS_PER_TOKEN = 4
 
     fun snapshot(context: Context): ResourceSnapshot =
-        DeviceCapabilityDetector.snapshot(context.applicationContext)
+        PowerResourceManager.snapshot(context.applicationContext)
 
-    fun mode(context: Context): OperatingMode =
-        ResourcePolicy.decide(snapshot(context))
+    fun decision(context: Context): PowerDecision =
+        PowerResourceManager.decision(context.applicationContext)
+
+    /**
+     * Budget for the loaded chat and vision models. Power Options controls
+     * background indexing and import concurrency, not this context size.
+     * A low-memory trim still shrinks the budget until the callback window ends.
+     */
+    fun mode(context: Context): OperatingMode {
+        val app = context.applicationContext
+        return ResourcePolicy.decide(snapshot(app), PowerResourceManager.isUnderMemoryTrim())
+    }
 
     /** Gate for background work: user-initiated work always runs. */
     fun shouldIndexNow(context: Context, deferrable: Boolean): Boolean =
-        !deferrable || ResourcePolicy.indexingAllowed(mode(context))
+        !deferrable || decision(context).backgroundIndexingAllowed
 
     fun contextTokenBudget(context: Context): Int =
         ResourcePolicy.contextTokenBudget(mode(context))
@@ -127,7 +123,7 @@ object AIResourceManager {
     /** One-line human summary for diagnostics UIs. */
     fun summaryText(context: Context): String {
         val snapshot = snapshot(context)
-        val mode = ResourcePolicy.decide(snapshot)
+        val mode = ResourcePolicy.decide(snapshot, PowerResourceManager.isUnderMemoryTrim())
         val freeGb = snapshot.availableRamBytes / 1_000_000_000.0
         val profile = ModelSelectionManager.recommend(snapshot)
         return "${modeLabel(mode)} · ${"%.1f".format(freeGb)} GB free · ${profile.displayName} recommended"

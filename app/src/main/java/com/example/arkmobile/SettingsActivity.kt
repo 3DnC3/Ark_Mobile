@@ -18,7 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.NestedScrollView
 import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
-import com.example.arkmobile.storage.StorageBrowserActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,9 +59,14 @@ class SettingsActivity : AppCompatActivity() {
 
         // 2. Storage & Downloads
         findViewById<MaterialCardView>(R.id.card_storage_settings).setOnClickListener {
-            startActivity(StorageBrowserActivity.createIntent(this, isRedFilterActive))
+            startActivity(com.example.arkmobile.storage.StorageSettingsActivity.createIntent(this, isRedFilterActive))
         }
         setupUsbStorage()
+
+        // Power Options
+        findViewById<MaterialCardView>(R.id.card_power_settings).setOnClickListener {
+            startActivity(PowerOptionsActivity.createIntent(this, isRedFilterActive))
+        }
 
         // 3. Library
         findViewById<MaterialCardView>(R.id.card_library_settings).setOnClickListener {
@@ -265,6 +269,7 @@ class SettingsActivity : AppCompatActivity() {
         val cards = listOf(
             findViewById<MaterialCardView>(R.id.card_ai_settings),
             findViewById<MaterialCardView>(R.id.card_storage_settings),
+            findViewById<MaterialCardView>(R.id.card_power_settings),
             findViewById<MaterialCardView>(R.id.card_usb_storage),
             findViewById<MaterialCardView>(R.id.card_library_settings),
             findViewById<MaterialCardView>(R.id.card_import_settings),
@@ -281,6 +286,7 @@ class SettingsActivity : AppCompatActivity() {
         val icons = listOf(
             findViewById<ImageView>(R.id.iv_ai_icon),
             findViewById<ImageView>(R.id.iv_storage_icon),
+            findViewById<ImageView>(R.id.iv_power_icon),
             findViewById<ImageView>(R.id.iv_usb_icon),
             findViewById<ImageView>(R.id.iv_library_icon),
             findViewById<ImageView>(R.id.iv_import_icon),
@@ -296,6 +302,7 @@ class SettingsActivity : AppCompatActivity() {
         val titles = listOf(
             findViewById<TextView>(R.id.tv_ai_title),
             findViewById<TextView>(R.id.tv_storage_title),
+            findViewById<TextView>(R.id.tv_power_title),
             findViewById<TextView>(R.id.tv_usb_title),
             findViewById<TextView>(R.id.tv_library_title),
             findViewById<TextView>(R.id.tv_import_title),

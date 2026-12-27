@@ -163,6 +163,39 @@ class ZimArticleIndexerTest {
         file.delete()
     }
 
+    @Test
+    fun powerPauseStopsBetweenArticlesAndResumesFromTheCheckpoint() {
+        val file = tempZim()
+        val source = fake(ARCHIVE_A, listOf("A/a", "A/b", "A/c", "A/d"))
+        val passages = MemoryPassages()
+        val checkpoints = MemoryCheckpoints()
+        var checks = 0
+        val first = ZimArticleIndexer.indexBatch(
+            source = source,
+            file = file,
+            relativePath = "03_ZIM_ARCHIVES/09_Other_Interests/sample.zim",
+            passages = passages,
+            checkpoints = checkpoints,
+            articleLimit = 4,
+            requiredEmbeddingVersion = 0,
+            nowMillis = 1_700_000_000_000,
+            contentHash = { "abc" },
+            shouldContinue = { checks += 1; checks <= 2 },
+        )
+        assertEquals(IndexJob.CONTINUE, first.job)
+        assertEquals(2, first.articlesProcessed)
+        assertEquals("A/b", checkpoints.row!!.lastArticlePath)
+        assertEquals(ZimArticlePlan.Phase.INDEXING, checkpoints.row!!.phase)
+        assertEquals(2, passages.rows.size)
+
+        val second = index(source, file, passages, checkpoints, limit = 4) { "abc" }
+        assertEquals(IndexJob.NONE, second.job)
+        assertEquals(4, second.articlesProcessed)
+        assertEquals(ZimArticlePlan.Phase.COMPLETE, second.phase)
+        assertEquals(4, passages.rows.size)
+        file.delete()
+    }
+
     private fun index(
         source: FakeArchive,
         file: File,

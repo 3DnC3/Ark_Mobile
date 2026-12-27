@@ -27,6 +27,7 @@ internal object PassageEmbeddingIndexer {
         scope: String,
         limit: Int,
         nowMillis: Long,
+        shouldContinue: () -> Boolean = { true },
     ): EmbeddingBatch {
         if (limit <= 0) return EmbeddingBatch(IndexJob.PAUSED, 0, 0, catalog.unfinished(scope))
         if (!embedder.isInstalled()) {
@@ -35,7 +36,15 @@ internal object PassageEmbeddingIndexer {
         val waiting = catalog.next(scope, limit)
         var embedded = 0
         var failed = 0
+        var paused = false
         for (passage in waiting) {
+            // Power or thermal pressure can change during a long batch. Stop
+            // between passages; stored vectors stay, so the next batch
+            // continues with the passages that are still missing.
+            if (!shouldContinue()) {
+                paused = true
+                break
+            }
             val vector = PassageEmbeddingPlan.accept(embedder.embedPassage(passage.text))
             if (vector == null) {
                 failed += 1
@@ -59,6 +68,7 @@ internal object PassageEmbeddingIndexer {
         }
         val remaining = catalog.unfinished(scope)
         val job = when {
+            paused -> IndexJob.PAUSED
             remaining == 0 -> IndexJob.NONE
             embedded > 0 -> IndexJob.CONTINUE
             else -> IndexJob.KEYWORD
@@ -76,7 +86,13 @@ internal object PassageEmbeddingIndexer {
         libraryDir: File,
         relativePath: String,
         charging: Boolean,
+        passageLimit: Int = PassageEmbeddingPlan.batchLimit(charging),
     ): IndexJob {
+        if (!com.example.arkmobile.ai.resource.PowerResourceManager
+                .decision(context.applicationContext).backgroundIndexingAllowed
+        ) {
+            return IndexJob.PAUSED
+        }
         val catalog = SqliteEmbeddingCatalog(context.applicationContext, libraryDir)
         val embedder = OnnxPassageEmbedder(context.applicationContext)
         try {
@@ -94,9 +110,12 @@ internal object PassageEmbeddingIndexer {
                 catalog,
                 embedder,
                 scope,
-                PassageEmbeddingPlan.batchLimit(charging),
+                passageLimit,
                 System.currentTimeMillis(),
-            )
+            ) {
+                com.example.arkmobile.ai.resource.PowerResourceManager
+                    .decision(context.applicationContext).backgroundIndexingAllowed
+            }
             if (batch.job == IndexJob.NONE) {
                 val now = System.currentTimeMillis()
                 if (zim) {

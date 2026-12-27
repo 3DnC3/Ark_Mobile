@@ -8,6 +8,7 @@ import com.example.arkmobile.ai.LiteRtModelRegistry
 import com.example.arkmobile.ai.VisionCompanion
 import com.example.arkmobile.ai.resource.AIResourceManager
 import com.example.arkmobile.ai.resource.DeviceCapabilityDetector
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.identify.IdentifyResult
 import com.example.arkmobile.identify.IdentifyUseCase
 import com.google.ai.edge.litertlm.Backend
@@ -1081,6 +1082,7 @@ class LocalAiManager(context: Context) {
         terminalSeen = false
         cancelRequested = false
         phase = Phase.Generating
+        PowerResourceManager.setAiGenerating(true)
         publish()
         return activeGeneration
     }
@@ -1103,6 +1105,7 @@ class LocalAiManager(context: Context) {
     private fun finishGeneration(generationId: Int, cancelled: Boolean) {
         if (generationId != activeGeneration || terminalSeen) return
         terminalSeen = true
+        PowerResourceManager.setAiGenerating(false)
         val poisoned = cancelled || cancelRequested
         cancelRequested = false
         if (unloadRequested || disposed.get()) {

@@ -94,6 +94,13 @@ internal object IndexSchedule {
         else -> BATTERY_BATCH
     }
 
+    /** Profile-aware limit driven by the shared Power Options decision. */
+    fun batchLimit(decision: com.example.arkmobile.ai.resource.PowerDecision, storageLow: Boolean): Int =
+        when {
+            storageLow || !decision.backgroundIndexingAllowed -> 0
+            else -> decision.batchLimits.documents
+        }
+
     /** True when free space is already under the download reserve. Unknown sizes do not pause. */
     fun storageLow(availableBytes: Long, totalBytes: Long): Boolean {
         if (totalBytes <= 0L || availableBytes < 0L) return false

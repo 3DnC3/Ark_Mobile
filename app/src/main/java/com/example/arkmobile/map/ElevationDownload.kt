@@ -210,6 +210,14 @@ class ElevationDownloadService : Service() {
 
     private fun runDownloads() {
         val directory = ElevationFiles.directory(this)
+        val precheck = com.example.arkmobile.storage.DownloadPrecheck.checkDownloadAllowed(
+            context = this,
+            requiredBytes = 10_000_000L,
+            targetDir = directory,
+        )
+        if (!precheck.allowed) {
+            error(precheck.failureReason ?: "Elevation download blocked by preferences.")
+        }
         val plan = File(directory, "pending-plan.txt")
         val jobs = plan.readLines().mapNotNull { line ->
             val parts = line.split('\t')

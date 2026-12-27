@@ -3,12 +3,10 @@ package com.example.arkmobile.library
 import android.content.Context
 import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.LibraryStorageManager
-import com.example.arkmobile.ai.resource.AIResourceManager
-import com.example.arkmobile.ai.resource.ResourcePolicy
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.library.work.LibraryIndexWorker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -21,8 +19,6 @@ import java.io.File
  * start after the article walk is complete. The chat model is not loaded.
  */
 internal object IndexCoordinator {
-
-    private val backgroundSlots = Semaphore(1)
 
     /**
      * Indexes a download that has already been verified and moved into place.
@@ -59,13 +55,13 @@ internal object IndexCoordinator {
             val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }.getOrNull()
             if (relative != null) {
                 try {
-                    val outcome = withBackgroundSlot {
+                    val outcome = withBackgroundSlot(context) {
                         ZimArticleIndexer.openAndIndex(
                             context,
                             libraryDir,
                             file,
                             relative,
-                            ZimArticlePlan.CHARGING_ARTICLES,
+                            PowerResourceManager.decision(context).foregroundBatchLimits.zimArticles,
                         )
                     }
                     // The first article batch is searchable now. Later batches
@@ -181,12 +177,13 @@ internal object IndexCoordinator {
         val libraryDir = LibraryStorageManager(appContext).libraryDir
         val file = runCatching { LibraryFileAccess.resolve(libraryDir, relativePath) }.getOrNull()
             ?: return IndexJob.NONE
-        val resources = AIResourceManager.snapshot(appContext)
+        val powerDecision = PowerResourceManager.decision(appContext)
+        val resources = PowerResourceManager.snapshot(appContext)
         val storageLow = IndexSchedule.storageLow(
             resources.storageAvailableBytes,
             resources.storageTotalBytes,
         )
-        val memoryBlocked = !ResourcePolicy.indexingAllowed(ResourcePolicy.decide(resources))
+        val memoryBlocked = !powerDecision.backgroundIndexingAllowed
         val snapshot = snapshotAt(appContext, libraryDir, relativePath, file)
         val decision = IndexSchedule.plan(
             IndexRequest(
@@ -203,14 +200,23 @@ internal object IndexCoordinator {
         )
         if (decision == IndexJob.DEFER_ARCHIVE) {
             if (storageLow || memoryBlocked) return IndexJob.PAUSED
-            return withBackgroundSlot {
+            return withBackgroundSlot(appContext) {
+                val live = PowerResourceManager.decision(appContext)
+                if (!live.backgroundIndexingAllowed) return@withBackgroundSlot IndexJob.PAUSED
+                val liveLimits = live.batchLimits
                 val articles = ZimArticleIndexer.openAndIndex(
                     appContext,
                     libraryDir,
                     file,
                     relativePath,
-                    ZimArticlePlan.articleLimit(resources.charging),
+                    liveLimits.zimArticles,
+                    shouldContinue = {
+                        PowerResourceManager.decision(appContext).backgroundIndexingAllowed
+                    },
                 )
+                if (!PowerResourceManager.decision(appContext).backgroundIndexingAllowed) {
+                    return@withBackgroundSlot IndexJob.PAUSED
+                }
                 if (articles != IndexJob.NONE) {
                     articles
                 } else {
@@ -219,25 +225,41 @@ internal object IndexCoordinator {
                         libraryDir,
                         relativePath,
                         resources.charging,
+                        liveLimits.embeddingPassages,
                     )
                 }
             }
         }
         if (decision == IndexJob.EMBEDDING_RECORD) {
-            return withBackgroundSlot {
+            if (storageLow || memoryBlocked) return IndexJob.PAUSED
+            return withBackgroundSlot(appContext) {
+                val live = PowerResourceManager.decision(appContext)
+                if (!live.backgroundIndexingAllowed) return@withBackgroundSlot IndexJob.PAUSED
                 PassageEmbeddingIndexer.embedLibrarySource(
                     appContext,
                     libraryDir,
                     relativePath,
                     resources.charging,
+                    live.batchLimits.embeddingPassages,
                 )
             }
         }
         if (decision != IndexJob.KEYWORD) return decision
-        val indexed = withBackgroundSlot {
+        if (!PowerResourceManager.decision(appContext).backgroundIndexingAllowed) {
+            return IndexJob.PAUSED
+        }
+        val indexed = withBackgroundSlot(appContext) {
+            if (!PowerResourceManager.decision(appContext).backgroundIndexingAllowed) {
+                return@withBackgroundSlot false
+            }
             indexKeyword(appContext, libraryDir, file)
         }
-        if (!indexed) return IndexJob.KEYWORD
+        if (!indexed) {
+            if (!PowerResourceManager.decision(appContext).backgroundIndexingAllowed) {
+                return IndexJob.PAUSED
+            }
+            return IndexJob.KEYWORD
+        }
         val followUp = IndexSchedule.plan(
             IndexRequest(
                 extension = file.extension,
@@ -262,12 +284,15 @@ internal object IndexCoordinator {
         limit: Int,
     ) {
         if (limit <= 0) return
+        if (!PowerResourceManager.decision(context.applicationContext).backgroundIndexingAllowed) return
         val files = present.toMap()
         var queued = 0
         DocumentIndexRepository(context.applicationContext, libraryDir).use { repository ->
             PassageIndexRepository(context.applicationContext, libraryDir).use { passages ->
                 for (row in repository.listDocuments()) {
-                    if (queued >= limit) break
+                    val live = PowerResourceManager.decision(context.applicationContext)
+                    if (!live.backgroundIndexingAllowed) break
+                    if (queued >= minOf(limit, live.batchLimits.documents)) break
                     val file = files[row.relativePath] ?: continue
                     val decision = IndexSchedule.plan(
                         IndexRequest(
@@ -290,14 +315,8 @@ internal object IndexCoordinator {
         }
     }
 
-    suspend fun <T> withBackgroundSlot(block: suspend () -> T): T {
-        backgroundSlots.acquire()
-        try {
-            return block()
-        } finally {
-            backgroundSlots.release()
-        }
-    }
+    suspend fun <T> withBackgroundSlot(context: Context, block: suspend () -> T): T =
+        PowerResourceManager.withBackgroundSlot(context.applicationContext, block)
 
     private suspend fun indexKeyword(context: Context, libraryDir: File, file: File): Boolean {
         val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }.getOrNull()

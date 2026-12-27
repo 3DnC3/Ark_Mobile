@@ -34,6 +34,35 @@ class PassageEmbeddingTest {
     }
 
     @Test
+    fun powerPauseStopsBetweenPassagesAndKeepsAlreadyStoredVectors() {
+        val catalog = MemoryCatalog(
+            passage(1, "documents/water.txt", "Boil water before drinking."),
+            passage(2, "documents/water.txt", "Store the cooled water in a clean jar."),
+            passage(3, "documents/water.txt", "Label the jar with the date."),
+        )
+        val embedder = TokenEmbedder()
+        var checks = 0
+        val paused = PassageEmbeddingIndexer.embedBatch(
+            catalog,
+            embedder,
+            "documents/water.txt",
+            8,
+            10,
+            shouldContinue = { checks += 1; checks <= 1 },
+        )
+        assertEquals(IndexJob.PAUSED, paused.job)
+        assertEquals(1, paused.embedded)
+        assertEquals(2, paused.remaining)
+        assertEquals(1, catalog.vectors.size)
+
+        val resumed = PassageEmbeddingIndexer.embedBatch(catalog, embedder, "documents/water.txt", 8, 20)
+        assertEquals(IndexJob.NONE, resumed.job)
+        assertEquals(2, resumed.embedded)
+        assertEquals(0, resumed.remaining)
+        assertEquals(3, catalog.vectors.size)
+    }
+
+    @Test
     fun failedPassageRetriesAndThenStopsBlockingTheSource() {
         val catalog = MemoryCatalog(passage(7, "documents/note.txt", "A short note."))
         val embedder = TokenEmbedder(failUntilCall = 3)

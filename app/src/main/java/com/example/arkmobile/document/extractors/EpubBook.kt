@@ -171,7 +171,9 @@ object EpubBookParser {
         if (file.length() > MAX_ENTRY_BYTES) {
             throw IOException("EPUB file is too large to read safely: ${file.name}")
         }
-        return file.readBytes()
+        // Stream through the same running cap so a file growing between the
+        // size check and the read cannot force one oversized allocation.
+        return file.inputStream().use { input -> readBounded(input, file.length()) }
     }
 
     private fun opfPathFromContainer(bytes: ByteArray): String? {

@@ -104,6 +104,15 @@ class LibraryDownloadService : Service() {
             finishFailure("The download address is not a secure link.", deletePartial = null)
             return
         }
+        val precheck = com.example.arkmobile.storage.DownloadPrecheck.checkDownloadAllowed(
+            context = this,
+            requiredBytes = spec.expectedBytes,
+            targetDir = storage.libraryDir,
+        )
+        if (!precheck.allowed) {
+            finishFailure(precheck.failureReason ?: "Download blocked by download preferences.", deletePartial = null)
+            return
+        }
         val isTierDownload = spec.queueTier.isNotBlank() || spec.replacePrefix.isNotBlank() ||
             spec.checkedDownload
         if (isTierDownload) {

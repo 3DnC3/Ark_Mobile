@@ -6,6 +6,7 @@ import android.net.Uri
 import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.SettingsManager
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.library.DocumentIndexRepository
 import com.example.arkmobile.library.DocumentIndexer
 import com.example.arkmobile.library.IndexCoordinator
@@ -36,7 +37,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 
@@ -67,7 +70,7 @@ class FileImportManager(
         val updates = Channel<ImportJob>(Channel.UNLIMITED)
         var repository: DocumentIndexRepository? = null
         var collector: kotlinx.coroutines.Job? = null
-        val imported = ArrayList<File>()
+        val imported = Collections.synchronizedList(ArrayList<File>())
         try {
             val batchRepository = DocumentIndexRepository(appContext, libraryRoot)
             repository = batchRepository
@@ -76,13 +79,38 @@ class FileImportManager(
             collector = launch(Dispatchers.Main.immediate) {
                 for (job in updates) onUpdate(job)
             }
-            for ((index, uri) in uris.withIndex()) {
-                ensureActive()
-                val job = importOne(index, uri, batchRepository) { updates.trySend(it) }
+            val decision = PowerResourceManager.decision(appContext)
+            val concurrency = decision.importConcurrency
+                .coerceIn(1, uris.size.coerceAtLeast(1))
+            fun record(job: ImportJob) {
                 if (job.status == ImportStatus.SUCCESS && !job.outputPath.isNullOrBlank()) {
                     imported += File(job.outputPath)
                 }
                 updates.trySend(job)
+            }
+            if (concurrency <= 1) {
+                for ((index, uri) in uris.withIndex()) {
+                    ensureActive()
+                    val job = importOne(index, uri, batchRepository) { updates.trySend(it) }
+                    record(job)
+                }
+            } else {
+                val next = AtomicInteger(0)
+                coroutineScope {
+                    repeat(concurrency) {
+                        launch {
+                            while (true) {
+                                ensureActive()
+                                val index = next.getAndIncrement()
+                                if (index >= uris.size) break
+                                val job = PowerResourceManager.withImportSlot(appContext) {
+                                    importOne(index, uris[index], batchRepository) { updates.trySend(it) }
+                                }
+                                record(job)
+                            }
+                        }
+                    }
+                }
             }
         } finally {
             updates.close()
@@ -252,10 +280,12 @@ class FileImportManager(
             }
             extractionStarted = true
 
-            val extracted = documents.extractDocument(
-                Uri.fromFile(dest),
-                requireNotNull(temporarySidecar),
-            )
+            val extracted = PowerResourceManager.withExtractionSlot(appContext) {
+                documents.extractDocument(
+                    Uri.fromFile(dest),
+                    requireNotNull(temporarySidecar),
+                )
+            }
             val content = extracted.getOrElse { error ->
                 val message = error.message ?: "Could not extract text from $safeName."
                 failureMessage = message

@@ -3,6 +3,8 @@ package com.example.arkmobile
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.example.arkmobile.ai.resource.PowerProfile
+import com.example.arkmobile.ai.resource.PowerSettings
 import com.example.arkmobile.library.LibraryFileQuery
 import com.example.arkmobile.library.LibraryPaths
 import com.example.arkmobile.storage.StorageBrowser
@@ -183,6 +185,156 @@ class SettingsManager(context: Context) {
             putString(KEY_LIBRARY_VOLUME, value.ifBlank { LibraryVolume.PRIMARY_ID })
         }
 
+    // Download & Storage Preferences
+    var downloadWifiOnly: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, true)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_WIFI_ONLY, value) }
+
+    var downloadOnlyWhileCharging: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_CHARGING_ONLY, false)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_CHARGING_ONLY, value) }
+
+    var downloadNotifyFinished: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_NOTIFY_FINISHED, true)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_NOTIFY_FINISHED, value) }
+
+    var downloadNotifyFailed: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_NOTIFY_FAILED, true)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_NOTIFY_FAILED, value) }
+
+    var downloadAutoResume: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_AUTO_RESUME, true)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_AUTO_RESUME, value) }
+
+    var downloadAutoRetry: Boolean
+        get() = prefs.getBoolean(KEY_DOWNLOAD_AUTO_RETRY, true)
+        set(value) = prefs.edit { putBoolean(KEY_DOWNLOAD_AUTO_RETRY, value) }
+
+    var maxSimultaneousDownloads: Int
+        get() = prefs.getInt(KEY_MAX_SIMULTANEOUS_DOWNLOADS, 2).coerceIn(1, 3)
+        set(value) = prefs.edit { putInt(KEY_MAX_SIMULTANEOUS_DOWNLOADS, value.coerceIn(1, 3)) }
+
+    var minFreeStorageMb: Long
+        get() = prefs.getLong(KEY_MIN_FREE_STORAGE_MB, 1000L).coerceAtLeast(100L)
+        set(value) = prefs.edit { putLong(KEY_MIN_FREE_STORAGE_MB, value.coerceAtLeast(100L)) }
+
+    // Expanded Library Preferences
+    var libraryViewMode: LibraryViewMode
+        get() {
+            val name = prefs.getString(KEY_LIBRARY_VIEW_MODE, LibraryViewMode.LIST.name)
+            return runCatching { LibraryViewMode.valueOf(name.orEmpty()) }.getOrDefault(LibraryViewMode.LIST)
+        }
+        set(value) = prefs.edit { putString(KEY_LIBRARY_VIEW_MODE, value.name) }
+
+    var libraryShowFileSize: Boolean
+        get() = prefs.getBoolean(KEY_LIBRARY_SHOW_FILE_SIZE, true)
+        set(value) = prefs.edit { putBoolean(KEY_LIBRARY_SHOW_FILE_SIZE, value) }
+
+    var libraryShowFileType: Boolean
+        get() = prefs.getBoolean(KEY_LIBRARY_SHOW_FILE_TYPE, true)
+        set(value) = prefs.edit { putBoolean(KEY_LIBRARY_SHOW_FILE_TYPE, value) }
+
+    var libraryAutoCategoryAssignment: Boolean
+        get() = prefs.getBoolean(KEY_LIBRARY_AUTO_CATEGORY, true)
+        set(value) = prefs.edit { putBoolean(KEY_LIBRARY_AUTO_CATEGORY, value) }
+
+    var librarySearchResultLimit: Int
+        get() = prefs.getInt(KEY_LIBRARY_SEARCH_LIMIT, 50).coerceIn(10, 100)
+        set(value) = prefs.edit { putInt(KEY_LIBRARY_SEARCH_LIMIT, value.coerceIn(10, 100)) }
+
+    var disabledAiCategories: Set<String>
+        get() = prefs.getStringSet(KEY_DISABLED_AI_CATEGORIES, emptySet()) ?: emptySet()
+        set(value) = prefs.edit { putStringSet(KEY_DISABLED_AI_CATEGORIES, value) }
+
+    var customCategories: Set<String>
+        get() = prefs.getStringSet(KEY_CUSTOM_CATEGORIES, emptySet()) ?: emptySet()
+        set(value) = prefs.edit { putStringSet(KEY_CUSTOM_CATEGORIES, value) }
+
+    // Expanded Import Preferences
+    var importIncludeSubfolders: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_INCLUDE_SUBFOLDERS, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_INCLUDE_SUBFOLDERS, value) }
+
+    var importDuplicateAction: ImportDuplicateAction
+        get() {
+            val name = prefs.getString(KEY_IMPORT_DUPLICATE_ACTION, ImportDuplicateAction.SKIP.name)
+            return runCatching { ImportDuplicateAction.valueOf(name.orEmpty()) }.getOrDefault(ImportDuplicateAction.SKIP)
+        }
+        set(value) = prefs.edit { putString(KEY_IMPORT_DUPLICATE_ACTION, value.name) }
+
+    var importWarnLargeFiles: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_WARN_LARGE_FILES, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_WARN_LARGE_FILES, value) }
+
+    var importAutoDetectFormat: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_AUTO_DETECT_FORMAT, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_AUTO_DETECT_FORMAT, value) }
+
+    var importExtractSearchableText: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_EXTRACT_SEARCHABLE_TEXT, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_EXTRACT_SEARCHABLE_TEXT, value) }
+
+    var importOcrMode: ImportOcrMode
+        get() {
+            val name = prefs.getString(KEY_IMPORT_OCR_MODE, ImportOcrMode.AUTO.name)
+            return runCatching { ImportOcrMode.valueOf(name.orEmpty()) }.getOrDefault(ImportOcrMode.AUTO)
+        }
+        set(value) = prefs.edit { putString(KEY_IMPORT_OCR_MODE, value.name) }
+
+    var importPdfToEpubConversion: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_PDF_TO_EPUB, false)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_PDF_TO_EPUB, value) }
+
+    var importAutoIndexMode: ImportAutoIndexMode
+        get() {
+            val name = prefs.getString(KEY_IMPORT_AUTO_INDEX_MODE, ImportAutoIndexMode.AUTO_INDEX_IMMEDIATELY.name)
+            return runCatching { ImportAutoIndexMode.valueOf(name.orEmpty()) }.getOrDefault(ImportAutoIndexMode.AUTO_INDEX_IMMEDIATELY)
+        }
+        set(value) = prefs.edit { putString(KEY_IMPORT_AUTO_INDEX_MODE, value.name) }
+
+    var importReindexOnContentChange: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_REINDEX_ON_CHANGE, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_REINDEX_ON_CHANGE, value) }
+
+    var importNotifyComplete: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_NOTIFY_COMPLETE, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_NOTIFY_COMPLETE, value) }
+
+    var importNotifyFail: Boolean
+        get() = prefs.getBoolean(KEY_IMPORT_NOTIFY_FAIL, true)
+        set(value) = prefs.edit { putBoolean(KEY_IMPORT_NOTIFY_FAIL, value) }
+
+    /** All Power Options in one read/write so the UI and policy stay atomic. */
+    fun powerSettings(): PowerSettings {
+        val storedProfile = prefs.getString(KEY_POWER_PROFILE, null)
+        val profile = runCatching { PowerProfile.valueOf(storedProfile.orEmpty()) }
+            .getOrDefault(PowerProfile.BALANCED)
+        return PowerSettings(
+            profile = profile,
+            preferIntensiveWhileCharging = prefs.getBoolean(KEY_POWER_PREFER_CHARGING, true),
+            reduceBelowThreshold = prefs.getBoolean(KEY_POWER_REDUCE_THRESHOLD, true),
+            batteryThresholdPercent = prefs.getInt(
+                KEY_POWER_THRESHOLD_PERCENT,
+                PowerSettings.DEFAULT_THRESHOLD,
+            ),
+            restrictBackgroundWhenNotCharging = prefs.getBoolean(
+                KEY_POWER_RESTRICT_NOT_CHARGING,
+                false,
+            ),
+        ).normalized()
+    }
+
+    fun savePowerSettings(value: PowerSettings) {
+        val choices = value.normalized()
+        prefs.edit {
+            putString(KEY_POWER_PROFILE, choices.profile.name)
+            putBoolean(KEY_POWER_PREFER_CHARGING, choices.preferIntensiveWhileCharging)
+            putBoolean(KEY_POWER_REDUCE_THRESHOLD, choices.reduceBelowThreshold)
+            putInt(KEY_POWER_THRESHOLD_PERCENT, choices.batteryThresholdPercent)
+            putBoolean(KEY_POWER_RESTRICT_NOT_CHARGING, choices.restrictBackgroundWhenNotCharging)
+        }
+    }
+
     fun windowBrightness(redFilterActive: Boolean): Float {
         return if (redFilterActive) redFilterBrightness else screenBrightness
     }
@@ -212,5 +364,45 @@ class SettingsManager(context: Context) {
         private const val KEY_VISION_OFFER_PENDING = "key_vision_offer_pending"
         private const val KEY_IDENTIFY_TOOL_OPENED = "key_identify_tool_opened"
         private const val KEY_LIBRARY_VOLUME = "key_library_volume"
+
+        private const val KEY_DOWNLOAD_WIFI_ONLY = "key_download_wifi_only"
+        private const val KEY_DOWNLOAD_CHARGING_ONLY = "key_download_charging_only"
+        private const val KEY_DOWNLOAD_NOTIFY_FINISHED = "key_download_notify_finished"
+        private const val KEY_DOWNLOAD_NOTIFY_FAILED = "key_download_notify_failed"
+        private const val KEY_DOWNLOAD_AUTO_RESUME = "key_download_auto_resume"
+        private const val KEY_DOWNLOAD_AUTO_RETRY = "key_download_auto_retry"
+        private const val KEY_MAX_SIMULTANEOUS_DOWNLOADS = "key_max_simultaneous_downloads"
+        private const val KEY_MIN_FREE_STORAGE_MB = "key_min_free_storage_mb"
+
+        private const val KEY_LIBRARY_VIEW_MODE = "key_library_view_mode"
+        private const val KEY_LIBRARY_SHOW_FILE_SIZE = "key_library_show_file_size"
+        private const val KEY_LIBRARY_SHOW_FILE_TYPE = "key_library_show_file_type"
+        private const val KEY_LIBRARY_AUTO_CATEGORY = "key_library_auto_category"
+        private const val KEY_LIBRARY_SEARCH_LIMIT = "key_library_search_limit"
+        private const val KEY_DISABLED_AI_CATEGORIES = "key_disabled_ai_categories"
+        private const val KEY_CUSTOM_CATEGORIES = "key_custom_categories"
+
+        private const val KEY_IMPORT_INCLUDE_SUBFOLDERS = "key_import_include_subfolders"
+        private const val KEY_IMPORT_DUPLICATE_ACTION = "key_import_duplicate_action"
+        private const val KEY_IMPORT_WARN_LARGE_FILES = "key_import_warn_large_files"
+        private const val KEY_IMPORT_AUTO_DETECT_FORMAT = "key_import_auto_detect_format"
+        private const val KEY_IMPORT_EXTRACT_SEARCHABLE_TEXT = "key_import_extract_searchable_text"
+        private const val KEY_IMPORT_OCR_MODE = "key_import_ocr_mode"
+        private const val KEY_IMPORT_PDF_TO_EPUB = "key_import_pdf_to_epub"
+        private const val KEY_IMPORT_AUTO_INDEX_MODE = "key_import_auto_index_mode"
+        private const val KEY_IMPORT_REINDEX_ON_CHANGE = "key_import_reindex_on_change"
+        private const val KEY_IMPORT_NOTIFY_COMPLETE = "key_import_notify_complete"
+        private const val KEY_IMPORT_NOTIFY_FAIL = "key_import_notify_fail"
+
+        private const val KEY_POWER_PROFILE = "key_power_profile"
+        private const val KEY_POWER_PREFER_CHARGING = "key_power_prefer_charging"
+        private const val KEY_POWER_REDUCE_THRESHOLD = "key_power_reduce_threshold"
+        private const val KEY_POWER_THRESHOLD_PERCENT = "key_power_threshold_percent"
+        private const val KEY_POWER_RESTRICT_NOT_CHARGING = "key_power_restrict_not_charging"
     }
 }
+
+enum class LibraryViewMode { LIST, GRID }
+enum class ImportDuplicateAction { SKIP, ASK, UPDATE_IF_CHANGED }
+enum class ImportOcrMode { AUTO, ALWAYS, NEVER }
+enum class ImportAutoIndexMode { AUTO_INDEX_IMMEDIATELY, INDEX_LATER }

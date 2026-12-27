@@ -31,7 +31,14 @@ internal class DocumentIndexDatabase(
                 upgradeSchema(db, oldVersion, newVersion)
             override fun onDowngrade(db: SearchDb, oldVersion: Int, newVersion: Int) =
                 refuseDowngrade(oldVersion, newVersion)
-            override fun onOpen(db: SearchDb) = ensurePassageFts(db)
+            override fun onOpen(db: SearchDb) {
+                // Imports and background indexing can hold separate helper
+                // connections to this WAL-off database at the same time.
+                // A short busy wait lets the losing writer retry instead of
+                // failing a file import with "database is locked".
+                runCatching { db.execSQL("PRAGMA busy_timeout = 5000") }
+                ensurePassageFts(db)
+            }
         },
     )
 

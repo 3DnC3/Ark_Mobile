@@ -191,6 +191,17 @@ class ProtomapsDownloadService : Service() {
 
     private fun runDownload(pending: Pending) {
         val maps = LibraryStorageManager(this).mapsDir
+        val precheck = com.example.arkmobile.storage.DownloadPrecheck.checkDownloadAllowed(
+            context = this,
+            requiredBytes = 100_000_000L, // Estimated regional map size
+            targetDir = maps,
+        )
+        if (!precheck.allowed) {
+            val msg = precheck.failureReason ?: "Map download blocked by download preferences."
+            ProtomapsDownloads.failed(msg)
+            notifyDone(msg)
+            return
+        }
         val finalFile = File(maps, pending.fileName)
         val updating = pending.update && ProtomapsFiles.isInstalled(finalFile)
         val work = if (updating) File(maps, pending.fileName + ".new") else finalFile

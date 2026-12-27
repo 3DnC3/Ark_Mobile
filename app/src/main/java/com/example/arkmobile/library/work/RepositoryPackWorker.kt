@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.library.RepositoryPacks
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -24,7 +25,12 @@ class RepositoryPackWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = try {
-        if (RepositoryPacks.sync(applicationContext)) {
+        val decision = PowerResourceManager.decision(applicationContext)
+        if (!decision.backgroundIndexingAllowed) {
+            // A charger wait must not keep waking the radio. The next launch
+            // or a plug-in enqueues this job again.
+            if (decision.backgroundNeedsCharging) Result.success() else Result.retry()
+        } else if (RepositoryPacks.sync(applicationContext)) {
             Result.success()
         } else if (runAttemptCount < MAX_RETRIES) {
             Result.retry()

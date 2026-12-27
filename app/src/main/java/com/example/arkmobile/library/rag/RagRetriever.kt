@@ -763,7 +763,7 @@ object RagRetriever {
         limit: Int,
     ): List<LibraryPassage> {
         if (limit <= 0 || !embedder.isInstalled()) return emptyList()
-        val mode = ResourcePolicy.decide(AIResourceManager.snapshot(context))
+        val mode = AIResourceManager.mode(context)
         if (!ResourcePolicy.indexingAllowed(mode)) return emptyList()
         val vector = embedder.embedQuery(query.text) ?: return emptyList()
         return runCatching { index.semanticPassages(vector, limit) }.getOrDefault(emptyList())

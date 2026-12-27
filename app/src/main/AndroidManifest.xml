@@ -112,6 +112,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".PowerOptionsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".PrivacyRadiosActivity"
             android:exported="false" />
 
@@ -132,6 +136,14 @@
             android:name=".storage.StorageBrowserActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".storage.StorageSettingsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".storage.StorageCategoryDetailActivity"
+            android:exported="false" />
 
         <activity
             android:name=".AiChatActivity"

@@ -50,6 +50,7 @@ import com.example.arkmobile.ai.LiteRtChatCatalog
 import com.example.arkmobile.ai.LiteRtModelRegistry
 import com.example.arkmobile.ai.VisionCompanion
 import com.example.arkmobile.ai.resource.DeviceCapabilityDetector
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import androidx.lifecycle.Lifecycle
 import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.IdentifyCameraActivity
@@ -323,6 +324,9 @@ class AiChatActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Background indexing and heavy maintenance defer while the assistant
+        // is on screen. The model itself is never unloaded by Power Options.
+        PowerResourceManager.setForegroundAiActive(true)
         if (!identifyMode) {
             localAiManager.start()
             maybeShowPendingVisionOffer()
@@ -331,6 +335,7 @@ class AiChatActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        PowerResourceManager.setForegroundAiActive(false)
         // Rotation keeps the engine. Leaving AI Chat frees it unless the
         // user chose to keep the model loaded in AI & Model Settings.
         if (!identifyMode && !isChangingConfigurations && !chatSettings().keepAiModelLoaded) {
@@ -1962,6 +1967,7 @@ class AiChatActivity : AppCompatActivity() {
         suppressLibraryRevision = true
         librarySearch?.cancel()
         generating = false
+        PowerResourceManager.setForegroundAiActive(false)
         // onStop already unloads the chat engine when the user leaves AI Chat.
         // Downloads keep running. Cancel a reply that is still on this screen.
         localAiManager.cancelGeneration()

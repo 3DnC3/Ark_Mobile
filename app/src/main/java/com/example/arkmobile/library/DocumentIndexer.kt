@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.example.arkmobile.DocumentSidecarPaths
 import com.example.arkmobile.ai.resource.AIResourceManager
+import com.example.arkmobile.ai.resource.PowerResourceManager
 import com.example.arkmobile.document.DocumentExtractionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -144,8 +145,12 @@ object DocumentIndexer {
             val observedSize = file.length()
             val observedModified = file.lastModified()
             try {
-                val extracted = DocumentExtractionManager(context.applicationContext)
-                    .extractDocument(Uri.fromFile(file), tempSidecar)
+                val extracted = PowerResourceManager.withExtractionSlot(
+                    context.applicationContext,
+                ) {
+                    DocumentExtractionManager(context.applicationContext)
+                        .extractDocument(Uri.fromFile(file), tempSidecar)
+                }
                 extracted.exceptionOrNull()?.let { error ->
                     repository.markExtractionFailed(
                         document.documentId,
