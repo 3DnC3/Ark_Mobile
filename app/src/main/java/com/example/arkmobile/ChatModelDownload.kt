@@ -2,6 +2,11 @@ package com.example.arkmobile
 
 import android.content.Context
 import android.os.SystemClock
+import com.example.arkmobile.ai.LiteRtChatCatalog
+import com.example.arkmobile.ai.LiteRtModelRegistry
+import com.example.arkmobile.ai.LiteRtRegistryEntry
+import com.example.arkmobile.pack.FileDigest
+import com.example.arkmobile.storage.StorageCapacity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,9 +25,13 @@ import kotlin.coroutines.coroutineContext
 /**
  * Chat-model download owned by the process, not by AI Chat.
  * Leaving the screen does not cancel the transfer. A partial file is kept
- * so the next start resumes it.
+ * so the next start resumes it. One download runs at a time. A finished model
+ * is recorded only after its size matches the pinned file and, when a
+ * checksum is published, after SHA-256 matches.
  */
 object ChatModelDownload {
+
+    const val CHECKING_MESSAGE = "Checking the downloaded file…"
 
     data class Ui(
         val fileName: String = "",
@@ -42,28 +51,53 @@ object ChatModelDownload {
 
     fun isRunning(): Boolean = job?.isActive == true
 
-    fun start(context: Context, fileName: String, url: String, expectedBytes: Long) {
-        if (job?.isActive == true) return
+    /**
+     * Starts [model]'s download. Returns false when another model is already
+     * downloading or when the file cannot fit. A model that is already verified
+     * reports finished without opening a connection.
+     */
+    fun start(context: Context, model: LiteRtChatCatalog.Model): Boolean {
+        if (job?.isActive == true) return _ui.value.fileName == model.fileName
         val app = context.applicationContext
         val modelsDir = LibraryStorageManager(app).modelsDir
-        val targetFile = File(modelsDir, fileName)
-        val partialFile = File(modelsDir, "$fileName.partial")
-        _ui.value = Ui(fileName = fileName, running = true)
+        val targetFile = File(modelsDir, model.fileName)
+        val partialFile = File(modelsDir, "${model.fileName}.partial")
+        if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+            _ui.value = Ui(fileName = model.fileName, failed = true, message = "Could not create the model folder.")
+            return false
+        }
+        if (LiteRtModelRegistry.isVerified(modelsDir, model)) {
+            remember(modelsDir, model, targetFile.length(), checksum = "")
+            _ui.value = Ui(
+                fileName = model.fileName,
+                finished = true,
+                percent = 100,
+                writtenBytes = targetFile.length(),
+                totalBytes = model.exactBytes,
+            )
+            return true
+        }
+        val partialBytes = if (partialFile.isFile) partialFile.length() else 0L
+        val needed = StorageCapacity.requiredNow(model.exactBytes, partialBytes)
+        val capacity = StorageCapacity.forDirectory(modelsDir)
+        if (capacity != null && !capacity.canFit(needed)) {
+            _ui.value = Ui(
+                fileName = model.fileName,
+                failed = true,
+                message = "Not enough free storage for ${model.displayName}.",
+            )
+            return false
+        }
+        _ui.value = Ui(fileName = model.fileName, running = true, totalBytes = model.exactBytes)
         job = scope.launch {
             var connection: HttpURLConnection? = null
             try {
-                if (!modelsDir.exists()) modelsDir.mkdirs()
                 var already = if (partialFile.isFile) partialFile.length() else 0L
-                if (already > 0L && expectedBytes > 0L && already > expectedBytes) {
+                if (already > 0L && model.exactBytes > 0L && already > model.exactBytes) {
                     partialFile.delete()
                     already = 0L
                 }
-                if (targetFile.isFile && expectedBytes > 0L && targetFile.length() == expectedBytes) {
-                    _ui.value = Ui(fileName = fileName, finished = true, writtenBytes = targetFile.length(), totalBytes = expectedBytes, percent = 100)
-                    return@launch
-                }
-
-                var currentUrl = url
+                var currentUrl = model.downloadUrl
                 var responseCode: Int
                 var redirects = 0
                 while (true) {
@@ -90,11 +124,11 @@ object ChatModelDownload {
                     connection = conn
                     break
                 }
-
-                val rangeTotal = connection?.getHeaderField("Content-Range")
+                val activeConnection = connection
+                val rangeTotal = activeConnection.getHeaderField("Content-Range")
                     ?.substringAfter('/', "")?.trim()?.toLongOrNull()
                 val alreadyComplete = responseCode == 416 && already > 0L &&
-                    (already == expectedBytes || rangeTotal == already)
+                    (already == model.exactBytes || rangeTotal == already)
                 if (responseCode == 416 && !alreadyComplete) {
                     partialFile.delete()
                     error("Server returned HTTP 416 for the partial download; the partial file was removed.")
@@ -102,7 +136,7 @@ object ChatModelDownload {
                 if (!alreadyComplete && responseCode !in 200..299) {
                     error("Server returned HTTP $responseCode")
                 }
-                val active = connection ?: error("The download did not connect.")
+                val active = activeConnection
                 val append = responseCode == 206
                 if (append) {
                     val start = active.getHeaderField("Content-Range")
@@ -115,8 +149,12 @@ object ChatModelDownload {
                 val contentLength = active.contentLengthLong
                 val totalBytes = when {
                     append && contentLength > 0L -> already + contentLength
+                    rangeTotal != null && rangeTotal > 0L -> rangeTotal
                     contentLength > 0L -> contentLength
-                    else -> expectedBytes
+                    else -> model.exactBytes
+                }
+                if (model.exactBytes > 0L && totalBytes > 0L && totalBytes != model.exactBytes) {
+                    error("The server file is $totalBytes bytes, not the pinned ${model.exactBytes}.")
                 }
                 var bytesWritten = if (alreadyComplete || append) already else 0L
                 if (!alreadyComplete) {
@@ -133,18 +171,7 @@ object ChatModelDownload {
                                 val now = SystemClock.elapsedRealtime()
                                 if (now - lastUpdate > 150) {
                                     lastUpdate = now
-                                    val percent = if (totalBytes > 0L) {
-                                        ((bytesWritten * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                    } else {
-                                        0
-                                    }
-                                    _ui.value = Ui(
-                                        fileName = fileName,
-                                        running = true,
-                                        percent = percent,
-                                        writtenBytes = bytesWritten,
-                                        totalBytes = totalBytes,
-                                    )
+                                    publishProgress(model.fileName, bytesWritten, totalBytes)
                                 }
                             }
                             output.flush()
@@ -155,26 +182,69 @@ object ChatModelDownload {
                 if (totalBytes > 0L && bytesWritten != totalBytes) {
                     error("Incomplete download ($bytesWritten / $totalBytes bytes)")
                 }
-                if (targetFile.exists() && !targetFile.delete()) error("Could not replace existing model file")
-                if (!partialFile.renameTo(targetFile)) error("Could not save downloaded model file")
+                if (model.exactBytes > 0L && partialFile.length() != model.exactBytes) {
+                    error("Downloaded file is ${partialFile.length()} bytes, not ${model.exactBytes}.")
+                }
                 _ui.value = Ui(
-                    fileName = fileName,
+                    fileName = model.fileName,
+                    running = true,
+                    percent = 100,
+                    writtenBytes = partialFile.length(),
+                    totalBytes = model.exactBytes,
+                    message = CHECKING_MESSAGE,
+                )
+                var checksum = ""
+                if (model.sha256.isNotBlank()) {
+                    checksum = FileDigest.sha256(partialFile)
+                    if (!checksum.equals(model.sha256, ignoreCase = true)) {
+                        partialFile.delete()
+                        error("The download did not match the published checksum.")
+                    }
+                }
+                if (targetFile.exists() && !targetFile.delete()) error("Could not replace the existing model file")
+                if (!partialFile.renameTo(targetFile)) error("Could not save the downloaded model file")
+                remember(modelsDir, model, targetFile.length(), checksum)
+                _ui.value = Ui(
+                    fileName = model.fileName,
                     finished = true,
                     percent = 100,
-                    writtenBytes = bytesWritten,
-                    totalBytes = totalBytes,
+                    writtenBytes = targetFile.length(),
+                    totalBytes = model.exactBytes,
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                _ui.value = Ui(fileName = fileName, failed = true, message = "cancelled")
+                _ui.value = Ui(fileName = model.fileName, failed = true, message = "cancelled")
                 throw cancelled
             } catch (error: Exception) {
-                if (partialFile.isFile && expectedBytes > 0L && partialFile.length() > expectedBytes) {
+                if (partialFile.isFile && model.exactBytes > 0L && partialFile.length() > model.exactBytes) {
                     partialFile.delete()
                 }
-                _ui.value = Ui(fileName = fileName, failed = true, message = error.message.orEmpty())
+                _ui.value = Ui(fileName = model.fileName, failed = true, message = error.message.orEmpty())
             } finally {
                 connection?.disconnect()
             }
         }
+        return true
+    }
+
+    private fun publishProgress(fileName: String, writtenBytes: Long, totalBytes: Long) {
+        val percent = if (totalBytes > 0L) {
+            ((writtenBytes * 100L) / totalBytes).toInt().coerceIn(0, 99)
+        } else {
+            0
+        }
+        _ui.value = Ui(
+            fileName = fileName,
+            running = true,
+            percent = percent,
+            writtenBytes = writtenBytes,
+            totalBytes = totalBytes,
+        )
+    }
+
+    private fun remember(modelsDir: File, model: LiteRtChatCatalog.Model, bytes: Long, checksum: String) {
+        val existing = LiteRtModelRegistry.read(modelsDir)[model.fileName]
+        if (existing != null && existing.bytes == bytes && existing.sha256.isNotBlank()) return
+        val sha = checksum.ifBlank { existing?.sha256.orEmpty() }
+        LiteRtModelRegistry.record(modelsDir, LiteRtRegistryEntry(model.fileName, bytes, sha))
     }
 }

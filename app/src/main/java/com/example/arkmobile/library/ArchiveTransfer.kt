@@ -8,7 +8,11 @@ import kotlin.coroutines.cancellation.CancellationException
 
 sealed class TransferResult {
     data class Success(val bytes: Long) : TransferResult()
-    data class Failure(val message: String, val resumable: Boolean) : TransferResult()
+    data class Failure(
+        val message: String,
+        val resumable: Boolean,
+        val certificateFailure: Boolean = false,
+    ) : TransferResult()
 }
 
 /**
@@ -23,6 +27,7 @@ object ArchiveTransfer {
         extension: String,
         onProgress: (written: Long, total: Long) -> Unit,
         skipFileTypeCheck: Boolean = false,
+        sourceName: String = "",
         cancelled: () -> Boolean,
     ): TransferResult {
         if (cancelled()) throw CancellationException("Download cancelled")
@@ -129,9 +134,13 @@ object ArchiveTransfer {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val report = DownloadErrors.explain(sourceLabel(sourceName, url), url, e)
+            val kept = partial.isFile && partial.length() > 0L
+            if (report.certificateFailure && !kept) partial.delete()
             return TransferResult.Failure(
-                e.message ?: "The download stopped because the network failed.",
-                resumable = partial.isFile && partial.length() > 0L,
+                message = report.message,
+                resumable = kept && !report.certificateFailure,
+                certificateFailure = report.certificateFailure,
             )
         } finally {
             connection.disconnect()
@@ -224,6 +233,14 @@ object ArchiveTransfer {
             ".txt", ".md", ".markdown", ".csv", ".json", ".xml", ".yaml", ".yml" -> null
             else -> "This app cannot store that file type."
         }
+    }
+
+    private fun sourceLabel(explicit: String, url: String): String {
+        val given = explicit.trim()
+        if (given.isNotEmpty()) return given
+        val file = runCatching { URL(url).path }.getOrDefault("").substringAfterLast('/').trim()
+        if (file.isNotEmpty()) return file
+        return DownloadErrors.hostOf(url)
     }
 
     private fun rangeStart(header: String?): Long? =

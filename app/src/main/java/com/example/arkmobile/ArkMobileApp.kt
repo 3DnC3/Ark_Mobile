@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import com.example.arkmobile.bible.BibleDatabaseWorker
 import com.example.arkmobile.diagnose.SurvivalDiagnosticsStore
 import com.example.arkmobile.library.work.LibraryMaintenanceWorker
+import com.example.arkmobile.library.work.RepositoryPackWorker
 import com.example.arkmobile.synthesize.LlamaPassageSynthesizer
 import dagger.hilt.android.HiltAndroidApp
 import org.meshtastic.sdk.storage.sqldelight.AndroidContextHolder
@@ -30,6 +31,7 @@ class ArkMobileApp : Application() {
             Thread({
                 runCatching { BibleDatabaseWorker.enqueue(this@ArkMobileApp) }
                 runCatching { LibraryMaintenanceWorker.enqueue(this@ArkMobileApp) }
+                runCatching { RepositoryPackWorker.enqueue(this@ArkMobileApp) }
             }, "ark-startup").start()
         }
     }

@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -317,7 +319,7 @@ class EpubReaderActivity : AppCompatActivity() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

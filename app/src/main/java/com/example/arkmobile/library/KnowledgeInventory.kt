@@ -36,9 +36,8 @@ internal object KnowledgeInventory {
      * real library sources whose article index is a later phase.
      */
     private val unsupportedExtensions = setOf(
-        "doc", "rtf", "pptx", "xlsx",
         "pmtiles", "gpkg", "osm", "pbf", "kmz", "geojson", "shp", "tif", "tiff",
-        "dem", "hgt",
+        "dem", "hgt", "gguf", "litertlm", "onnx", "tflite", "bin", "apk", "so",
     )
 
     /** Clock time a row is registered. File modification time is not the added date. */

@@ -256,10 +256,12 @@ object InternetArchive {
 
     fun searchPage(query: String, page: Int): LookupResult {
         val safePage = page.coerceAtLeast(1)
+        var lastUrl = "https://archive.org/"
         return try {
             val tiers = searchTiers(query)
             for ((index, tier) in tiers.withIndex()) {
-                val parsed = parseSearchPage(httpGet(tierUrl(tier, safePage)))
+                lastUrl = tierUrl(tier, safePage)
+                val parsed = parseSearchPage(httpGet(lastUrl))
                 val laterTierMightMatch = index < tiers.lastIndex && parsed.numFound == 0
                 if (laterTierMightMatch) continue
                 if (parsed.hits.isEmpty()) {
@@ -269,7 +271,12 @@ object InternetArchive {
             }
             LookupResult.Failed("No Internet Archive items matched that search.")
         } catch (e: Exception) {
-            LookupResult.Failed(e.message ?: "The Internet Archive search failed.")
+            val message = if (DownloadErrors.isTransport(e)) {
+                DownloadErrors.explain("Internet Archive", lastUrl, e).message
+            } else {
+                e.message ?: "The Internet Archive search failed."
+            }
+            LookupResult.Failed(message)
         }
     }
 

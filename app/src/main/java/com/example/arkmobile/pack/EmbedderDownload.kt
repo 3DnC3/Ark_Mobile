@@ -107,6 +107,7 @@ internal object EmbedderDownload {
             },
             cancelled = { false },
             skipFileTypeCheck = skipFileTypeCheck,
+            sourceName = spec.label,
         )
         return when (result) {
             is TransferResult.Success -> {
@@ -118,10 +119,13 @@ internal object EmbedderDownload {
                 }
             }
             is TransferResult.Failure -> {
-                if (result.resumable && partial.isFile && partial.length() > 0L) {
-                    "${result.message} Tap Download again to resume."
-                } else {
-                    result.message
+                val kept = partial.isFile && partial.length() > 0L
+                when {
+                    result.certificateFailure && kept ->
+                        "${result.message} The unfinished copy was kept and was not installed."
+                    !result.certificateFailure && result.resumable && kept ->
+                        "${result.message} Tap Download again to resume."
+                    else -> result.message
                 }
             }
         }

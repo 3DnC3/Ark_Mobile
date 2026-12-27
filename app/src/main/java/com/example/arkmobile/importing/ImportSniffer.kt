@@ -27,8 +27,8 @@ data class SniffResult(
 object ImportSniffer {
 
     const val SUPPORTED_SUMMARY =
-        "Supported documents: TXT, Markdown, PDF, DOCX, EPUB, HTML, CSV, JSON, XML, and YAML. " +
-            "Supported maps: MBTiles, GPX, KML. Supported archives: ZIM."
+        "Supported documents: TXT, Markdown, PDF, DOC, DOCX, RTF, ODT, EPUB, MOBI, HTML, CSV, JSON, XML, XLS, XLSX, ODS, PPT, and PPTX. " +
+            "Supported maps: MBTiles, GPX, KML. Supported archives: ZIM. ZIP files are unpacked into those documents."
 
     private val latin1: Charset = Charsets.ISO_8859_1
 
@@ -60,6 +60,32 @@ object ImportSniffer {
             "json" -> textDocument(FileType.JSON, "json", header)
             "xml" -> textDocument(FileType.XML, "xml", header)
             "yaml", "yml" -> textDocument(FileType.YAML, ext, header)
+            "rtf" -> if (text.trimStart().startsWith("{\\rtf", ignoreCase = true)) {
+                document(FileType.RTF, "rtf", "RTF")
+            } else {
+                corrupt("This file is named as RTF but does not start with {\\rtf.")
+            }
+            "doc" -> oleDocument(FileType.DOC, "doc", "DOC", kind)
+            "xls" -> oleDocument(FileType.XLS, "xls", "XLS", kind)
+            "ppt" -> oleDocument(FileType.PPT, "ppt", "PPT", kind)
+            "odt" -> zipDocument(FileType.ODT, "odt", "ODT", kind)
+            "ods" -> zipDocument(FileType.ODS, "ods", "ODS", kind)
+            "xlsx" -> zipDocument(FileType.XLSX, "xlsx", "XLSX", kind)
+            "pptx" -> zipDocument(FileType.PPTX, "pptx", "PPTX", kind)
+            "mobi" -> if (isMobi(header)) {
+                document(FileType.MOBI, "mobi", "MOBI")
+            } else {
+                corrupt("This file is named as MOBI but does not have a MOBI header.")
+            }
+            "zip" -> if (kind == HeaderKind.ZIP) {
+                SniffResult(
+                    disposition = ImportDisposition.ARCHIVE,
+                    extension = "zip",
+                    message = "ZIP",
+                )
+            } else {
+                corrupt("This file is named as a ZIP archive but is not a ZIP package.")
+            }
             "mbtiles" -> if (kind == HeaderKind.SQLITE) {
                 map(MapFileType.MBTILES, "mbtiles", "MBTiles")
             } else {
@@ -88,7 +114,7 @@ object ImportSniffer {
                 text.contains("<gpx", ignoreCase = true) -> map(MapFileType.GPX, "gpx", "GPX")
                 text.contains("<kml", ignoreCase = true) -> map(MapFileType.KML, "kml", "KML")
                 kind == HeaderKind.ZIP -> unsupported(
-                    "This ZIP archive is not a DOCX document. $SUPPORTED_SUMMARY",
+                    "This ZIP package is not a supported document. $SUPPORTED_SUMMARY",
                 )
                 else -> unsupported("Unsupported file. $SUPPORTED_SUMMARY")
             }
@@ -100,6 +126,21 @@ object ImportSniffer {
             return corrupt("This .$extension file contains binary data and cannot be read as text.")
         }
         return document(type, extension, type.displayName)
+    }
+
+    private fun oleDocument(type: FileType, extension: String, label: String, kind: HeaderKind): SniffResult {
+        if (kind == HeaderKind.OLE) return document(type, extension, label)
+        return corrupt("This file is named as $label but is not an OLE document.")
+    }
+
+    private fun zipDocument(type: FileType, extension: String, label: String, kind: HeaderKind): SniffResult {
+        if (kind == HeaderKind.ZIP) return document(type, extension, label)
+        return corrupt("This file is named as $label but is not a ZIP package.")
+    }
+
+    private fun isMobi(header: ByteArray): Boolean {
+        if (header.size < 68) return false
+        return String(header, 60, 8, latin1) == "BOOKMOBI"
     }
 
     private fun document(type: FileType, extension: String, label: String) = SniffResult(
@@ -182,6 +223,12 @@ object ImportSniffer {
         ) {
             return HeaderKind.ZIM
         }
+        if (header.size >= 8 &&
+            header[0] == 0xD0.toByte() && header[1] == 0xCF.toByte() &&
+            header[2] == 0x11.toByte() && header[3] == 0xE0.toByte()
+        ) {
+            return HeaderKind.OLE
+        }
         return HeaderKind.OTHER
     }
 
@@ -190,12 +237,12 @@ object ImportSniffer {
         ZIP,
         SQLITE,
         ZIM,
+        OLE,
         OTHER,
     }
 
     private val KNOWN_UNSUPPORTED = setOf(
-        "doc", "rtf", "pptx", "xlsx",
         "pmtiles", "gpkg", "osm", "pbf", "kmz", "geojson", "shp", "tif", "tiff",
-        "dem", "hgt",
+        "dem", "hgt", "gguf", "litertlm", "onnx", "tflite", "apk", "so",
     )
 }

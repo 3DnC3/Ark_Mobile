@@ -1,5 +1,7 @@
 package com.example.arkmobile.identify
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -103,7 +105,7 @@ class IdentifyCameraActivity : AppCompatActivity() {
                     )
                 } catch (throwable: Throwable) {
                     IdentifyLog.write(this, "camera bind failed ${throwable.javaClass.simpleName}: ${throwable.message}")
-                    Toast.makeText(this, getString(R.string.identify_no_camera), Toast.LENGTH_LONG).show()
+                    TopToast.makeText(this, getString(R.string.identify_no_camera), Toast.LENGTH_LONG).show()
                     finish()
                 }
             },
@@ -134,7 +136,7 @@ class IdentifyCameraActivity : AppCompatActivity() {
                         this@IdentifyCameraActivity,
                         "capture failed ${exception.imageCaptureError}: ${exception.message}",
                     )
-                    Toast.makeText(
+                    TopToast.makeText(
                         this@IdentifyCameraActivity,
                         getString(R.string.identify_no_camera),
                         Toast.LENGTH_LONG,

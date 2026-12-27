@@ -1,5 +1,6 @@
 package com.example.arkmobile.library
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,15 +9,18 @@ import java.io.File
 class LibraryFileVisibilityTest {
 
     @Test
-    fun legitimateUserImportedDbFilesRemainVisible() {
+    fun databaseFilesStayOnDiskAndStayOutOfTheLibraryList() {
         withLibrary { libraryDir ->
             val userDb1 = createFile(libraryDir, "documents/user_notes.db")
             val userDb2 = createFile(libraryDir, "custom_folder/my_database.db")
             val userDb3 = createFile(libraryDir, "books.db")
+            val sqlite = createFile(libraryDir, "documents/cache.sqlite")
 
-            assertTrue("User notes DB should be visible", LibraryFileVisibility.isUserContent(libraryDir, userDb1))
-            assertTrue("Custom folder DB should be visible", LibraryFileVisibility.isUserContent(libraryDir, userDb2))
-            assertTrue("Books DB should be visible", LibraryFileVisibility.isUserContent(libraryDir, userDb3))
+            listOf(userDb1, userDb2, userDb3, sqlite).forEach { file ->
+                assertTrue(file.isFile)
+                assertEquals("dummy content", file.readText())
+                assertFalse(LibraryFileVisibility.isUserContent(libraryDir, file))
+            }
         }
     }
 
@@ -93,10 +97,41 @@ class LibraryFileVisibilityTest {
             assertTrue("Markdown document should be visible", LibraryFileVisibility.isUserContent(libraryDir, md))
             assertTrue("DOCX document should be visible", LibraryFileVisibility.isUserContent(libraryDir, docx))
             assertTrue("ZIM file should be visible", LibraryFileVisibility.isUserContent(libraryDir, zim))
-            assertTrue("MBTiles map should be visible", LibraryFileVisibility.isUserContent(libraryDir, mbtiles))
-            assertTrue("GPX map should be visible", LibraryFileVisibility.isUserContent(libraryDir, gpx))
-            assertTrue("KML map should be visible", LibraryFileVisibility.isUserContent(libraryDir, kml))
-            assertTrue("GeoJSON map should be visible", LibraryFileVisibility.isUserContent(libraryDir, geojson))
+            listOf(mbtiles, gpx, kml, geojson).forEach { map ->
+                assertTrue(map.isFile)
+                assertEquals("dummy content", map.readText())
+                assertFalse(LibraryFileVisibility.isUserContent(libraryDir, map))
+            }
+        }
+    }
+
+    @Test
+    fun hiddenTechnicalFilesRemainReadableAndMapWalksDoNotUseTheLibraryFilter() {
+        withLibrary { libraryDir ->
+            val hidden = listOf(
+                "maps/region.pmtiles",
+                "maps/N40W075.hgt",
+                "maps/tiles.mbtiles",
+                "models-in-library/embed.gguf",
+                "models-in-library/tokenizer.litertlm",
+                "models-in-library/model.onnx",
+                "documents/notes.yaml",
+                "documents/packet.zip",
+            ).map { createFile(libraryDir, it) }
+            hidden.forEach { file ->
+                assertEquals("dummy content", file.readText())
+                assertFalse(LibraryFileVisibility.isUserContent(libraryDir, file))
+            }
+            val maps = File(libraryDir, "maps").walkTopDown().filter { it.isFile }.map { it.name }.sorted().toList()
+            assertEquals(listOf("N40W075.hgt", "region.pmtiles", "tiles.mbtiles"), maps)
+            val models = File(libraryDir.parentFile, "ark-models-${System.nanoTime()}")
+            val weights = File(models, "embed.gguf").apply {
+                parentFile?.mkdirs()
+                writeText("weights")
+            }
+            assertEquals("weights", weights.readText())
+            assertFalse(LibraryFileVisibility.isUserContent(libraryDir, weights))
+            models.deleteRecursively()
         }
     }
 

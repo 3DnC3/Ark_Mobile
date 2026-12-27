@@ -1,7 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
+
 package com.example.arkmobile.locker.ui
 
+import com.example.arkmobile.TopToast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -192,7 +194,7 @@ private fun BackupSection(vm: LockerViewModel) {
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                 }
-                Toast.makeText(context, "Locker exported.", Toast.LENGTH_SHORT).show()
+                TopToast.makeText(context, "Locker exported.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -258,7 +260,7 @@ private fun BackupSection(vm: LockerViewModel) {
                         val bytes = pendingImport!!
                         showImportDialog = false
                         vm.importEncrypted(bytes, importPassword) { ok ->
-                            Toast.makeText(
+                            TopToast.makeText(
                                 context,
                                 if (ok) "Locker imported." else "Import failed: wrong password or corrupt file.",
                                 Toast.LENGTH_LONG,

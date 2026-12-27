@@ -100,6 +100,72 @@ class SettingsManager(context: Context) {
         get() = prefs.getString(KEY_SELECTED_AI_MODEL, "").orEmpty()
         set(value) = prefs.edit { putString(KEY_SELECTED_AI_MODEL, value) }
 
+    /**
+     * User consent for the shared vision companion. False hides the camera and
+     * the image button. It does not delete the downloaded file.
+     */
+    var visionEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VISION_ENABLED, false)
+        set(value) = prefs.edit { putBoolean(KEY_VISION_ENABLED, value) }
+
+    /** False unloads the chat model when the user leaves ARK Chat. */
+    var keepAiModelLoaded: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_AI_MODEL_LOADED, false)
+        set(value) = prefs.edit { putBoolean(KEY_KEEP_AI_MODEL_LOADED, value) }
+
+    /** How ARK Chat combines model answers with the local library search. */
+    var aiLibrarySearchMode: AiLibrarySearchMode
+        get() {
+            val stored = prefs.getString(KEY_AI_LIBRARY_SEARCH_MODE, null)
+            return AiLibrarySearchMode.entries.firstOrNull { it.name == stored }
+                ?: AiLibrarySearchMode.MODEL_AND_LIBRARY
+        }
+        set(value) = prefs.edit { putString(KEY_AI_LIBRARY_SEARCH_MODE, value.name) }
+
+    /** Append source quotes and the tappable Sources line under answers. */
+    var aiShowSourceCitations: Boolean
+        get() = prefs.getBoolean(KEY_AI_SHOW_SOURCE_CITATIONS, true)
+        set(value) = prefs.edit { putBoolean(KEY_AI_SHOW_SOURCE_CITATIONS, value) }
+
+    var aiAnswerLength: AiAnswerLength
+        get() {
+            val stored = prefs.getString(KEY_AI_ANSWER_LENGTH, null)
+            return AiAnswerLength.entries.firstOrNull { it.name == stored }
+                ?: AiAnswerLength.BALANCED
+        }
+        set(value) = prefs.edit { putString(KEY_AI_ANSWER_LENGTH, value.name) }
+
+    var aiAnswerStyle: AiAnswerStyle
+        get() {
+            val stored = prefs.getString(KEY_AI_ANSWER_STYLE, null)
+            return AiAnswerStyle.entries.firstOrNull { it.name == stored }
+                ?: AiAnswerStyle.STRICT
+        }
+        set(value) = prefs.edit { putString(KEY_AI_ANSWER_STYLE, value.name) }
+
+    /** Add a stronger medical and first-aid caution to model answers. */
+    var aiSafetyCaution: Boolean
+        get() = prefs.getBoolean(KEY_AI_SAFETY_CAUTION, true)
+        set(value) = prefs.edit { putBoolean(KEY_AI_SAFETY_CAUTION, value) }
+
+    /** Persist ARK Chat and Identify chat history between sessions. */
+    var saveChatHistory: Boolean
+        get() = prefs.getBoolean(KEY_SAVE_CHAT_HISTORY, true)
+        set(value) = prefs.edit { putBoolean(KEY_SAVE_CHAT_HISTORY, value) }
+
+    /** True after the user accepts or skips the first vision download offer. */
+    var visionOfferAnswered: Boolean
+        get() = prefs.getBoolean(KEY_VISION_OFFER_ANSWERED, false)
+        set(value) = prefs.edit { putBoolean(KEY_VISION_OFFER_ANSWERED, value) }
+
+    /**
+     * The first primary download finished away from AI Chat (Identify).
+     * Chat shows the offer once, then clears this flag.
+     */
+    var visionOfferPending: Boolean
+        get() = prefs.getBoolean(KEY_VISION_OFFER_PENDING, false)
+        set(value) = prefs.edit { putBoolean(KEY_VISION_OFFER_PENDING, value) }
+
     /** True after Identify has been opened once. The next open starts on the camera. */
     var identifyToolOpened: Boolean
         get() = prefs.getBoolean(KEY_IDENTIFY_TOOL_OPENED, false)
@@ -134,6 +200,16 @@ class SettingsManager(context: Context) {
         private const val KEY_STORAGE_SORT = "key_storage_sort"
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
         private const val KEY_SELECTED_AI_MODEL = "key_selected_ai_model"
+        private const val KEY_VISION_ENABLED = "key_vision_enabled"
+        private const val KEY_KEEP_AI_MODEL_LOADED = "key_keep_ai_model_loaded"
+        private const val KEY_AI_LIBRARY_SEARCH_MODE = "key_ai_library_search_mode"
+        private const val KEY_AI_SHOW_SOURCE_CITATIONS = "key_ai_show_source_citations"
+        private const val KEY_AI_ANSWER_LENGTH = "key_ai_answer_length"
+        private const val KEY_AI_ANSWER_STYLE = "key_ai_answer_style"
+        private const val KEY_AI_SAFETY_CAUTION = "key_ai_safety_caution"
+        private const val KEY_SAVE_CHAT_HISTORY = "key_save_chat_history"
+        private const val KEY_VISION_OFFER_ANSWERED = "key_vision_offer_answered"
+        private const val KEY_VISION_OFFER_PENDING = "key_vision_offer_pending"
         private const val KEY_IDENTIFY_TOOL_OPENED = "key_identify_tool_opened"
         private const val KEY_LIBRARY_VOLUME = "key_library_volume"
     }

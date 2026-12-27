@@ -18,13 +18,8 @@ import java.io.File
  */
 object DocumentIndexer {
 
-    private val indexableExtensions = setOf(
-        "pdf", "txt", "md", "markdown", "mdown", "docx", "epub",
-        "html", "htm", "csv", "json", "xml", "yaml", "yml",
-    )
-
     fun isIndexable(file: File): Boolean =
-        file.isFile && file.extension.lowercase() in indexableExtensions
+        file.isFile && PassageText.isPassageSource(file.extension)
 
     /**
      * @param deferrable background indexing (downloads, scans) may be

@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -144,7 +145,11 @@ class FileImportManager(
                         importDocument(index, uri, displayName, info.sizeBytes, sniff, repository, report)
                     ImportDisposition.MAP -> importMap(index, uri, displayName, sniff, report)
                     ImportDisposition.ARCHIVE ->
-                        importArchive(index, uri, displayName, info.sizeBytes, sniff, report)
+                        if (sniff.extension == "zip") {
+                            importZip(index, uri, displayName, info.sizeBytes, repository, report)
+                        } else {
+                            importArchive(index, uri, displayName, info.sizeBytes, sniff, report)
+                        }
                     ImportDisposition.CORRUPT, ImportDisposition.UNSUPPORTED ->
                         failed(index, displayName, sniff.message)
                 }
@@ -165,11 +170,14 @@ class FileImportManager(
         sniff: SniffResult,
         repository: DocumentIndexRepository,
         report: (ImportJob) -> Unit,
+        relativeFolder: String = "",
     ): ImportJob {
         val extension = sniff.extension ?: return failed(index, displayName, "The file has no extension.")
         val safeName = FileStreams.withExtension(FileStreams.sanitizeFileName(displayName), extension)
-        val directory = ImportPlacement.directory(libraryRoot, activeCategory, extension)
+        val base = ImportPlacement.directory(libraryRoot, activeCategory, extension)
             ?: return failed(index, safeName, "This file type cannot be stored.")
+        val directory = libraryChild(base, relativeFolder)
+            ?: return failed(index, safeName, "The archive path escapes the library folder.")
         if (skipDuplicates() && File(directory, safeName).isFile) {
             return skipped(index, safeName)
         }
@@ -377,6 +385,138 @@ class FileImportManager(
                 }
             }
         }
+    }
+
+    private suspend fun importZip(
+        index: Int,
+        uri: Uri,
+        displayName: String,
+        sizeBytes: Long,
+        repository: DocumentIndexRepository,
+        report: (ImportJob) -> Unit,
+    ): ImportJob {
+        val safeName = FileStreams.sanitizeFileName(displayName).let { name ->
+            if (name.endsWith(".zip", ignoreCase = true)) name else "$name.zip"
+        }
+        val temp = File(appContext.cacheDir, "zip-import-${UUID.randomUUID()}.zip")
+        var ownsTemp = false
+        return try {
+            ownsTemp = temp.createNewFile()
+            if (!ownsTemp) return failed(index, safeName, "Could not prepare $safeName.")
+            report(working(index, safeName, 10, "Copying $safeName"))
+            val copied = copyUri(uri, temp, sizeBytes) { percent ->
+                report(working(index, safeName, percent, "Copying $safeName"))
+            }
+            if (copied <= 0L) return failed(index, safeName, "$safeName is empty.")
+            coroutineContext.ensureActive()
+            val inspection = ZipArchiveImport.inspect(temp)
+            if (inspection.archiveError != null) return failed(index, safeName, inspection.archiveError)
+            if (inspection.members.isEmpty()) {
+                val ignored = if (inspection.ignored.isEmpty()) {
+                    "No supported documents were found."
+                } else {
+                    "No supported documents were found. ${inspection.ignored.size} unsupported files were ignored."
+                }
+                return failed(index, safeName, ignored)
+            }
+            val imported = ArrayList<String>()
+            val problems = ArrayList<String>()
+            var firstPath: String? = null
+            ZipFile(temp).use { zip ->
+                inspection.members.forEachIndexed { memberIndex, member ->
+                    coroutineContext.ensureActive()
+                    val label = listOf(member.relativeFolder, member.fileName).filter { it.isNotBlank() }.joinToString("/")
+                    report(working(index, safeName, 20 + (60 * memberIndex / inspection.members.size), "Importing $label"))
+                    val extracted = File(appContext.cacheDir, "zip-member-${UUID.randomUUID()}.${member.extension}")
+                    try {
+                        extracted.outputStream().use { output ->
+                            ZipArchiveImport.copyMember(zip, member.entryName, output)
+                        }
+                        val sniff = if (member.extension == "zim") {
+                            SniffResult(
+                                disposition = ImportDisposition.ARCHIVE,
+                                fileType = FileType.ZIM,
+                                extension = "zim",
+                                message = "ZIM",
+                            )
+                        } else {
+                            val type = FileType.fromExtension(member.extension)
+                            SniffResult(
+                                disposition = ImportDisposition.DOCUMENT,
+                                fileType = type,
+                                extension = member.extension,
+                                message = type.displayName,
+                            )
+                        }
+                        val job = if (member.extension == "zim") {
+                            importArchive(index, Uri.fromFile(extracted), member.fileName, extracted.length(), sniff, report)
+                        } else {
+                            importDocument(
+                                index,
+                                Uri.fromFile(extracted),
+                                member.fileName,
+                                extracted.length(),
+                                sniff,
+                                repository,
+                                report,
+                                member.relativeFolder,
+                            )
+                        }
+                        when (job.status) {
+                            ImportStatus.SUCCESS -> {
+                                imported += label
+                                if (firstPath == null) firstPath = job.outputPath
+                            }
+                            ImportStatus.SKIPPED -> problems += "$label: already in the library"
+                            else -> problems += "$label: ${job.error ?: "could not be read"}"
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        problems += "$label: ${e.message ?: "could not be read"}"
+                    } finally {
+                        extracted.delete()
+                    }
+                }
+            }
+            val ignoredNote = if (inspection.ignored.isEmpty()) {
+                ""
+            } else {
+                " ${inspection.ignored.size} unsupported files were ignored."
+            }
+            val problemNote = if (problems.isEmpty()) "" else "\n" + problems.joinToString("\n")
+            if (imported.isEmpty()) {
+                failed(index, safeName, "No documents were imported from $safeName.$ignoredNote$problemNote")
+            } else {
+                success(
+                    index = index,
+                    name = safeName,
+                    kind = ImportKind.DOCUMENT,
+                    outputPath = firstPath.orEmpty(),
+                    summary = "Imported ${imported.size} documents from $safeName.$ignoredNote",
+                    preview = imported.joinToString("\n") + problemNote,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            failed(index, safeName, e.message ?: "Could not import $safeName.")
+        } finally {
+            if (ownsTemp) runCatching { temp.delete() }
+        }
+    }
+
+    private fun libraryChild(base: File, relativeFolder: String): File? {
+        if (relativeFolder.isBlank()) return base
+        val parts = relativeFolder.split('/', '\\')
+        if (parts.any { it.isBlank() || it == "." || it == ".." }) return null
+        val root = runCatching { base.canonicalFile }.getOrNull() ?: return null
+        val child = File(root, parts.joinToString("/"))
+        val target = runCatching { child.canonicalFile }.getOrNull() ?: return null
+        val rootPath = root.path + File.separator
+        if (target != root && !target.path.startsWith(rootPath)) return null
+        if (!child.isDirectory && !child.mkdirs()) return null
+        return child
     }
 
     private suspend fun importArchive(

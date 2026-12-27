@@ -1,10 +1,13 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.document.DocumentFormats
 import java.io.File
 import java.util.Locale
 
 /**
- * Keeps app-owned indexes, caches, extraction output, and temporary files out of user-facing lists.
+ * Decides which files appear in My Library and the Settings library list.
+ * Map downloads, elevation files, model loading, and database opens do not call this.
+ * A hidden file stays where it is and remains readable by the code that owns it.
  */
 object LibraryFileVisibility {
     private val internalRootDirectories = setOf(
@@ -42,8 +45,7 @@ object LibraryFileVisibility {
         val name = relative.last()
         if (name.startsWith("document_index.db") || name.startsWith("map_memory.db")) return false
         if (name.matches(Regex(".*\\.db-(journal|wal|shm)$"))) return false
-
-        return true
+        return DocumentFormats.isLibraryVisible(canonical.name)
     }
 
     private fun isInside(root: File, file: File): Boolean {

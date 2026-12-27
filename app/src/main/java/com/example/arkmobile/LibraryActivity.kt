@@ -271,7 +271,7 @@ class LibraryActivity : AppCompatActivity() {
         val error = DocumentIndexRepository(this, storageManager.libraryDir).use { index ->
             LibraryFileIndex.delete(storageManager.libraryDir, files, index)
         }
-        error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+        error?.let { TopToast.makeText(this, it, Toast.LENGTH_LONG).show() }
         loadRepositories()
     }
 

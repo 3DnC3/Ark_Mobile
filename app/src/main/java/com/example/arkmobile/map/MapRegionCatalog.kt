@@ -2,6 +2,7 @@ package com.example.arkmobile.map
 
 import android.content.Context
 import com.example.arkmobile.library.JsonLite
+import java.util.Locale
 
 data class MapRegion(
     val id: String,
@@ -14,15 +15,30 @@ data class MapRegion(
     val fileName: String,
     val sizeBytes: Long,
     val layers: List<String>,
-)
+) {
+    /** US, CA, or MX from the region id. Multi-state envelopes stay US. */
+    val countryCode: String
+        get() = id.substringBefore('-').uppercase(Locale.US)
+
+    /** Multi-state envelopes are not offered as their own download. */
+    val downloadable: Boolean
+        get() = kind != "multi"
+}
 
 /**
- * Offline region index. States and DC are the download list.
+ * Offline region index for the United States, Canada, and Mexico.
  * Multi-state envelopes stay in the file and are not offered for download.
+ * Canada boxes come from Natural Earth 50m. Mexico boxes come from the
+ * click-that-hood state polygons. Both are padded by 0.05 degrees so a
+ * simplified border does not clip the outer roads. A box is a rectangle,
+ * so neighboring land can be included.
  */
 object MapRegionCatalog {
 
     const val ASSET_PATH = "map_regions.json"
+    val COUNTRY_CODES = listOf("US", "CA", "MX")
+
+    fun downloadable(regions: List<MapRegion>): List<MapRegion> = regions.filter { it.downloadable }
 
     fun load(context: Context): List<MapRegion> {
         val json = context.assets.open(ASSET_PATH).bufferedReader().use { it.readText() }

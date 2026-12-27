@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -191,7 +193,7 @@ class HtmlReaderActivity : AppCompatActivity() {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

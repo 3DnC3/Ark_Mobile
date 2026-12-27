@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Document Tray / Box -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:pathData="M 3,5 L 21,5 C 21.8,5 22.5,5.7 22.5,6.5 L 22.5,17.5 C 22.5,18.3 21.8,19 21,19 L 3,19 C 2.2,19 1.5,18.3 1.5,17.5 L 1.5,6.5 C 1.5,5.7 2.2,5 3,5 Z"/>
+    <!-- Document Stack Lines -->
+    <path
+        android:strokeColor="#F59E38"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M 6,9 L 18,9 M 6,12 L 18,12 M 6,15 L 14,15"/>
+</vector>

@@ -55,7 +55,7 @@ class SettingsActivity : AppCompatActivity() {
 
         // 1. AI & Model Settings
         findViewById<MaterialCardView>(R.id.card_ai_settings).setOnClickListener {
-            showAiSettingsDialog()
+            startActivity(AiSettingsActivity.createIntent(this, isRedFilterActive))
         }
 
         // 2. Storage & Downloads
@@ -127,25 +127,6 @@ class SettingsActivity : AppCompatActivity() {
                 SurvivalDiagnosticsStore.setEnabled(this, check.isChecked)
             }
             .show()
-    }
-
-    private fun showAiSettingsDialog() {
-        val manager = LocalAiManager(this)
-        val message = when (val status = manager.getModelStatus()) {
-            is AiModelStatus.NotInstalled -> getString(
-                R.string.setting_ai_missing,
-                AppConstants.AI_MODEL_FILENAME,
-                LibraryStorageManager(this).modelsDir.absolutePath,
-            )
-            is AiModelStatus.Ready -> getString(
-                R.string.setting_ai_ready,
-                status.modelFile.name,
-                status.modelFile.absolutePath,
-            )
-            is AiModelStatus.Loading -> getString(R.string.setting_ai_loading)
-            is AiModelStatus.Error -> getString(R.string.setting_ai_error, status.message)
-        }
-        showMessageDialog(R.string.setting_ai_title, message)
     }
 
     private fun showDisplaySettingsDialog() {

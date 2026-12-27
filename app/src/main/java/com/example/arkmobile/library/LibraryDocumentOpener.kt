@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.webkit.MimeTypeMap
@@ -25,7 +27,7 @@ object LibraryDocumentOpener {
     ) {
         val relativePath = runCatching { LibraryFileAccess.relativePath(libraryDir, file) }
             .getOrElse {
-                Toast.makeText(activity, it.message ?: activity.getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
+                TopToast.makeText(activity, it.message ?: activity.getString(R.string.library_file_unavailable), Toast.LENGTH_LONG).show()
                 return
             }
         val extension = file.extension.lowercase()
@@ -45,9 +47,14 @@ object LibraryDocumentOpener {
             extension == "csv" -> activity.startActivity(
                 CsvReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
             )
-            extension in setOf("txt", "md", "markdown", "mdown", "docx", "json", "xml", "yaml", "yml") ->
+            extension in setOf("txt", "md", "markdown", "mdown", "docx", "doc", "rtf", "odt", "mobi",
+                "json", "xml", "yaml", "yml", "xlsx", "xls", "ods", "pptx", "ppt") ->
                 activity.startActivity(
-                    TextDocumentReaderActivity.createIntent(activity, relativePath, extractedDocx = extension == "docx"),
+                    TextDocumentReaderActivity.createIntent(
+                        activity,
+                        relativePath,
+                        extractedDocx = extension in extractedTextExtensions,
+                    ),
                 )
             extension == "zim" -> activity.startActivity(
                 ZimReaderActivity.createIntent(activity, relativePath, isRedFilterActive),
@@ -91,6 +98,10 @@ object LibraryDocumentOpener {
             .show()
     }
 
+    private val extractedTextExtensions = setOf(
+        "docx", "doc", "rtf", "odt", "mobi", "xlsx", "xls", "ods", "pptx", "ppt",
+    )
+
     fun openExternally(activity: AppCompatActivity, file: File) {
         try {
             val uri = FileProvider.getUriForFile(
@@ -105,11 +116,11 @@ object LibraryDocumentOpener {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             activity.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(activity, R.string.library_no_external_viewer, Toast.LENGTH_LONG).show()
+            TopToast.makeText(activity, R.string.library_no_external_viewer, Toast.LENGTH_LONG).show()
         } catch (_: IllegalArgumentException) {
-            Toast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
+            TopToast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
         } catch (_: SecurityException) {
-            Toast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
+            TopToast.makeText(activity, R.string.library_file_unavailable, Toast.LENGTH_LONG).show()
         }
     }
 }

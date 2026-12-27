@@ -51,7 +51,7 @@ object LibraryPaths {
     fun subjectCategories(): List<String> = categoryLabels.map { it.first }
 
     const val SUPPORTED_SUMMARY =
-        "This app can store TXT, Markdown, PDF, DOC, DOCX, EPUB, HTML, CSV, JSON, XML, YAML, MBTiles, GPX, KML, and ZIM. It reads TXT, Markdown, PDF, DOCX, EPUB, HTML, CSV, JSON, XML, YAML, MBTiles, GPX, KML, and ZIM."
+        "Documents: TXT, Markdown, PDF, DOC, DOCX, RTF, ODT, EPUB, MOBI, HTML, CSV, JSON, XML, XLS, XLSX, ODS, PPT, PPTX, and YAML. Maps: MBTiles, GPX, KML. Archives: ZIM. ZIP archives are unpacked into the library."
 
     fun normalizeExtension(extension: String): String {
         val clean = extension.lowercase().trim().trimStart('.')
@@ -61,8 +61,9 @@ object LibraryPaths {
     fun topFolder(extension: String): String? = when (normalizeExtension(extension)) {
         ".zim" -> "03_ZIM_ARCHIVES"
         ".mbtiles", ".gpx", ".kml" -> "04_MAPS"
-        ".pdf", ".txt", ".md", ".markdown", ".doc", ".docx", ".epub",
-        ".html", ".htm", ".csv", ".json", ".xml", ".yaml", ".yml" -> "02_DOCUMENTS"
+        ".pdf", ".txt", ".md", ".markdown", ".mdown", ".doc", ".docx", ".rtf", ".odt",
+        ".epub", ".mobi", ".html", ".htm", ".csv", ".json", ".xml", ".yaml", ".yml",
+        ".xlsx", ".xls", ".ods", ".pptx", ".ppt" -> "02_DOCUMENTS"
         else -> null
     }
 

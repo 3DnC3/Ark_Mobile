@@ -40,4 +40,14 @@ data class ChatMessage(
      * Not saved in history. Identify leaves this false.
      */
     var stillWorking: Boolean = false,
+    /**
+     * Text report from the shared vision model for [imagePath].
+     * Follow-up questions reuse it so the photograph is not sent again.
+     */
+    var visionAnalysis: String? = null,
+    /**
+     * The original answer is already in [text] and the model is now looking
+     * for more information in the library. Not saved in history.
+     */
+    var searchingMoreInfo: Boolean = false,
 )

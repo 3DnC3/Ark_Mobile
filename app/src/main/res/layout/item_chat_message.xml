@@ -70,6 +70,17 @@
                 android:textSize="14sp"
                 tools:text="Emergency AI response content..." />
 
+            <TextView
+                android:id="@+id/tv_search_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/amber_accent"
+                android:textSize="12sp"
+                android:visibility="gone"
+                tools:text="Searching for more info..." />
+
         </LinearLayout>
 
     </com.google.android.material.card.MaterialCardView>

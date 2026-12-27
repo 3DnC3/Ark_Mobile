@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+
+import com.example.arkmobile.TopToast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -189,8 +191,13 @@ class TextDocumentReaderActivity : AppCompatActivity() {
 
         val loaded = readBoundedText(sidecar)
         check(loaded.text.isNotBlank()) { getString(R.string.library_docx_extraction_invalid) }
+        val noticeId = if (sourceFile.extension.equals("docx", ignoreCase = true)) {
+            R.string.library_docx_extracted_notice
+        } else {
+            R.string.library_extracted_notice
+        }
         return loaded.copy(
-            notice = getString(R.string.library_docx_extracted_notice) +
+            notice = getString(noticeId) +
                 if (loaded.truncated) " " + getString(R.string.library_reader_truncated_notice) else "",
         )
     }
@@ -218,7 +225,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
     private fun askAboutText() {
         val excerpt = loadedTextFull.take(4000)
         if (excerpt.isBlank()) {
-            Toast.makeText(this, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
+            TopToast.makeText(this, getString(R.string.library_zim_empty_article), Toast.LENGTH_LONG).show()
             return
         }
         startActivity(
@@ -236,7 +243,7 @@ class TextDocumentReaderActivity : AppCompatActivity() {
     }
 
     private fun finishWithError(message: String) {
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+        TopToast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
         finish()
     }
 

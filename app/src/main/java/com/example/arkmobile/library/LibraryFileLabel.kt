@@ -92,7 +92,10 @@ object LibraryFileLabel {
             "xml" -> R.string.library_kind_xml
             "yaml", "yml" -> R.string.library_kind_yaml
             "html", "htm" -> R.string.library_kind_web_page
-            "doc", "docx" -> R.string.library_kind_word
+            "doc", "docx", "odt", "rtf" -> R.string.library_kind_word
+            "mobi" -> R.string.library_kind_ebook
+            "xls", "xlsx", "ods" -> R.string.library_kind_spreadsheet
+            "ppt", "pptx" -> R.string.library_kind_presentation
             "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif" -> R.string.library_kind_image
             "zip", "7z", "rar", "tar", "gz", "xz" -> R.string.library_kind_archive
             "mp3", "wav", "ogg", "flac", "m4a", "opus" -> R.string.library_kind_audio

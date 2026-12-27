@@ -1,7 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
+
 package com.example.arkmobile.bible
 
+import com.example.arkmobile.TopToast
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -486,7 +488,7 @@ private fun BibleRoute(
                                     "${verse.text} ($reference:$verseNumber, $translation)",
                                 ),
                             )
-                            Toast.makeText(context, "Verse copied", Toast.LENGTH_SHORT).show()
+                            TopToast.makeText(context, "Verse copied", Toast.LENGTH_SHORT).show()
                         }
                     }) { Text("Copy") }
                     TextButton(onClick = { updateMark(verseNumber) { it.copy(bookmark = !it.bookmark) } }) {

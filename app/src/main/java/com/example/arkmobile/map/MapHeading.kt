@@ -72,6 +72,14 @@ internal class MapHeading(
         }
     }
 
+    fun setLocationFix(location: android.location.Location) {
+        setLocation(location.latitude, location.longitude)
+        if (location.hasBearing() && (!location.hasSpeed() || location.speed > 0.5f)) {
+            heading = wrapDegrees(location.bearing)
+            onHeading(heading)
+        }
+    }
+
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD) magAccuracy = accuracy
     }

@@ -125,15 +125,18 @@ class LibraryFileQueryTest {
 
             assertEquals(
                 listOf(
-                    "hike.gpx",
                     "loose.txt",
                     "notes.txt",
-                    "pending-map.gpx",
                     "pending.pdf",
-                    "trail.gpx",
                 ),
                 names(library, LibraryFileQuery.FILTER_UNCATEGORIZED),
             )
+            listOf("maps/trail.gpx", "maps/trips/hike.gpx", "04_MAPS/$review/pending-map.gpx").forEach { relative ->
+                val hidden = File(library, relative)
+                assertTrue(hidden.isFile)
+                assertEquals("x", hidden.readText())
+                assertFalse(LibraryFileVisibility.isUserContent(library, hidden))
+            }
             assertFalse(matches(library, "documents/loose.txt", medical))
             assertFalse(matches(library, "documents/inbox/notes.txt", medical))
             assertTrue(matches(library, "documents/loose.txt", LibraryFileQuery.FILTER_DOCUMENTS))
@@ -145,11 +148,17 @@ class LibraryFileQueryTest {
             assertFalse(matches(library, "documents/loose.txt", LibraryFileQuery.FILTER_ZIM))
 
             LibraryPaths.categories.forEach { id ->
-                assertEquals(
-                    LibraryPaths.filesInCategory(library, id).map { it.name.lowercase() }.sorted(),
-                    names(library, id),
-                )
+                val visibleStored = LibraryPaths.filesInCategory(library, id)
+                    .filter { LibraryFileVisibility.isUserContent(library, it) }
+                    .map { it.name.lowercase() }
+                    .sorted()
+                assertEquals(visibleStored, names(library, id))
             }
+            val medicalTrail = File(library, "04_MAPS/$medical/medical-trail.gpx")
+            assertTrue(medicalTrail.isFile)
+            assertEquals("x", medicalTrail.readText())
+            assertFalse(LibraryFileVisibility.isUserContent(library, medicalTrail))
+            assertTrue(LibraryPaths.filesInCategory(library, medical).any { it.name == "medical-trail.gpx" })
             LibraryPaths.categoryLabels.forEach { (id, _) ->
                 assertTrue(matches(library, "02_DOCUMENTS/$id/$id.pdf", id))
                 LibraryPaths.categoryLabels
