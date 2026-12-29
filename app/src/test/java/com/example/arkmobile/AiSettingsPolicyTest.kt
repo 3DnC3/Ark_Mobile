@@ -33,4 +33,29 @@ class AiSettingsPolicyTest {
         assertTrue(on.contains("professional care"))
         assertFalse(off.contains("professional care"))
     }
+
+    @Test
+    fun arkCoreIdentityAndInstructionsPresent() {
+        val instruction = AiSettingsPolicy.systemInstruction(AiAnswerStyle.STRICT, safetyCaution = false)
+        assertTrue(instruction.contains(AiSettingsPolicy.CORE_IDENTITY))
+        assertTrue(instruction.contains(AiSettingsPolicy.SURVIVAL_BEHAVIOR))
+        assertTrue(instruction.contains(AiSettingsPolicy.SAFETY_INSTRUCTIONS))
+        assertTrue(instruction.contains(AiSettingsPolicy.KNOWLEDGE_LIBRARY_INSTRUCTIONS))
+    }
+
+    @Test
+    fun universalModelCompatibilityAcrossModelFamilies() {
+        // Test switching between different model families (Qwen and Gemma)
+        val qwenInstruction = AiSettingsPolicy.systemInstructionForModel("Qwen3-0.6B.litertlm", AiAnswerStyle.STRICT, safetyCaution = false)
+        val gemmaInstruction = AiSettingsPolicy.systemInstructionForModel("gemma-4-E2B-it.litertlm", AiAnswerStyle.STRICT, safetyCaution = false)
+        val unknownInstruction = AiSettingsPolicy.systemInstructionForModel("unknown_model.litertlm", AiAnswerStyle.STRICT, safetyCaution = false)
+
+        assertTrue(qwenInstruction.contains(AiSettingsPolicy.CORE_IDENTITY))
+        assertTrue(gemmaInstruction.contains(AiSettingsPolicy.CORE_IDENTITY))
+        assertTrue(unknownInstruction.contains(AiSettingsPolicy.CORE_IDENTITY))
+
+        assertTrue(qwenInstruction.contains(AiSettingsPolicy.SURVIVAL_BEHAVIOR))
+        assertTrue(gemmaInstruction.contains(AiSettingsPolicy.SURVIVAL_BEHAVIOR))
+        assertTrue(unknownInstruction.contains(AiSettingsPolicy.SURVIVAL_BEHAVIOR))
+    }
 }

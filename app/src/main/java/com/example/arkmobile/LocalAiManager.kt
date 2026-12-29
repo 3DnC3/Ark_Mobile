@@ -1248,7 +1248,8 @@ class LocalAiManager(context: Context) {
         val length = settingsManager.aiAnswerLength
         return ConversationConfig(
             systemInstruction = Contents.of(
-                AiSettingsPolicy.systemInstruction(
+                AiSettingsPolicy.systemInstructionForModel(
+                    modelFile?.name,
                     settingsManager.aiAnswerStyle,
                     settingsManager.aiSafetyCaution,
                 ),
