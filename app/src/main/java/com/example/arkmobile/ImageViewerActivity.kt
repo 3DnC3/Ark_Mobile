@@ -10,14 +10,13 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.widget.FrameLayout
 import android.widget.ImageView
-import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 import kotlin.math.max
 
 /**
  * Full-screen picture with two-finger pinch zoom and drag.
  */
-class ImageViewerActivity : AppCompatActivity() {
+class ImageViewerActivity : ArkActivity() {
 
     private var bitmap: Bitmap? = null
 

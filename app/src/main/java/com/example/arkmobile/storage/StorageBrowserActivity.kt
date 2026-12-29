@@ -1,5 +1,7 @@
 package com.example.arkmobile.storage
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.ActivityNotFoundException
@@ -23,7 +25,6 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toDrawable
@@ -54,7 +55,7 @@ import kotlin.math.roundToInt
  * Phone storage browser. Internal storage and SD cards open after the system
  * allows file access. App folders open without that permission.
  */
-class StorageBrowserActivity : AppCompatActivity() {
+class StorageBrowserActivity : ArkActivity() {
 
     private lateinit var settings: SettingsManager
     private var isRedFilterActive = false

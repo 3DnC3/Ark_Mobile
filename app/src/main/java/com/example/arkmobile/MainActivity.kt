@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,7 +18,7 @@ import com.example.arkmobile.ui.arkDarkColorScheme
 import com.example.arkmobile.ui.home.MainScreen
 import com.example.arkmobile.ui.home.MainUiState
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ArkActivity() {
 
     private var isRedFilterActive = false
     private lateinit var settingsManager: SettingsManager

@@ -15,12 +15,17 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import java.io.BufferedInputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.stream.Collectors
 import java.util.zip.GZIPInputStream
 
 /** Flat overlays drawn from downloaded HGT tiles. This is not 3D terrain. */
 internal object TerrainOverlay {
     private const val PREFIX = "ark-dem-"
+    private const val MAX_GRID_CACHE = 96
+    private val gridCache = ConcurrentHashMap<String, Skadi.Grid>()
 
     data class Raster(
         val id: String,
@@ -36,24 +41,24 @@ internal object TerrainOverlay {
 
     data class Prepared(val rasters: List<Raster>, val contours: List<List<LonLat>>)
 
+    private data class TileResult(
+        val rasters: List<Raster>,
+        val contours: List<List<LonLat>>,
+    )
+
     fun prepare(directory: File, modes: Set<String>): Prepared {
         if (modes.isEmpty()) return Prepared(emptyList(), emptyList())
-        val rasters = ArrayList<Raster>()
-        val contours = ArrayList<List<LonLat>>()
-        for (record in ElevationFiles.records(directory)) {
+        if (gridCache.size > MAX_GRID_CACHE) gridCache.clear()
+        val results = ElevationFiles.records(directory).parallelStream().map { record ->
             val file = ElevationFiles.fileFor(directory, record.name)
-            if (!file.isFile || file.length() != record.bytes) continue
-            val cell = cellFromName(record.name) ?: continue
-            val heights = runCatching {
-                GZIPInputStream(file.inputStream()).use { input ->
-                    Skadi.sample(input, Skadi.FULL_WIDTH, Skadi.SAMPLE_STEP)
-                }
-            }.getOrNull() ?: continue
-            val grid = Skadi.gridForCell(cell, heights, Skadi.SAMPLE_STEP)
+            if (!file.isFile || file.length() != record.bytes) return@map TileResult(emptyList(), emptyList())
+            val cell = cellFromName(record.name) ?: return@map TileResult(emptyList(), emptyList())
+            val grid = gridFor(record, file, cell) ?: return@map TileResult(emptyList(), emptyList())
             val width = grid.width
+            val tileRasters = ArrayList<Raster>()
             fun add(mode: String, pixels: IntArray, opacity: Float) {
                 if (mode !in modes || pixels.none { (it ushr 24) != 0 }) return
-                rasters += Raster(
+                tileRasters += Raster(
                     id = "$PREFIX$mode-${record.name}",
                     west = cell.west,
                     south = cell.south,
@@ -65,18 +70,48 @@ internal object TerrainOverlay {
                     opacity = opacity,
                 )
             }
-            if ("elevation" in modes) add("elevation", Skadi.elevationArgb(grid), 0.45f)
-            if ("hillshade" in modes) add("hillshade", Skadi.hillshadeArgb(grid), 0.55f)
-            if ("slope" in modes) add("slope", Skadi.slopeArgb(grid), 0.5f)
+            if ("elevation" in modes) add("elevation", Skadi.elevationArgb(grid), 0.55f)
+            if ("hillshade" in modes) add("hillshade", Skadi.hillshadeArgb(grid), 0.45f)
+            if ("slope" in modes) add("slope", Skadi.slopeArgb(grid), 0.55f)
             if ("aspect" in modes) add("aspect", Skadi.aspectArgb(grid), 0.45f)
-            if ("contours" in modes) contours += Skadi.contours(grid, 40)
+            val contours = if ("contours" in modes) Skadi.contours(grid, 40) else emptyList()
+            TileResult(tileRasters, contours)
+        }.collect(Collectors.toList())
+        val rasters = ArrayList<Raster>()
+        val contours = ArrayList<List<LonLat>>()
+        for (result in results) {
+            rasters += result.rasters
+            contours += result.contours
         }
         return Prepared(rasters, contours)
     }
 
+    private fun gridFor(record: ElevationTileRecord, file: File, cell: Skadi.Cell): Skadi.Grid? {
+        val key = "${record.name}|${record.bytes}|${file.lastModified()}"
+        gridCache[key]?.let { return it }
+        val heights = runCatching {
+            BufferedInputStream(file.inputStream(), 64 * 1024).use { raw ->
+                GZIPInputStream(raw).use { input ->
+                    Skadi.sample(input, Skadi.FULL_WIDTH, Skadi.SAMPLE_STEP)
+                }
+            }
+        }.getOrNull() ?: return null
+        val grid = Skadi.gridForCell(cell, heights, Skadi.SAMPLE_STEP)
+        gridCache[key] = grid
+        return grid
+    }
+
     fun attach(style: Style, prepared: Prepared) {
         clear(style)
-        val below = style.layers.firstOrNull { it.id.startsWith("road-") }?.id
+        // Above the flat base fills so terrain is visible, below optional area
+        // fills, water, roads, and labels so they stay crisp on top.
+        val below = style.layers.firstOrNull {
+            val id = it.id
+            id.startsWith("opt-") || id.startsWith("water-fill") || id.startsWith("road-")
+        }?.id
+        fun insert(layer: org.maplibre.android.style.layers.Layer) {
+            if (below != null) style.addLayerBelow(layer, below) else style.addLayer(layer)
+        }
         for (raster in prepared.rasters) {
             val bitmap = Bitmap.createBitmap(raster.width, raster.height, Bitmap.Config.ARGB_8888)
             bitmap.setPixels(raster.pixels, 0, raster.width, 0, 0, raster.width, raster.height)
@@ -90,14 +125,14 @@ internal object TerrainOverlay {
             val layer = RasterLayer(raster.id + "-layer", raster.id).withProperties(
                 PropertyFactory.rasterOpacity(raster.opacity),
             )
-            if (below != null) style.addLayerBelow(layer, below) else style.addLayer(layer)
+            insert(layer)
         }
         if (prepared.contours.isNotEmpty()) {
             val features = prepared.contours.map { line ->
                 Feature.fromGeometry(LineString.fromLngLats(line.map { point -> Point.fromLngLat(point.lon, point.lat) }))
             }
             style.addSource(GeoJsonSource(PREFIX + "contours", FeatureCollection.fromFeatures(features)))
-            style.addLayer(
+            insert(
                 LineLayer(PREFIX + "contours-layer", PREFIX + "contours").withProperties(
                     PropertyFactory.lineColor("#6B5A45"),
                     PropertyFactory.lineWidth(1.1f),

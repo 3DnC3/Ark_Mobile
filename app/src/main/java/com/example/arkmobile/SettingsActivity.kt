@@ -12,7 +12,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.core.graphics.drawable.toDrawable
@@ -22,11 +21,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.slider.Slider
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlin.math.roundToInt
 
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : ArkActivity() {
 
     private lateinit var settingsManager: SettingsManager
     private var isRedFilterActive = false
@@ -45,7 +43,10 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (this::settingsManager.isInitialized) refreshUsbStorage()
+        if (this::settingsManager.isInitialized) {
+            isRedFilterActive = settingsManager.isRedFilterActive
+            refreshUsbStorage()
+        }
     }
 
     private fun setupUI() {
@@ -78,14 +79,14 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(ImportSettingsActivity.createIntent(this, isRedFilterActive))
         }
 
-        // 5. Privacy & Data
+        // 5. Communications & Connectivity
         findViewById<MaterialCardView>(R.id.card_privacy_settings).setOnClickListener {
             startActivity(PrivacyRadiosActivity.createIntent(this))
         }
 
-        // 6. Display & Accessibility
+        // 6. Display & Visibility
         findViewById<MaterialCardView>(R.id.card_display_settings).setOnClickListener {
-            showDisplaySettingsDialog()
+            startActivity(DisplaySettingsActivity.createIntent(this))
         }
 
         // 7. About Ark Mobile
@@ -133,83 +134,7 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showDisplaySettingsDialog() {
-        val content = layoutInflater.inflate(R.layout.dialog_display_settings, null)
-        val checkRed = content.findViewById<CheckBox>(R.id.check_red_filter)
-        val redSlider = content.findViewById<Slider>(R.id.slider_red_brightness)
-        val screenSlider = content.findViewById<Slider>(R.id.slider_screen_brightness)
-        val redLabel = content.findViewById<TextView>(R.id.tv_red_brightness)
-        val screenLabel = content.findViewById<TextView>(R.id.tv_screen_brightness)
-
-        fun percent(value: Float) = (value * 100f).roundToInt().coerceIn(2, 100)
-
-        checkRed.isChecked = isRedFilterActive
-        redSlider.value = percent(settingsManager.redFilterBrightness).toFloat()
-        screenSlider.value = percent(settingsManager.screenBrightness).toFloat()
-        redSlider.isEnabled = checkRed.isChecked
-
-        fun refreshLabels() {
-            redLabel.text = getString(R.string.label_red_filter_brightness, redSlider.value.toInt())
-            screenLabel.text = getString(R.string.label_screen_brightness, screenSlider.value.toInt())
-        }
-        refreshLabels()
-
-        val dialog = AlertDialog.Builder(this, R.style.ThemeOverlay_Ark_DisplayDialog)
-            .setTitle(R.string.setting_display_title)
-            .setView(content)
-            .setPositiveButton(android.R.string.ok, null)
-            .create()
-
-        var publishing = false
-        fun publish() {
-            if (publishing) return
-            publishing = true
-            settingsManager.redFilterBrightness = redSlider.value / 100f
-            settingsManager.screenBrightness = screenSlider.value / 100f
-            isRedFilterActive = checkRed.isChecked
-            settingsManager.isRedFilterActive = checkRed.isChecked
-            redSlider.isEnabled = checkRed.isChecked
-            refreshLabels()
-            applyThemeColors()
-            setResult(RESULT_OK, Intent().putExtra(EXTRA_RED_FILTER_ACTIVE, isRedFilterActive))
-            styleDisplayDialog(dialog)
-            dialog.window?.let { window ->
-                ScreenDisplay.apply(
-                    window,
-                    settingsManager,
-                    isRedFilterActive,
-                    ContextCompat.getColor(this, R.color.bg_dark),
-                )
-            }
-            publishing = false
-        }
-
-        checkRed.setOnCheckedChangeListener { _, _ -> publish() }
-        val onSlide = Slider.OnChangeListener { _, _, _ -> publish() }
-        val onTouch = object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(slider: Slider) = Unit
-            override fun onStopTrackingTouch(slider: Slider) = publish()
-        }
-        listOf(redSlider, screenSlider).forEach { slider ->
-            slider.addOnChangeListener(onSlide)
-            slider.addOnSliderTouchListener(onTouch)
-        }
-
-        dialog.setOnShowListener {
-            styleDisplayDialog(dialog)
-            dialog.window?.let { window ->
-                ScreenDisplay.apply(
-                    window,
-                    settingsManager,
-                    isRedFilterActive,
-                    ContextCompat.getColor(this, R.color.bg_dark),
-                )
-            }
-        }
-        dialog.show()
-    }
-
-    /** Keeps the display dialog on the dark field so light text does not clip. */
+    /** Keeps dialogs on the field color so text does not clip. */
     private fun styleDisplayDialog(dialog: AlertDialog) {
         val bg = ContextCompat.getColor(this, R.color.bg_dark)
         val ink = ContextCompat.getColor(this, R.color.text_primary)

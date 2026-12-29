@@ -13,7 +13,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.NestedScrollView
@@ -35,7 +34,7 @@ import kotlin.math.roundToInt
  * memory behavior, library search, answer presets, storage cleanup and chat
  * history.
  */
-class AiSettingsActivity : AppCompatActivity() {
+class AiSettingsActivity : ArkActivity() {
 
     private lateinit var settings: SettingsManager
     private lateinit var localAiManager: LocalAiManager

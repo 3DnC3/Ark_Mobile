@@ -3,6 +3,8 @@
 
 package com.example.arkmobile.bible
 
+import com.example.arkmobile.ArkActivity
+
 import com.example.arkmobile.TopToast
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -14,7 +16,6 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.os.Bundle
 import android.widget.Toast
 import com.example.arkmobile.AiChatActivity
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +85,7 @@ private val TRANSLATIONS = listOf(
     "WEB" to "World English Bible",
 )
 
-class BibleActivity : ComponentActivity() {
+class BibleActivity : ArkActivity() {
     private var isRedFilterActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {

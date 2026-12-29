@@ -87,14 +87,14 @@ class ProtomapsStyleTest {
         assertTrue(style.contains("\"survival\""))
         assertFalse(style.contains("\"US-PA\""))
         val markerColors = mapOf(
-            "opt-emergency" to "#6A1B9A",
+            "opt-emergency" to "#D99A1E",
             "opt-hut" to "#6A1B9A",
-            "opt-water" to "#00ACC1",
+            "opt-water" to "#38BDF8",
             "opt-spring" to "#9fd4ea",
             "opt-camp" to "#d7c4a1",
-            "opt-hospital" to "#ffb4a8",
-            "opt-fire" to "#ffb4a8",
-            "opt-police" to "#ffb4a8",
+            "opt-hospital" to "#0D9488",
+            "opt-fire" to "#D32F2F",
+            "opt-police" to "#4169E1",
         )
         for ((id, color) in markerColors) {
             assertTrue(style.contains("\"id\":\"$id\",\"type\":\"circle\""))
@@ -104,6 +104,20 @@ class ProtomapsStyleTest {
             assertFalse(ProtomapsStyle.NAMES.contains("$id-label"))
             assertFalse(ProtomapsStyle.NAMES.contains("$id-count"))
         }
+        val markerIcons = mapOf(
+            "opt-emergency" to "ark-emergency-shelter",
+            "opt-water" to "ark-emergency-water",
+            "opt-hospital" to "ark-emergency-hospital",
+            "opt-fire" to "ark-emergency-fire",
+            "opt-police" to "ark-emergency-police",
+        )
+        for ((id, image) in markerIcons) {
+            assertTrue(style.contains("\"id\":\"$id-icon\",\"type\":\"symbol\""))
+            assertTrue(style.contains("\"icon-image\":\"$image\""))
+        }
+        assertFalse(style.contains("\"id\":\"opt-hut-icon\""))
+        assertFalse(style.contains("\"id\":\"opt-spring-icon\""))
+        assertFalse(style.contains("\"id\":\"opt-camp-icon\""))
         assertTrue(style.contains("\"circle-radius\":[\"interpolate\",[\"exponential\",1.4],[\"zoom\"],10,4,14,7,16,9,18,12]"))
         assertTrue(style.contains("\"minzoom\":16"))
         assertTrue(style.contains("\"maxzoom\":12"))
@@ -120,10 +134,29 @@ class ProtomapsStyleTest {
         assertTrue(both.contains("\"survival-0\""))
         assertTrue(both.contains("\"survival-1\""))
         assertTrue(both.contains("\"id\":\"opt-hospital@0\""))
+        assertTrue(both.contains("\"id\":\"opt-hospital-icon@0\""))
+        assertTrue(both.contains("\"id\":\"opt-hospital-icon@1\""))
         assertTrue(both.contains("\"id\":\"opt-hospital-count@1\""))
         assertTrue(both.contains("\"US-MD\""))
         assertTrue(both.contains("\"US-PA\""))
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun optionalWaterFiltersAndForestFillAreValidAndVisible() {
+        val style = ProtomapsStyle.forFile(File("protomaps-us-md.pmtiles"))
+        val layers = JSONObject(style).getJSONArray("layers")
+        val byId = (0 until layers.length())
+            .map { layers.getJSONObject(it) }
+            .associateBy { it.getString("id") }
+        for (id in listOf("opt-lakes", "opt-rivers")) {
+            val filter = byId.getValue(id).getJSONArray("filter").toString()
+            assertTrue("$id filter must use geometry-type", filter.contains("[\"geometry-type\"]"))
+            assertFalse("$id filter must not mix legacy type", filter.contains("\"\$type\""))
+        }
+        val forest = byId.getValue("opt-forest").getJSONObject("paint")
+        assertEquals(0.58, forest.getDouble("fill-opacity"), 1e-9)
+        assertEquals("#2f7a3f", forest.getString("fill-color"))
     }
 
     private fun findProjectFile(relative: String): File {

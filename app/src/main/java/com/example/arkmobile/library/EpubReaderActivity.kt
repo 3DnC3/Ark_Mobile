@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -20,7 +22,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
@@ -43,7 +44,7 @@ import java.net.URLDecoder
  * with images/CSS resolved from the extracted files. "Ask Ark about this
  * page" sends the current chapter's text to the offline AI chat.
  */
-class EpubReaderActivity : AppCompatActivity() {
+class EpubReaderActivity : ArkActivity() {
     private lateinit var sourceFile: File
     private lateinit var webView: WebView
     private lateinit var titleView: TextView

@@ -117,8 +117,8 @@ internal object ProtomapsStyle {
         """{"id":"road-highway$suffix","type":"line","source":"$source","source-layer":"roads","filter":["==","kind","highway"],"paint":{"line-color":"#e7a15a","line-width":["interpolate",["linear"],["zoom"],4,0.8,12,2.4,15,5]}}""",
         """{"id":"rail$suffix","type":"line","source":"$source","source-layer":"roads","filter":["==","kind","rail"],"paint":{"line-color":"#c4a46a","line-width":1.2,"line-dasharray":[2,2]}}""",
         """{"id":"buildings$suffix","type":"fill","source":"$source","source-layer":"buildings","minzoom":13,"paint":{"fill-color":"#4c483f","fill-opacity":0.9}}""",
-        """{"id":"opt-lakes$suffix","type":"fill","source":"$source","source-layer":"water","filter":["all",["==","${'$'}type","Polygon"],["any",["==",["get","kind"],"lake"],["==",["get","kind_detail"],"lake"]]],"layout":{"visibility":"none"},"paint":{"fill-color":"#9fd4ea","fill-opacity":0.7}}""",
-        """{"id":"opt-rivers$suffix","type":"line","source":"$source","source-layer":"water","filter":["all",["==","${'$'}type","LineString"],["in",["get","kind_detail"],["literal",["river","stream"]]]],"layout":{"visibility":"none"},"paint":{"line-color":"#9fd4ea","line-width":["interpolate",["linear"],["zoom"],6,0.6,14,2.2]}}""",
+        """{"id":"opt-lakes$suffix","type":"fill","source":"$source","source-layer":"water","filter":["all",["==",["geometry-type"],"Polygon"],["any",["==",["get","kind"],"lake"],["==",["get","kind_detail"],"lake"]]],"layout":{"visibility":"none"},"paint":{"fill-color":"#9fd4ea","fill-opacity":0.7}}""",
+        """{"id":"opt-rivers$suffix","type":"line","source":"$source","source-layer":"water","filter":["all",["==",["geometry-type"],"LineString"],["in",["get","kind_detail"],["literal",["river","stream"]]]],"layout":{"visibility":"none"},"paint":{"line-color":"#9fd4ea","line-width":["interpolate",["linear"],["zoom"],6,0.6,14,2.2]}}""",
         """{"id":"boundaries$suffix","type":"line","source":"$source","source-layer":"boundaries","paint":{"line-color":"#d5d0c4","line-width":1.2,"line-dasharray":[3,2]}}""",
     )
 
@@ -135,7 +135,7 @@ internal object ProtomapsStyle {
 
     private fun optionalFills(source: String, suffix: String): List<String> = listOf(
         hiddenFill("opt-wetland$suffix", source, "landuse", kind("wetland"), "#3d6b5a"),
-        hiddenFill("opt-forest$suffix", source, "landuse", kinds("forest", "wood"), "#2f6b3a"),
+        hiddenFill("opt-forest$suffix", source, "landuse", kinds("forest", "wood"), "#2f7a3f", opacity = 0.58),
         hiddenFill("opt-farmland$suffix", source, "landuse", kinds("farmland", "farmyard", "orchard"), "#6d7342"),
         hiddenFill("opt-protected$suffix", source, "landuse", kinds("national_park", "nature_reserve", "protected_area"), "#3e6b4a"),
     )
@@ -150,16 +150,29 @@ internal object ProtomapsStyle {
         return SURVIVAL_LAYERS.flatMap { layer ->
             val id = layer.id + suffix
             val category = """["==",["get","c"],"${layer.category}"]"""
-            listOf(
-                marker(id, source, """["all",$category$state]""", layer.color),
-                countLayer(countId(id), source, """["all",$category,[">",["get","n"],1]$state]""", layer.color),
-                poi(
-                    labelId(id),
-                    source,
-                    """["all",$category,["has","name"],["==",["get","n"],1]$state]""",
-                    layer.color,
-                ),
-            )
+            val markerStyle = MapEmergencyMarkers.byCategory(layer.category)
+            buildList {
+                add(marker(id, source, """["all",$category$state]""", layer.color))
+                if (markerStyle != null) {
+                    add(
+                        markerIcon(
+                            iconId(id),
+                            source,
+                            """["all",$category,["==",["get","n"],1]$state]""",
+                            markerStyle.imageId,
+                        ),
+                    )
+                }
+                add(countLayer(countId(id), source, """["all",$category,[">",["get","n"],1]$state]""", layer.color))
+                add(
+                    poi(
+                        labelId(id),
+                        source,
+                        """["all",$category,["has","name"],["==",["get","n"],1]$state]""",
+                        layer.color,
+                    ),
+                )
+            }
         }
     }
 
@@ -173,6 +186,8 @@ internal object ProtomapsStyle {
 
     private fun countId(id: String): String = splitSuffix(id, "-count")
 
+    private fun iconId(id: String): String = splitSuffix(id, "-icon")
+
     private fun splitSuffix(id: String, piece: String): String {
         val at = id.lastIndexOf('@')
         return if (at < 0) id + piece else id.substring(0, at) + piece + id.substring(at)
@@ -181,8 +196,15 @@ internal object ProtomapsStyle {
     private fun fill(id: String, source: String, sourceLayer: String, paint: String): String =
         """{"id":"$id","type":"fill","source":"$source","source-layer":"$sourceLayer","paint":$paint}"""
 
-    private fun hiddenFill(id: String, source: String, sourceLayer: String, filter: String, color: String): String =
-        """{"id":"$id","type":"fill","source":"$source","source-layer":"$sourceLayer","filter":$filter,"layout":{"visibility":"none"},"paint":{"fill-color":"$color","fill-opacity":0.45}}"""
+    private fun hiddenFill(
+        id: String,
+        source: String,
+        sourceLayer: String,
+        filter: String,
+        color: String,
+        opacity: Double = 0.45,
+    ): String =
+        """{"id":"$id","type":"fill","source":"$source","source-layer":"$sourceLayer","filter":$filter,"layout":{"visibility":"none"},"paint":{"fill-color":"$color","fill-opacity":$opacity}}"""
 
     /**
      * Circle on the place, same zoom curve as the saved-location pin head
@@ -190,6 +212,11 @@ internal object ProtomapsStyle {
      */
     private fun marker(id: String, source: String, filter: String, color: String): String {
         return """{"id":"$id","type":"circle","source":"$source","source-layer":"pois","filter":$filter,"minzoom":0,"layout":{"visibility":"none"},"paint":{"circle-color":"$color","circle-radius":$DOT_RADIUS,"circle-stroke-width":1.5,"circle-stroke-color":"#F4F0E6"}}"""
+    }
+
+    /** White glyph centered over the colored dot. Clusters keep their count number instead. */
+    private fun markerIcon(id: String, source: String, filter: String, image: String): String {
+        return """{"id":"$id","type":"symbol","source":"$source","source-layer":"pois","filter":$filter,"minzoom":0,"layout":{"visibility":"none","icon-image":"$image","icon-allow-overlap":true,"icon-ignore-placement":true,"icon-size":["interpolate",["exponential",1.4],["zoom"],10,0.26,14,0.46,16,0.59,18,0.78]}}"""
     }
 
     private fun poi(id: String, source: String, filter: String, color: String): String {
@@ -207,12 +234,10 @@ internal object ProtomapsStyle {
         return """["in",["get","kind"],["literal",[$literal]]]"""
     }
 
-    /** Agreed shelter purple, agreed drinking-water cyan, and the colors already used for these names. */
+    /** Agreed shelter purple, and the colors already used for these names. */
     private const val COLOR_SHELTER = "#6A1B9A"
-    private const val COLOR_DRINKING = "#00ACC1"
     private const val COLOR_SPRING = "#9fd4ea"
     private const val COLOR_CAMP = "#d7c4a1"
-    private const val COLOR_SERVICE = "#ffb4a8"
 
     private data class SurvivalLayer(val id: String, val category: String, val color: String)
 
@@ -220,11 +245,11 @@ internal object ProtomapsStyle {
         SurvivalLayer("opt-spring", "spring", COLOR_SPRING),
         SurvivalLayer("opt-camp", "camp", COLOR_CAMP),
         SurvivalLayer("opt-hut", "hut", COLOR_SHELTER),
-        SurvivalLayer("opt-hospital", "hospital", COLOR_SERVICE),
-        SurvivalLayer("opt-fire", "fire", COLOR_SERVICE),
-        SurvivalLayer("opt-emergency", "shelter", COLOR_SHELTER),
-        SurvivalLayer("opt-water", "water", COLOR_DRINKING),
-        SurvivalLayer("opt-police", "police", COLOR_SERVICE),
+        SurvivalLayer("opt-hospital", "hospital", MapEmergencyMarkers.HOSPITAL.colorHex),
+        SurvivalLayer("opt-fire", "fire", MapEmergencyMarkers.FIRE.colorHex),
+        SurvivalLayer("opt-emergency", "shelter", MapEmergencyMarkers.SHELTER.colorHex),
+        SurvivalLayer("opt-water", "water", MapEmergencyMarkers.WATER.colorHex),
+        SurvivalLayer("opt-police", "police", MapEmergencyMarkers.POLICE.colorHex),
     )
     /** Grows with zoom and stays small enough to read at street level. */
     private const val DOT_RADIUS =

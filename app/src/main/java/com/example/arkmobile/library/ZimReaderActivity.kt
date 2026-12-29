@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -20,7 +22,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
@@ -39,7 +40,7 @@ import java.io.File
 /**
  * Opens one ZIM archive in a WebView. Article bytes come from libzim, not the network.
  */
-class ZimReaderActivity : AppCompatActivity() {
+class ZimReaderActivity : ArkActivity() {
     private lateinit var sourceFile: File
     private lateinit var webView: WebView
     private lateinit var titleView: TextView

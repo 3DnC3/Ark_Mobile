@@ -472,7 +472,7 @@
 
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 6. Privacy & Data -->
+        <!-- 6. Communications & Connectivity -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_privacy_settings"
             android:layout_width="match_parent"
@@ -543,7 +543,7 @@
 
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 6. Display & Accessibility -->
+        <!-- 6. Display & Visibility -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/card_display_settings"
             android:layout_width="match_parent"

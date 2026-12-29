@@ -6,6 +6,7 @@
     <color name="amber_accent">#C9C4B6</color>
     <color name="text_primary">#D5D0C4</color>
     <color name="text_secondary">#8E8A7E</color>
+    <color name="text_secondary_strong">#C8C3B6</color>
     <color name="field_green">#3DDC5A</color>
 
     <!-- Red Filter Mode Colors -->

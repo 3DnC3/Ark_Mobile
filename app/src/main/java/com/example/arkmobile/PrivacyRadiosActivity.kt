@@ -1,8 +1,12 @@
 package com.example.arkmobile
 
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.view.View
 import android.widget.ImageButton
@@ -10,29 +14,27 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlin.math.roundToInt
 
 /**
- * Privacy & Data radios. Each radio switch matches the device.
- * Allow radios must be on before a radio can be turned on.
- * Turning Allow radios off turns every radio below off.
- * System pages open one at a time; the next opens when this screen resumes.
+ * Communications & Connectivity. Each row shows the radio Android reports.
+ * A change opens one system page when Android does not allow a direct write.
  */
-class PrivacyRadiosActivity : AppCompatActivity() {
+class PrivacyRadiosActivity : ArkActivity() {
 
     private lateinit var controller: PrivacySettingsController
-    private lateinit var settingsManager: SettingsManager
-    private lateinit var masterSwitch: SwitchMaterial
-    private val rows = linkedMapOf<PrivacySettingsController.Radio, SwitchMaterial>()
-    private val queue = ArrayDeque<PrivacySettingsController.Radio>()
+    private val rows = mutableListOf<RadioRow>()
     private var syncing = false
-    private var awaitingSystem = false
-    private var goDarkActive = false
     private var askedBluetooth = false
+
+    private val radioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refresh()
+        }
+    }
 
     private val bluetoothPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -44,224 +46,154 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_privacy_radios)
         controller = PrivacySettingsController(this)
-        settingsManager = SettingsManager(this)
         askedBluetooth = savedInstanceState?.getBoolean(STATE_ASKED) == true
 
         findViewById<ImageButton>(R.id.btn_back).setOnClickListener { finish() }
         findViewById<NestedScrollView>(R.id.root_privacy_scroll)
             .setBackgroundColor(ContextCompat.getColor(this, R.color.bg_dark))
 
-        masterSwitch = addRow(
-            findViewById(R.id.master_holder),
-            getString(R.string.privacy_master_title),
-            getString(R.string.privacy_master_subtitle),
-        ).also { row ->
-            row.setOnCheckedChangeListener { _, isChecked ->
-                if (syncing) return@setOnCheckedChangeListener
-                if (isChecked) {
-                    queue.clear()
-                    awaitingSystem = false
-                    goDarkActive = false
-                    return@setOnCheckedChangeListener
-                }
-                beginTurnAllOff()
-            }
-        }
-
         val holder = findViewById<LinearLayout>(R.id.radio_holder)
         val visible = controller.visibleRadios()
         visible.forEachIndexed { index, radio ->
             if (index > 0) holder.addView(divider())
-            val subtitle = if ((radio == PrivacySettingsController.Radio.AIRPLANE) &&
-                controller.canWriteSecureSettings()
-            ) {
-                getString(R.string.privacy_airplane_subtitle_secure)
-            } else {
-                getString(subtitleFor(radio))
-            }
-            val switch = addRow(holder, getString(titleFor(radio)), subtitle)
-            switch.contentDescription = getString(titleFor(radio))
-            switch.setOnCheckedChangeListener { _, isChecked ->
+            val row = addRow(holder, getString(titleFor(radio)), getString(detailFor(radio)))
+            row.switch.contentDescription = getString(titleFor(radio))
+            row.switch.setOnCheckedChangeListener { _, isChecked ->
                 if (syncing) return@setOnCheckedChangeListener
                 onRadioWanted(radio, isChecked)
             }
-            rows[radio] = switch
+            row.root.setOnClickListener {
+                if (syncing) return@setOnClickListener
+                if (controller.linkState(radio) == WirelessShutdown.LinkState.UNKNOWN) {
+                    onRadioWanted(radio, WirelessShutdown.desiredEnabled(radio))
+                } else {
+                    row.switch.toggle()
+                }
+            }
+            rows += row.copy(radio = radio)
         }
+        refresh()
+    }
 
-        savedInstanceState?.getStringArrayList(STATE_QUEUE)?.forEach { name ->
-            runCatching { PrivacySettingsController.Radio.valueOf(name) }.getOrNull()
-                ?.takeIf { it in rows }
-                ?.let { queue.add(it) }
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(LocationManager.MODE_CHANGED_ACTION)
         }
-        awaitingSystem = savedInstanceState?.getBoolean(STATE_AWAITING) == true
-        goDarkActive = savedInstanceState?.getBoolean(STATE_GO_DARK) == true
-        syncing = true
-        masterSwitch.isChecked = savedInstanceState?.getBoolean(STATE_MASTER)
-            ?: rows.keys.any { controller.isEnabled(it) == true }
-        syncing = false
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                radioReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        refresh()
         if (!askedBluetooth && controller.needsBluetoothConnectPermission()) {
             askedBluetooth = true
-            bluetoothPermission.launch("android.permission.BLUETOOTH_CONNECT")
+            bluetoothPermission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
         }
-        if (awaitingSystem) {
-            awaitingSystem = false
-            if (goDarkActive && queue.isNotEmpty()) {
-                openNext()
-            } else if (goDarkActive) {
-                // The last system page returns here, with the queue already empty.
-                goDarkActive = false
-                refresh()
-                announceAfterGoDark()
-            }
-        }
+        refresh()
+    }
+
+    override fun onStop() {
+        runCatching { unregisterReceiver(radioReceiver) }
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putStringArrayList(STATE_QUEUE, ArrayList(queue.map { it.name }))
-        outState.putBoolean(STATE_AWAITING, awaitingSystem)
-        outState.putBoolean(STATE_GO_DARK, goDarkActive)
-        outState.putBoolean(STATE_MASTER, masterSwitch.isChecked)
         outState.putBoolean(STATE_ASKED, askedBluetooth)
     }
 
-    private fun beginTurnAllOff() {
-        queue.clear()
-        val states = rows.keys.associateWith { controller.isEnabled(it) }
-        syncing = true
-        rows.values.forEach { it.isChecked = false }
-        syncing = false
-
-        val pending = PrivacySettingsController.radiosToTurnOff(states)
-        var wrote = false
-        pending.forEach { radio ->
-            when (val plan = controller.plan(radio, enabled = false)) {
-                PrivacySettingsController.Plan.AlreadySet,
-                PrivacySettingsController.Plan.Unavailable,
-                -> Unit
-                is PrivacySettingsController.Plan.WriteAirplane -> {
-                    if (controller.writeAirplane(plan.enabled)) {
-                        wrote = true
-                    } else {
-                        queue.add(radio)
-                    }
-                }
-                is PrivacySettingsController.Plan.Open -> queue.add(radio)
-            }
-        }
-
-        if (queue.isEmpty()) {
-            goDarkActive = false
-            refresh()
-            if (wrote || pending.isEmpty() || radiosConfirmedOff()) {
-                toast(R.string.privacy_go_dark_confirm)
-            } else {
-                toast(R.string.privacy_radios_still_on)
-            }
-            return
-        }
-
-        goDarkActive = true
-        toast(R.string.privacy_go_dark_handoff)
-        openNext()
-    }
-
     private fun onRadioWanted(radio: PrivacySettingsController.Radio, enabled: Boolean) {
-        if (enabled && !masterSwitch.isChecked) {
-            toast(R.string.privacy_master_required)
-            refresh()
-            return
-        }
-        queue.clear()
-        awaitingSystem = false
-        goDarkActive = false
         when (val plan = controller.plan(radio, enabled)) {
             PrivacySettingsController.Plan.AlreadySet,
             PrivacySettingsController.Plan.Unavailable,
             -> refresh()
             is PrivacySettingsController.Plan.WriteAirplane -> {
                 if (controller.writeAirplane(plan.enabled)) {
-                    toast(R.string.privacy_airplane_changed)
                     refresh()
                 } else {
                     toast(plan.message)
-                    if (!start(plan.fallback)) {
-                        toast(R.string.privacy_open_failed)
-                        refresh()
-                    }
+                    if (!start(plan.fallback)) toast(R.string.privacy_open_failed)
+                    refresh()
                 }
             }
             is PrivacySettingsController.Plan.Open -> {
                 toast(plan.message)
-                if (!start(plan.intents)) {
-                    toast(R.string.privacy_open_failed)
-                    refresh()
-                }
+                if (!start(plan.intents)) toast(R.string.privacy_open_failed)
+                refresh()
             }
         }
-    }
-
-    /** Opens the next system page. One page at a time, because the rest would be hidden. */
-    private fun openNext() {
-        while (queue.isNotEmpty()) {
-            val radio = queue.removeFirst()
-            if (controller.isEnabled(radio) == false) continue
-            when (val plan = controller.plan(radio, enabled = false)) {
-                PrivacySettingsController.Plan.AlreadySet,
-                PrivacySettingsController.Plan.Unavailable,
-                -> continue
-                is PrivacySettingsController.Plan.WriteAirplane -> {
-                    if (!controller.writeAirplane(plan.enabled) && start(plan.fallback)) {
-                        awaitingSystem = true
-                        return
-                    }
-                }
-                is PrivacySettingsController.Plan.Open -> {
-                    if (start(plan.intents)) {
-                        awaitingSystem = true
-                        return
-                    }
-                }
-            }
-        }
-        awaitingSystem = false
-        goDarkActive = false
-        refresh()
-        announceAfterGoDark()
-    }
-
-    private fun announceAfterGoDark() {
-        when {
-            radiosConfirmedOff() -> toast(R.string.privacy_go_dark_confirm)
-            rows.keys.any { controller.isEnabled(it) == true } -> toast(R.string.privacy_radios_still_on)
-            else -> toast(R.string.privacy_radios_unconfirmed)
-        }
-    }
-
-    private fun radiosConfirmedOff(): Boolean {
-        val radios = rows.keys
-        return radios.isNotEmpty() && radios.all { controller.isEnabled(it) == false }
     }
 
     private fun refresh() {
         syncing = true
         try {
-            rows.forEach { (radio, switch) ->
-                switch.isChecked = controller.isEnabled(radio) == true
+            rows.forEach { row ->
+                val state = controller.linkState(row.radio)
+                row.switch.isChecked = WirelessShutdown.presentsOn(state)
+                row.subtitle.text = rowDetail(row.radio, state)
+                row.switch.contentDescription = getString(
+                    R.string.privacy_radio_content_description,
+                    getString(titleFor(row.radio)),
+                    stateWord(state),
+                )
             }
         } finally {
             syncing = false
         }
         ScreenDisplay.apply(
             window,
-            settingsManager,
-            settingsManager.isRedFilterActive,
+            SettingsManager(this),
+            SettingsManager(this).isRedFilterActive,
             ContextCompat.getColor(this, R.color.bg_dark),
+        )
+    }
+
+    private fun rowDetail(
+        radio: PrivacySettingsController.Radio,
+        state: WirelessShutdown.LinkState,
+    ): String {
+        return stateWord(state) + ". " + getString(detailFor(radio, state))
+    }
+
+    private fun detailFor(
+        radio: PrivacySettingsController.Radio,
+        state: WirelessShutdown.LinkState = WirelessShutdown.LinkState.UNKNOWN,
+    ): Int {
+        return when (radio) {
+            PrivacySettingsController.Radio.AIRPLANE -> if (controller.canWriteSecureSettings()) {
+                R.string.privacy_airplane_subtitle_secure
+            } else {
+                R.string.privacy_airplane_subtitle
+            }
+            PrivacySettingsController.Radio.WIFI -> R.string.privacy_wifi_subtitle
+            PrivacySettingsController.Radio.BLUETOOTH -> R.string.privacy_bluetooth_subtitle
+            PrivacySettingsController.Radio.NFC -> R.string.privacy_nfc_subtitle
+            PrivacySettingsController.Radio.LOCATION -> R.string.privacy_location_subtitle
+            PrivacySettingsController.Radio.MOBILE_DATA -> when (state) {
+                WirelessShutdown.LinkState.ON -> R.string.privacy_mobile_subtitle_on
+                WirelessShutdown.LinkState.OFF -> R.string.privacy_mobile_subtitle_off
+                WirelessShutdown.LinkState.UNKNOWN -> R.string.privacy_mobile_subtitle_unknown
+            }
+        }
+    }
+
+    private fun stateWord(state: WirelessShutdown.LinkState): String {
+        return getString(
+            when (state) {
+                WirelessShutdown.LinkState.ON -> R.string.privacy_state_on
+                WirelessShutdown.LinkState.OFF -> R.string.privacy_state_off
+                WirelessShutdown.LinkState.UNKNOWN -> R.string.privacy_state_unknown
+            },
         )
     }
 
@@ -277,10 +209,12 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         return false
     }
 
-    private fun addRow(parent: LinearLayout, title: String, subtitle: String): SwitchMaterial {
+    private fun addRow(parent: LinearLayout, title: String, subtitle: String): RadioRow {
         val row = layoutInflater.inflate(R.layout.item_privacy_radio, parent, false)
-        row.findViewById<TextView>(R.id.tv_radio_title).text = title
-        row.findViewById<TextView>(R.id.tv_radio_subtitle).text = subtitle
+        val titleView = row.findViewById<TextView>(R.id.tv_radio_title)
+        val subtitleView = row.findViewById<TextView>(R.id.tv_radio_subtitle)
+        titleView.text = title
+        subtitleView.text = subtitle
         val switch = row.findViewById<SwitchMaterial>(R.id.switch_radio)
         switch.id = View.generateViewId()
         switch.isUseMaterialThemeColors = false
@@ -290,7 +224,12 @@ class PrivacyRadiosActivity : AppCompatActivity() {
             if (!syncing) switch.toggle()
         }
         parent.addView(row)
-        return switch
+        return RadioRow(
+            radio = PrivacySettingsController.Radio.AIRPLANE,
+            root = row,
+            switch = switch,
+            subtitle = subtitleView,
+        )
     }
 
     private fun divider(): View {
@@ -312,11 +251,14 @@ class PrivacyRadiosActivity : AppCompatActivity() {
         TopToast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
+    private data class RadioRow(
+        val radio: PrivacySettingsController.Radio,
+        val root: View,
+        val switch: SwitchMaterial,
+        val subtitle: TextView,
+    )
+
     companion object {
-        private const val STATE_QUEUE = "privacy_queue"
-        private const val STATE_AWAITING = "privacy_awaiting"
-        private const val STATE_GO_DARK = "privacy_go_dark"
-        private const val STATE_MASTER = "privacy_master"
         private const val STATE_ASKED = "privacy_asked_bluetooth"
 
         fun createIntent(context: Context): Intent {
@@ -331,17 +273,6 @@ class PrivacyRadiosActivity : AppCompatActivity() {
                 PrivacySettingsController.Radio.NFC -> R.string.privacy_nfc_title
                 PrivacySettingsController.Radio.LOCATION -> R.string.privacy_location_title
                 PrivacySettingsController.Radio.MOBILE_DATA -> R.string.privacy_mobile_title
-            }
-        }
-
-        private fun subtitleFor(radio: PrivacySettingsController.Radio): Int {
-            return when (radio) {
-                PrivacySettingsController.Radio.AIRPLANE -> R.string.privacy_airplane_subtitle
-                PrivacySettingsController.Radio.WIFI -> R.string.privacy_wifi_subtitle
-                PrivacySettingsController.Radio.BLUETOOTH -> R.string.privacy_bluetooth_subtitle
-                PrivacySettingsController.Radio.NFC -> R.string.privacy_nfc_subtitle
-                PrivacySettingsController.Radio.LOCATION -> R.string.privacy_location_subtitle
-                PrivacySettingsController.Radio.MOBILE_DATA -> R.string.privacy_mobile_subtitle
             }
         }
     }

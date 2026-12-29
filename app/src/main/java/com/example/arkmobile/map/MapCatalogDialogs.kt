@@ -1,9 +1,15 @@
 package com.example.arkmobile.map
 
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ImageSpan
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
@@ -21,7 +27,7 @@ import com.example.arkmobile.library.LibraryDownloadService
 
 internal object MapCatalogDialogs {
     /** One basic map style switch shown above the catalog layers. */
-    data class BaseLayerOption(val label: String, val checked: Boolean)
+    data class BaseLayerOption(val id: String, val label: String, val checked: Boolean)
 
     private val countryNames = mapOf(
         "US" to R.string.map_country_us,
@@ -210,7 +216,7 @@ internal object MapCatalogDialogs {
             })
             baseLayers.forEachIndexed { index, layer ->
                 column.addView(CheckBox(activity).apply {
-                    text = layer.label
+                    text = iconLabel(activity, layer.label, layer.id)
                     setTextColor(ink)
                     buttonTintList = ColorStateList.valueOf(accent)
                     isChecked = layer.checked
@@ -232,7 +238,7 @@ internal object MapCatalogDialogs {
                 val onPhone = MapDataCatalog.onPhone(layer, hasBasicMap, hasElevation)
                 var suppress = false
                 val box = CheckBox(activity).apply {
-                    text = layer.name
+                    text = iconLabel(activity, layer.name, layer.id)
                     setTextColor(ink)
                     buttonTintList = ColorStateList.valueOf(accent)
                     isChecked = onPhone && layer.id in enabled
@@ -283,6 +289,45 @@ internal object MapCatalogDialogs {
         layersDialog = dialog
         dialog.setOnShowListener { style(dialog) }
         dialog.show()
+    }
+
+    /** Layer name preceded by a colored icon; emergency layers reuse their map marker style. */
+    private fun iconLabel(
+        activity: AppCompatActivity,
+        name: String,
+        key: String,
+    ): CharSequence {
+        val drawable = MapLayerIcons.drawable(activity, key)
+        val size = drawable.intrinsicWidth.coerceAtLeast(1)
+        drawable.setBounds(0, 0, size, size)
+        val label = SpannableStringBuilder()
+        label.append(" ")
+        label.setSpan(CenteredImageSpan(drawable), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        label.append("  ")
+        label.append(name)
+        return label
+    }
+
+    /** Centers ImageSpan drawables on the checkbox text line on every supported API level. */
+    private class CenteredImageSpan(drawable: Drawable) : ImageSpan(drawable) {
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint,
+        ) {
+            val image = drawable ?: return
+            canvas.save()
+            val transY = ((bottom - top) - image.bounds.height()) / 2
+            canvas.translate(x, (top + transY).toFloat())
+            image.draw(canvas)
+            canvas.restore()
+        }
     }
 
     private fun countrySpinner(activity: AppCompatActivity, labels: List<String>, ink: Int): Spinner {

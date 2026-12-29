@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -15,7 +17,6 @@ import android.widget.TextView
 import android.view.ViewGroup
 import android.text.Html
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.PinchZoom
@@ -31,7 +32,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.nio.charset.Charset
 
-class TextDocumentReaderActivity : AppCompatActivity() {
+class TextDocumentReaderActivity : ArkActivity() {
     private lateinit var libraryDir: File
     private lateinit var relativePath: String
     private lateinit var sourceFile: File

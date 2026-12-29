@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -14,7 +16,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
 import com.example.arkmobile.LibraryStorageManager
@@ -76,7 +77,7 @@ object CsvParser {
  * Table reader for CSV reference data: header row highlighted, cells in a
  * horizontally scrollable grid, Ask Ark sends the raw table text.
  */
-class CsvReaderActivity : AppCompatActivity() {
+class CsvReaderActivity : ArkActivity() {
     private lateinit var sourceFile: File
     private lateinit var table: LinearLayout
     private lateinit var askButton: Button

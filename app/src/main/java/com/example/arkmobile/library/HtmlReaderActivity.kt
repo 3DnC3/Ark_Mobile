@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.annotation.SuppressLint
@@ -18,7 +20,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.AiChatActivity
@@ -39,7 +40,7 @@ import java.io.File
  * assets/pages), external links identified via dialog. "Ask Ark" sends
  * the page's stripped text to the offline AI chat.
  */
-class HtmlReaderActivity : AppCompatActivity() {
+class HtmlReaderActivity : ArkActivity() {
     private lateinit var sourceFile: File
     private lateinit var webView: WebView
     private lateinit var askButton: Button

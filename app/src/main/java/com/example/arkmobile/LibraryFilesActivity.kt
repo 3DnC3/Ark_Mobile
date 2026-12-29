@@ -14,7 +14,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.widget.doAfterTextChanged
@@ -39,7 +38,7 @@ import java.io.File
  * Settings library list. Search, filter, and sort run on the files already loaded.
  * Delete goes through [LibraryFileIndex.delete].
  */
-class LibraryFilesActivity : AppCompatActivity() {
+class LibraryFilesActivity : ArkActivity() {
 
     private lateinit var storage: LibraryStorageManager
     private lateinit var settings: SettingsManager

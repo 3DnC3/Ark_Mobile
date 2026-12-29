@@ -40,7 +40,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -85,7 +84,7 @@ import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
 
-class AiChatActivity : AppCompatActivity() {
+class AiChatActivity : ArkActivity() {
 
     private lateinit var localAiManager: LocalAiManager
     private lateinit var storageManager: LibraryStorageManager

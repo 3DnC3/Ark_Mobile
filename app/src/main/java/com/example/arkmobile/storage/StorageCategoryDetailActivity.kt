@@ -1,5 +1,7 @@
 package com.example.arkmobile.storage
 
+import com.example.arkmobile.ArkActivity
+
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -17,7 +19,6 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -39,7 +40,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-class StorageCategoryDetailActivity : AppCompatActivity() {
+class StorageCategoryDetailActivity : ArkActivity() {
 
     private lateinit var settings: SettingsManager
     private var isRedFilterActive = false

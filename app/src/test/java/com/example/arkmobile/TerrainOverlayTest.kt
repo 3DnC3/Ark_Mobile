@@ -3,9 +3,11 @@ package com.example.arkmobile
 import com.example.arkmobile.map.ElevationFiles
 import com.example.arkmobile.map.ElevationTileRecord
 import com.example.arkmobile.map.MapDataCatalog
+import com.example.arkmobile.map.Skadi
 import com.example.arkmobile.map.TerrainOverlay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlin.math.abs
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -60,6 +62,27 @@ class TerrainOverlayTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun elevationAndSlopeRastersUseVisibleColorRamps() {
+        val low = Skadi.Grid(5, 5, 0.0, 0.0, 0.01, IntArray(25) { 5 })
+        val high = Skadi.Grid(5, 5, 0.0, 0.0, 0.01, IntArray(25) { 80 })
+        val lowColor = Skadi.elevationArgb(low).first()
+        val highColor = Skadi.elevationArgb(high).first()
+        assertTrue(channelDiff(lowColor, highColor) > 40)
+
+        val flatSlope = Skadi.slopeArgb(low).first()
+        val ramp = IntArray(25) { index -> 100 + (index % 5) * (index % 5) * 20 }
+        val tilted = Skadi.slopeArgb(Skadi.Grid(5, 5, 0.0, 0.0, 0.01, ramp)).filter { it != 0 }
+        assertTrue(tilted.distinct().size > 1)
+        assertTrue(channelDiff(flatSlope, tilted.first()) > 20)
+    }
+
+    private fun channelDiff(a: Int, b: Int): Int = maxOf(
+        abs((a shr 16 and 0xFF) - (b shr 16 and 0xFF)),
+        abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)),
+        abs((a and 0xFF) - (b and 0xFF)),
+    )
 
     private fun assertVisibleRaster(raster: TerrainOverlay.Raster, expectedId: String) {
         assertEquals(expectedId, raster.id)

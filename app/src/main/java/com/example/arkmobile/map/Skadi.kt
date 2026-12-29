@@ -18,6 +18,7 @@ internal object Skadi {
     const val FULL_WIDTH = 3601
     const val UNCOMPRESSED_BYTES = 3601L * 3601L * 2L
     const val SAMPLE_STEP = 14
+    private const val HILLSHADE_GAIN = 3.0
     private const val BASE = "https://elevation-tiles-prod.s3.amazonaws.com/skadi/"
 
     data class Cell(val lat: Int, val lon: Int) {
@@ -159,32 +160,76 @@ internal object Skadi {
         return Grid(width, width, cell.west, cell.south, degrees, heights)
     }
 
-    fun elevationArgb(grid: Grid): IntArray = colorize(grid) { height, min, span ->
-        val shade = (40 + ((height - min) / span) * 180).roundToInt().coerceIn(0, 255)
-        argb(180, shade, shade, shade)
+    /**
+     * Hypsometric tint on absolute height. Fixed breaks keep local relief
+     * visible on coastal plains where one 1-degree tile can span hundreds
+     * of metres and a tile-relative stretch would flatten the view.
+     */
+    fun elevationArgb(grid: Grid): IntArray = colorize(grid) { height, _, _ ->
+        val (r, g, b) = elevationRgb(height.toDouble())
+        argb(225, r, g, b)
     }
+
+    private data class RampStop(val height: Double, val red: Int, val green: Int, val blue: Int)
+
+    private fun elevationRgb(height: Double): Triple<Int, Int, Int> {
+        val first = ELEVATION_RAMP.first()
+        if (height <= first.height) return Triple(first.red, first.green, first.blue)
+        val last = ELEVATION_RAMP.last()
+        if (height >= last.height) return Triple(last.red, last.green, last.blue)
+        for (index in 1 until ELEVATION_RAMP.size) {
+            val low = ELEVATION_RAMP[index - 1]
+            val high = ELEVATION_RAMP[index]
+            if (height > high.height) continue
+            val t = ((height - low.height) / (high.height - low.height)).coerceIn(0.0, 1.0)
+            return Triple(
+                (low.red + (high.red - low.red) * t).roundToInt(),
+                (low.green + (high.green - low.green) * t).roundToInt(),
+                (low.blue + (high.blue - low.blue) * t).roundToInt(),
+            )
+        }
+        return Triple(last.red, last.green, last.blue)
+    }
+
+    private val ELEVATION_RAMP = listOf(
+        RampStop(0.0, 31, 111, 120),
+        RampStop(5.0, 47, 138, 122),
+        RampStop(15.0, 88, 163, 95),
+        RampStop(30.0, 157, 182, 92),
+        RampStop(60.0, 208, 180, 95),
+        RampStop(100.0, 201, 138, 85),
+        RampStop(200.0, 168, 100, 79),
+        RampStop(400.0, 191, 165, 142),
+        RampStop(800.0, 221, 210, 194),
+        RampStop(1500.0, 244, 239, 230),
+    )
 
     fun hillshadeArgb(grid: Grid): IntArray {
         val zenith = Math.toRadians(45.0)
         val azimuth = Math.toRadians(315.0)
+        val flat = cos(zenith)
         return shade(grid) { dzdx, dzdy ->
             val slope = atan(sqrt(dzdx * dzdx + dzdy * dzdy))
             val aspect = atan2(dzdx, dzdy)
             val value = cos(zenith) * cos(slope) + sin(zenith) * sin(slope) * cos(azimuth - aspect)
-            val shade = (value.coerceIn(0.0, 1.0) * 255).roundToInt()
+            // Lowlands give only a few degrees of variation; stretch around
+            // the flat-ground value so gentle relief still reads as shading.
+            val stretched = (flat + (value - flat) * HILLSHADE_GAIN).coerceIn(0.0, 1.0)
+            val shade = (stretched * 255).roundToInt()
             argb(170, shade, shade, shade)
         }
     }
 
     fun slopeArgb(grid: Grid): IntArray = shade(grid) { dzdx, dzdy ->
         val degrees = Math.toDegrees(atan(sqrt(dzdx * dzdx + dzdy * dzdy)))
-        val color = when {
-            degrees < 5 -> argb(150, 70, 130, 70)
-            degrees < 15 -> argb(160, 190, 170, 60)
-            degrees < 30 -> argb(170, 190, 110, 40)
-            else -> argb(180, 170, 50, 40)
+        when {
+            degrees < 0.5 -> argb(215, 44, 132, 126)
+            degrees < 1.5 -> argb(215, 70, 150, 86)
+            degrees < 3.0 -> argb(215, 158, 176, 72)
+            degrees < 6.0 -> argb(215, 214, 158, 56)
+            degrees < 12.0 -> argb(215, 208, 98, 52)
+            else -> argb(215, 188, 48, 54)
         }
-        color
     }
 
     fun aspectArgb(grid: Grid): IntArray = shade(grid) { dzdx, dzdy ->

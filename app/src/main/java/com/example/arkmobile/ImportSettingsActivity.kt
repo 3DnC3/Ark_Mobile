@@ -11,7 +11,6 @@ import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isNotEmpty
 import androidx.core.widget.NestedScrollView
@@ -24,7 +23,7 @@ import kotlin.math.roundToInt
  * Choices used by Import files. An empty folder keeps documents in the documents
  * folder and maps in the maps folder.
  */
-class ImportSettingsActivity : AppCompatActivity() {
+class ImportSettingsActivity : ArkActivity() {
 
     private lateinit var settings: SettingsManager
     private var isRedFilterActive = false

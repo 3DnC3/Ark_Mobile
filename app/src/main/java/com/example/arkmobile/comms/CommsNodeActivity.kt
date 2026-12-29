@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -9,7 +11,6 @@ import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
@@ -17,7 +18,7 @@ import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import kotlinx.coroutines.launch
 
-class CommsNodeActivity : AppCompatActivity() {
+class CommsNodeActivity : ArkActivity() {
 
     private var redFilterActive = false
     private var filled = false

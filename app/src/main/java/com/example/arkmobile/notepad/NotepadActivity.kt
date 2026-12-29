@@ -1,5 +1,7 @@
 package com.example.arkmobile.notepad
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.Manifest
@@ -14,7 +16,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import com.example.arkmobile.ImageViewerActivity
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -89,7 +90,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class NotepadActivity : ComponentActivity() {
+class NotepadActivity : ArkActivity() {
     private var isRedFilterActive = false
 
     override fun onCreate(savedInstanceState: Bundle?) {

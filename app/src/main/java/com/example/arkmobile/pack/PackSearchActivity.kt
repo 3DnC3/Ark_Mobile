@@ -1,5 +1,7 @@
 package com.example.arkmobile.pack
 
+import com.example.arkmobile.ArkActivity
+
 import android.content.Context
 import android.os.SystemClock
 import android.content.Intent
@@ -14,7 +16,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.arkmobile.R
@@ -35,7 +36,7 @@ import kotlinx.coroutines.withContext
  * Shows passages from the offline manual pack. It does not load a chat model
  * and it does not open the library database.
  */
-class PackSearchActivity : AppCompatActivity() {
+class PackSearchActivity : ArkActivity() {
 
     private var searchGeneration = 0
     private var shownPassages: List<PackPassage> = emptyList()

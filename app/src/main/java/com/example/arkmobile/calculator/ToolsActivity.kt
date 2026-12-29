@@ -1,9 +1,10 @@
 package com.example.arkmobile.calculator
 
+import com.example.arkmobile.ArkActivity
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -51,7 +52,7 @@ import com.example.arkmobile.ui.arkDarkColorScheme
 import com.example.arkmobile.SettingsManager
 
 @OptIn(ExperimentalMaterial3Api::class)
-class ToolsActivity : ComponentActivity() {
+class ToolsActivity : ArkActivity() {
 
     private var isRedFilterActive = false
 

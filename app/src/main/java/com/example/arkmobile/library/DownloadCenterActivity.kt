@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -17,7 +19,6 @@ import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
@@ -36,7 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class DownloadCenterActivity : AppCompatActivity() {
+class DownloadCenterActivity : ArkActivity() {
 
     enum class ProviderMode {
         KIWIX_CATALOG,

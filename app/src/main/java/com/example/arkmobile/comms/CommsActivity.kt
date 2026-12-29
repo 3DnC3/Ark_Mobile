@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -12,7 +14,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
@@ -23,7 +24,7 @@ import com.example.arkmobile.ScreenDisplay
 import com.example.arkmobile.SettingsManager
 import kotlinx.coroutines.launch
 
-class CommsActivity : AppCompatActivity() {
+class CommsActivity : ArkActivity() {
 
     private var redFilterActive = false
     private val radios = mutableListOf<FoundRadio>()

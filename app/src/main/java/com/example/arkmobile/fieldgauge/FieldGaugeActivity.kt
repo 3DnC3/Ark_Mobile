@@ -1,10 +1,11 @@
 package com.example.arkmobile.fieldgauge
 
+import com.example.arkmobile.ArkActivity
+
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -40,7 +41,7 @@ enum class Tool(val title: String) {
     LOG("Measurement log"), CALIBRATE("Calibrate")
 }
 
-class FieldGaugeActivity : ComponentActivity() {
+class FieldGaugeActivity : ArkActivity() {
     private lateinit var sensor: TiltSensor
     private var isRedFilterActive = false
 

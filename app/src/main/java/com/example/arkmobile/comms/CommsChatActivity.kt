@@ -1,5 +1,7 @@
 package com.example.arkmobile.comms
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -13,7 +15,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.DiffUtil
@@ -28,7 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import java.text.DateFormat
 import java.util.Date
 
-class CommsChatActivity : AppCompatActivity() {
+class CommsChatActivity : ArkActivity() {
 
     private var redFilterActive = false
     private var conversationId = ""

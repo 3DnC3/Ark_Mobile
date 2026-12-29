@@ -1,12 +1,13 @@
 package com.example.arkmobile.locker.ui
 
+import com.example.arkmobile.ArkActivity
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -20,7 +21,7 @@ import com.example.arkmobile.locker.work.ExpiryWorker
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
-class LockerActivity : ComponentActivity() {
+class LockerActivity : ArkActivity() {
 
     private var isRedFilterActive = false
 

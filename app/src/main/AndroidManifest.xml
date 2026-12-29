@@ -8,6 +8,11 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Not granted on a normal install. Allows a privileged or adb-granted install to set Airplane Mode. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -50,7 +55,10 @@
             <action android:name="android.bluetooth.adapter.action.REQUEST_ENABLE" />
         </intent>
         <intent>
-            <action android:name="android.bluetooth.adapter.action.REQUEST_DISABLE" />
+            <action android:name="android.settings.WIRELESS_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.DATA_USAGE_SETTINGS" />
         </intent>
         <intent>
             <action android:name="android.settings.NFC_SETTINGS" />
@@ -117,6 +125,10 @@
 
         <activity
             android:name=".PrivacyRadiosActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".DisplaySettingsActivity"
             android:exported="false" />
 
         <activity

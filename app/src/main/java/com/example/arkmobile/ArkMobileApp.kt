@@ -16,6 +16,7 @@ import timber.log.Timber
 class ArkMobileApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        runCatching { DisplayController.applyNightMode(this) }
         AndroidContextHolder.context = applicationContext
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             Timber.plant(Timber.DebugTree())

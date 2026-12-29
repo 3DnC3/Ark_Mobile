@@ -1,5 +1,7 @@
 package com.example.arkmobile.map
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.Manifest
@@ -38,7 +40,6 @@ import android.widget.ListView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
@@ -84,7 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class MapViewerActivity : AppCompatActivity() {
+class MapViewerActivity : ArkActivity() {
 
     private lateinit var mapManager: OfflineMapManager
     private lateinit var memoryRepository: MapMemoryRepository
@@ -109,6 +110,9 @@ class MapViewerActivity : AppCompatActivity() {
     private var centerOnNextFix = false
     private var openingPlaced = false
     private var userMovedMap = false
+    private var pendingCenter: PendingCenter? = null
+
+    private data class PendingCenter(val latitude: Double, val longitude: Double, val zoom: Double)
     private var popupPin: MapMemoryPin? = null
     private var measuring = false
     private var returnMeasureMode = false
@@ -388,6 +392,7 @@ class MapViewerActivity : AppCompatActivity() {
         ready.uiSettings.isLogoEnabled = false
         ready.uiSettings.isAttributionEnabled = false
         ready.addOnCameraIdleListener {
+            pendingCenter = null
             saveLastCameraPosition()
         }
         ready.addOnCameraMoveStartedListener { reason ->
@@ -451,14 +456,31 @@ class MapViewerActivity : AppCompatActivity() {
 
     private fun centerCamera(latitude: Double, longitude: Double, zoom: Double?, animate: Boolean = true) {
         val map = maplibreMap ?: return
-        val update = if (zoom == null) {
-            CameraUpdateFactory.newLatLng(LatLng(latitude, longitude))
-        } else {
-            CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), zoom)
-        }
-        if (animate) {
+        val current = map.cameraPosition
+        val targetZoom = zoom ?: current.zoom
+        val pending = pendingCenter
+        if (pending != null &&
+            kotlin.math.abs(pending.latitude - latitude) < 1e-6 &&
+            kotlin.math.abs(pending.longitude - longitude) < 1e-6 &&
+            kotlin.math.abs(pending.zoom - targetZoom) < 1e-3
+        ) return
+        val currentTarget = current.target
+        if (currentTarget != null &&
+            kotlin.math.abs(currentTarget.latitude - latitude) < 1e-6 &&
+            kotlin.math.abs(currentTarget.longitude - longitude) < 1e-6 &&
+            kotlin.math.abs(current.zoom - targetZoom) < 1e-3
+        ) return
+        val target = CameraPosition.Builder(current)
+            .target(LatLng(latitude, longitude))
+            .zoom(targetZoom)
+            .build()
+        val update = CameraUpdateFactory.newCameraPosition(target)
+        if (animate && pending == null) {
+            // MapLibre 13.8 corrupts the camera when a fly-to starts while another is running.
             map.animateCamera(update, 500)
+            pendingCenter = PendingCenter(latitude, longitude, targetZoom)
         } else {
+            pendingCenter = null
             map.moveCamera(update)
         }
     }
@@ -504,6 +526,7 @@ class MapViewerActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tv_map_subtitle).text = getString(R.string.map_credit)
         val camera = map.cameraPosition
         map.setStyle(Style.Builder().fromJson(ProtomapsStyle.forFiles(files))) {
+            setupEmergencyMarkerImages(it)
             reloadPins()
             reloadMeasure()
             reloadRouteLine()
@@ -549,12 +572,23 @@ class MapViewerActivity : AppCompatActivity() {
             style.getLayer(layerId)?.setProperties(PropertyFactory.visibility(value))
         }
         apply(id)
+        apply("$id-icon")
         apply("$id-label")
         apply("$id-count")
         for (index in 0 until 32) {
             apply("$id@$index")
+            apply("$id-icon@$index")
             apply("$id-label@$index")
             apply("$id-count@$index")
+        }
+    }
+
+    private fun setupEmergencyMarkerImages(style: Style) {
+        val density = resources.displayMetrics.density
+        for (marker in MapEmergencyMarkers.ALL) {
+            if (style.getImage(marker.imageId) == null) {
+                style.addImage(marker.imageId, MapEmergencyMarkers.glyphBitmap(marker.glyph, density))
+            }
         }
     }
 
@@ -1166,6 +1200,7 @@ class MapViewerActivity : AppCompatActivity() {
     private fun showLayerDialog() {
         val base = styleLayers.map { (layer, _) ->
             MapCatalogDialogs.BaseLayerOption(
+                id = layer.storageKey,
                 label = getString(layer.labelRes),
                 checked = layer in visibleLayers,
             )
@@ -1340,14 +1375,11 @@ class MapViewerActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             val prepared = withContext(Dispatchers.IO) {
-                runCatching { TerrainOverlay.prepare(directory, modes) }
-                    .onFailure { timber.log.Timber.tag(TAG).w(it, "Terrain prepare failed") }
-                    .getOrNull()
+                runCatching { TerrainOverlay.prepare(directory, modes) }.getOrNull()
             } ?: return@launch
             if (ticket != terrainTicket) return@launch
             val style = maplibreMap?.style ?: return@launch
             runCatching { TerrainOverlay.attach(style, prepared) }
-                .onFailure { timber.log.Timber.tag(TAG).w(it, "Terrain attach failed") }
         }
     }
 
@@ -1725,28 +1757,8 @@ class MapViewerActivity : AppCompatActivity() {
         val emptySource = GeoJsonSource(USER_LOCATION_SOURCE, FeatureCollection.fromFeatures(emptyList()))
         style.addSource(emptySource)
 
-        val accuracyLayer = CircleLayer(USER_LOCATION_ACCURACY_LAYER, USER_LOCATION_SOURCE).withProperties(
-            PropertyFactory.circleColor("#203B82F6"),
-            PropertyFactory.circleStrokeColor("#403B82F6"),
-            PropertyFactory.circleStrokeWidth(1f),
-            PropertyFactory.circleRadius(
-                Expression.interpolate(
-                    Expression.exponential(1.5),
-                    Expression.zoom(),
-                    Expression.stop(5, 3),
-                    Expression.stop(13, 15),
-                    Expression.stop(18, 50),
-                ),
-            ),
-        )
-
-        val dotLayer = CircleLayer(USER_LOCATION_DOT_LAYER, USER_LOCATION_SOURCE).withProperties(
-            PropertyFactory.circleColor("#3B82F6"),
-            PropertyFactory.circleStrokeColor("#FFFFFF"),
-            PropertyFactory.circleStrokeWidth(2.5f),
-            PropertyFactory.circleRadius(7f),
-        )
-
+        // The user position is a bare navigation triangle that rotates with
+        // heading, without the old dot or accuracy ring around it.
         val arrowLayer = SymbolLayer(USER_LOCATION_ARROW_LAYER, USER_LOCATION_SOURCE).withProperties(
             PropertyFactory.iconImage(USER_LOCATION_ARROW_IMAGE),
             PropertyFactory.iconRotate(Expression.get("bearing")),
@@ -1756,8 +1768,6 @@ class MapViewerActivity : AppCompatActivity() {
             PropertyFactory.iconSize(0.9f),
         )
 
-        style.addLayer(accuracyLayer)
-        style.addLayer(dotLayer)
         style.addLayer(arrowLayer)
     }
 
@@ -1799,17 +1809,35 @@ class MapViewerActivity : AppCompatActivity() {
         if (openingPlaced || maplibreMap == null) return
         openingPlaced = true
         val announce = ProtomapsDownloads.state.value is ProtomapsDownloadState.Idle
-        centerOnSavedOrMiddle(null)
+        val saved = getLastCameraPosition()
+        val zoom = saved?.zoom ?: archiveZoom
+        val baseLat = saved?.target?.latitude ?: archiveLat
+        val baseLon = saved?.target?.longitude ?: archiveLon
         if (!gpsProviderOn()) {
+            centerCamera(baseLat, baseLon, zoom, animate = false)
             if (announce) showDetails(getString(R.string.map_start_middle))
             return
         }
         if (!hasLocationPermission()) {
+            centerCamera(baseLat, baseLon, zoom, animate = false)
             centerOnNextFix = true
             locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             return
         }
-        requestGpsCenter(respectPan = true, announce = announce)
+        val manager = getSystemService(LocationManager::class.java)
+        val fix = lastLocation ?: manager?.let { locationManager ->
+            lastKnownFix(locationManager, LocationManager.GPS_PROVIDER)
+                ?: lastKnownFix(locationManager, LocationManager.NETWORK_PROVIDER)
+        }
+        if (fix != null && !userMovedMap) {
+            noteHeadingFix(fix)
+            centerCamera(fix.latitude, fix.longitude, zoom, animate = false)
+            if (announce) showDetails(getString(R.string.map_start_gps))
+        } else {
+            centerCamera(baseLat, baseLon, zoom, animate = false)
+            if (announce) showDetails(getString(R.string.map_gps_waiting))
+        }
+        startContinuousLocationUpdates()
     }
 
     private fun saveLastCameraPosition() {
@@ -1965,7 +1993,6 @@ class MapViewerActivity : AppCompatActivity() {
 
 
     companion object {
-        private const val TAG = "MapViewer"
         private const val EXTRA_RED_FILTER_ACTIVE = "extra_red_filter_active"
         private const val EXTRA_MAP_PATH = "extra_map_path"
         const val EXTRA_RETURN_MEASURE = "extra_return_measure"
@@ -1973,8 +2000,6 @@ class MapViewerActivity : AppCompatActivity() {
         private const val PIN_IMAGE = "ark-pin"
 
         private const val USER_LOCATION_SOURCE = "user-location-source"
-        private const val USER_LOCATION_ACCURACY_LAYER = "user-location-accuracy-layer"
-        private const val USER_LOCATION_DOT_LAYER = "user-location-dot-layer"
         private const val USER_LOCATION_ARROW_LAYER = "user-location-arrow-layer"
         private const val USER_LOCATION_ARROW_IMAGE = "user-location-arrow-icon"
 

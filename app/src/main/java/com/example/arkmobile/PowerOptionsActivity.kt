@@ -8,7 +8,6 @@ import android.view.View
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isNotEmpty
 import androidx.core.widget.NestedScrollView
@@ -28,7 +27,7 @@ import kotlin.math.roundToInt
  * [PowerResourceManager] policy used by indexing, imports, and AI knowledge
  * work. Shows only live values the platform can actually provide.
  */
-class PowerOptionsActivity : AppCompatActivity() {
+class PowerOptionsActivity : ArkActivity() {
 
     private lateinit var settings: SettingsManager
     private var isRedFilterActive = false

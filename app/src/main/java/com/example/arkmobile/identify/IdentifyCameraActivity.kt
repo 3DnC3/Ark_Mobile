@@ -1,5 +1,7 @@
 package com.example.arkmobile.identify
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -11,7 +13,6 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -29,7 +30,7 @@ import java.io.File
  * FileProvider URIs (observed on the LM-V600: capture silently lost), and
  * the thumbnail-only contract starves pill-imprint reading.
  */
-class IdentifyCameraActivity : AppCompatActivity() {
+class IdentifyCameraActivity : ArkActivity() {
 
     private var imageCapture: ImageCapture? = null
 

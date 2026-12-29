@@ -1,5 +1,7 @@
 package com.example.arkmobile.library
 
+import com.example.arkmobile.ArkActivity
+
 
 import com.example.arkmobile.TopToast
 import android.content.Context
@@ -27,7 +29,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.lifecycleScope
@@ -50,7 +51,7 @@ import kotlin.math.sqrt
  * On-demand PDF page renderer. The single worker serializes PdfRenderer access, and only
  * RecyclerView's nearby pages hold bitmaps at once.
  */
-class PdfReaderActivity : AppCompatActivity() {
+class PdfReaderActivity : ArkActivity() {
     private val rendererWorker: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var libraryDir: File

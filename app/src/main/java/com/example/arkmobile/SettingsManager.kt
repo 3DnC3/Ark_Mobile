@@ -21,6 +21,14 @@ class SettingsManager(context: Context) {
         get() = prefs.getBoolean(KEY_RED_FILTER, false)
         set(value) = prefs.edit { putBoolean(KEY_RED_FILTER, value) }
 
+    /**
+     * The user asked for Wireless Shutdown. This is not the verified radio state.
+     * The screen recomputes OFF, PARTIALLY ACTIVE, or ACTIVE from the phone.
+     */
+    var wirelessShutdownRequested: Boolean
+        get() = prefs.getBoolean(KEY_WIRELESS_SHUTDOWN, false)
+        set(value) = prefs.edit { putBoolean(KEY_WIRELESS_SHUTDOWN, value) }
+
     /** Window brightness while the red filter is on, from 0.02 to 1. */
     var redFilterBrightness: Float
         get() = prefs.getFloat(KEY_RED_FILTER_BRIGHTNESS, RedFilter.DEFAULT_BRIGHTNESS)
@@ -90,13 +98,128 @@ class SettingsManager(context: Context) {
         }
         set(value) = prefs.edit { putString(KEY_STORAGE_SORT, value.name) }
 
-    /** Window brightness while the red filter is off. */
+    /** Screen brightness inside ARK. Independent of [redFilterBrightness]. */
     var screenBrightness: Float
         get() = prefs.getFloat(KEY_SCREEN_BRIGHTNESS, ScreenDisplay.DEFAULT_LEVEL)
             .coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
         set(value) = prefs.edit {
             putFloat(KEY_SCREEN_BRIGHTNESS, value.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS))
         }
+
+    /** When true, ARK leaves the window brightness to Android and does not dim it. */
+    var automaticBrightness: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_AUTO_BRIGHTNESS, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_AUTO_BRIGHTNESS, value) }
+
+    var dayBrightness: Float
+        get() = level(KEY_DISPLAY_DAY_BRIGHTNESS, ScreenDisplay.DEFAULT_LEVEL)
+        set(value) = prefs.edit { putFloat(KEY_DISPLAY_DAY_BRIGHTNESS, clampLevel(value)) }
+
+    var nightBrightness: Float
+        get() = level(KEY_DISPLAY_NIGHT_BRIGHTNESS, DisplaySchedule.DEFAULT_NIGHT_BRIGHTNESS)
+        set(value) = prefs.edit { putFloat(KEY_DISPLAY_NIGHT_BRIGHTNESS, clampLevel(value)) }
+
+    var displayThemeMode: DisplaySchedule.ThemeMode
+        get() {
+            val stored = prefs.getString(KEY_DISPLAY_THEME, null)
+            return runCatching { DisplaySchedule.ThemeMode.valueOf(stored.orEmpty()) }
+                .getOrDefault(DisplaySchedule.ThemeMode.ALWAYS_DARK)
+        }
+        set(value) = prefs.edit { putString(KEY_DISPLAY_THEME, value.name) }
+
+    var dayStartMinutes: Int
+        get() = prefs.getInt(KEY_DISPLAY_DAY_START, DisplaySchedule.DEFAULT_DAY_MINUTES)
+        set(value) = prefs.edit { putInt(KEY_DISPLAY_DAY_START, value) }
+
+    var nightStartMinutes: Int
+        get() = prefs.getInt(KEY_DISPLAY_NIGHT_START, DisplaySchedule.DEFAULT_NIGHT_MINUTES)
+        set(value) = prefs.edit { putInt(KEY_DISPLAY_NIGHT_START, value) }
+
+    var outdoorVisibility: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_OUTDOOR, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_OUTDOOR, value) }
+
+    var highContrast: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_HIGH_CONTRAST, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_HIGH_CONTRAST, value) }
+
+    var reduceVisualEffects: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_REDUCE_EFFECTS, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_REDUCE_EFFECTS, value) }
+
+    var textScale: Float
+        get() = prefs.getFloat(KEY_DISPLAY_TEXT_SCALE, 1f)
+            .coerceIn(DisplaySchedule.MIN_TEXT_SCALE, DisplaySchedule.MAX_TEXT_SCALE)
+        set(value) = prefs.edit {
+            putFloat(
+                KEY_DISPLAY_TEXT_SCALE,
+                value.coerceIn(DisplaySchedule.MIN_TEXT_SCALE, DisplaySchedule.MAX_TEXT_SCALE),
+            )
+        }
+
+    var largerHeadings: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_LARGE_HEADINGS, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_LARGE_HEADINGS, value) }
+
+    var boldText: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_BOLD, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_BOLD, value) }
+
+    var increasedTextContrast: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_TEXT_CONTRAST, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_TEXT_CONTRAST, value) }
+
+    /** True after the user moves the screen slider or picks a low, medium, or high preset. */
+    var brightnessManualHold: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_BRIGHTNESS_HOLD, false)
+        set(value) = prefs.edit { putBoolean(KEY_DISPLAY_BRIGHTNESS_HOLD, value) }
+
+    val appliedDisplayPeriod: String?
+        get() = prefs.getString(KEY_DISPLAY_APPLIED_PERIOD, null)
+
+    val displayPeriodChangedAt: Long
+        get() = prefs.getLong(KEY_DISPLAY_PERIOD_AT, 0L)
+
+    fun noteDisplayPeriod(name: String, now: Long, clearHold: Boolean) {
+        prefs.edit {
+            putString(KEY_DISPLAY_APPLIED_PERIOD, name)
+            putLong(KEY_DISPLAY_PERIOD_AT, now)
+            if (clearHold) putBoolean(KEY_DISPLAY_BRIGHTNESS_HOLD, false)
+        }
+    }
+
+    /** Resets Display & Visibility only. Other settings stay as they are. */
+    fun restoreDisplayDefaults() {
+        prefs.edit {
+            remove(KEY_RED_FILTER)
+            remove(KEY_RED_FILTER_BRIGHTNESS)
+            remove(KEY_SCREEN_BRIGHTNESS)
+            remove(KEY_DISPLAY_AUTO_BRIGHTNESS)
+            remove(KEY_DISPLAY_DAY_BRIGHTNESS)
+            remove(KEY_DISPLAY_NIGHT_BRIGHTNESS)
+            remove(KEY_DISPLAY_THEME)
+            remove(KEY_DISPLAY_DAY_START)
+            remove(KEY_DISPLAY_NIGHT_START)
+            remove(KEY_DISPLAY_OUTDOOR)
+            remove(KEY_DISPLAY_HIGH_CONTRAST)
+            remove(KEY_DISPLAY_REDUCE_EFFECTS)
+            remove(KEY_DISPLAY_TEXT_SCALE)
+            remove(KEY_DISPLAY_LARGE_HEADINGS)
+            remove(KEY_DISPLAY_BOLD)
+            remove(KEY_DISPLAY_TEXT_CONTRAST)
+            remove(KEY_DISPLAY_BRIGHTNESS_HOLD)
+            remove(KEY_DISPLAY_APPLIED_PERIOD)
+            remove(KEY_DISPLAY_PERIOD_AT)
+        }
+    }
+
+    private fun level(key: String, fallback: Float): Float {
+        return prefs.getFloat(key, fallback).coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
+    }
+
+    private fun clampLevel(value: Float): Float {
+        return value.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
+    }
 
     var selectedAiModelFilename: String
         get() = prefs.getString(KEY_SELECTED_AI_MODEL, "").orEmpty()
@@ -335,12 +458,9 @@ class SettingsManager(context: Context) {
         }
     }
 
-    fun windowBrightness(redFilterActive: Boolean): Float {
-        return if (redFilterActive) redFilterBrightness else screenBrightness
-    }
-
     companion object {
         private const val KEY_RED_FILTER = "key_red_filter"
+        private const val KEY_WIRELESS_SHUTDOWN = "key_wireless_shutdown_requested"
         private const val KEY_RED_FILTER_BRIGHTNESS = "key_red_filter_brightness"
         private const val KEY_IMPORT_CATEGORY = "key_import_category"
         private const val KEY_IMPORT_ASK_CATEGORY = "key_import_ask_category"
@@ -351,6 +471,22 @@ class SettingsManager(context: Context) {
         private const val KEY_STORAGE_KIND = "key_storage_kind"
         private const val KEY_STORAGE_SORT = "key_storage_sort"
         private const val KEY_SCREEN_BRIGHTNESS = "key_screen_brightness"
+        private const val KEY_DISPLAY_AUTO_BRIGHTNESS = "key_display_auto_brightness"
+        private const val KEY_DISPLAY_DAY_BRIGHTNESS = "key_display_day_brightness"
+        private const val KEY_DISPLAY_NIGHT_BRIGHTNESS = "key_display_night_brightness"
+        private const val KEY_DISPLAY_THEME = "key_display_theme_mode"
+        private const val KEY_DISPLAY_DAY_START = "key_display_day_start_min"
+        private const val KEY_DISPLAY_NIGHT_START = "key_display_night_start_min"
+        private const val KEY_DISPLAY_OUTDOOR = "key_display_outdoor"
+        private const val KEY_DISPLAY_HIGH_CONTRAST = "key_display_high_contrast"
+        private const val KEY_DISPLAY_REDUCE_EFFECTS = "key_display_reduce_effects"
+        private const val KEY_DISPLAY_TEXT_SCALE = "key_display_text_scale"
+        private const val KEY_DISPLAY_LARGE_HEADINGS = "key_display_large_headings"
+        private const val KEY_DISPLAY_BOLD = "key_display_bold"
+        private const val KEY_DISPLAY_TEXT_CONTRAST = "key_display_text_contrast"
+        private const val KEY_DISPLAY_BRIGHTNESS_HOLD = "key_display_brightness_hold"
+        private const val KEY_DISPLAY_APPLIED_PERIOD = "key_display_applied_period"
+        private const val KEY_DISPLAY_PERIOD_AT = "key_display_period_changed_at"
         private const val KEY_SELECTED_AI_MODEL = "key_selected_ai_model"
         private const val KEY_VISION_ENABLED = "key_vision_enabled"
         private const val KEY_KEEP_AI_MODEL_LOADED = "key_keep_ai_model_loaded"

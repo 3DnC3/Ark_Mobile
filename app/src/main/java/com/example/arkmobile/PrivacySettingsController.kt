@@ -11,18 +11,32 @@ import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.provider.Settings
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 
 /**
- * Reads radios and asks the system to change them.
+ * Reads radios and asks Android to change them where a normal app is allowed to.
  *
- * A normal install cannot silently switch Wi-Fi, Bluetooth, NFC, location,
- * mobile data, or airplane mode. Airplane mode is written only when
- * WRITE_SECURE_SETTINGS is already granted. Every other change is an intent
- * the activity shows to the user.
+ * A normal install cannot silently switch these services:
+ * - Airplane Mode is written only when WRITE_SECURE_SETTINGS is already granted
+ *   (adb or a privileged install). It is not a runtime permission, and this
+ *   controller never requests it.
+ * - Wi-Fi: WifiManager.setWifiEnabled is a no-op for apps targeting API 29+.
+ * - Bluetooth: BluetoothAdapter.enable and disable do not work for apps
+ *   targeting API 33+. Turning Bluetooth off opens system settings. Turning it
+ *   on can show the public system prompt.
+ * - NFC: NfcAdapter.enable and disable require a privileged signature permission.
+ * - Location mode requires WRITE_SECURE_SETTINGS. Location is receive-only.
+ * - Mobile data: TelephonyManager.setDataEnabled requires MODIFY_PHONE_STATE,
+ *   which is signature-or-privileged, or carrier privileges. It cannot be
+ *   granted by a runtime request. This app does not declare it, does not call
+ *   setDataEnabled, and has no device-owner or device-admin integration.
  *
- * Turning the master switch off does not restore a previous radio state.
+ * There is no device-owner, device-admin, or root path. Those are not required
+ * for a normal install. Where a direct change is not allowed, the plan is an
+ * intent the activity shows once.
  */
 class PrivacySettingsController(private val context: Context) {
 
@@ -47,6 +61,15 @@ class PrivacySettingsController(private val context: Context) {
     }
 
     fun visibleRadios(): List<Radio> = Radio.entries.filter { isAvailable(it) }
+
+    fun snapshot(): Map<Radio, WirelessShutdown.LinkState> {
+        return visibleRadios().associateWith { linkState(it) }
+    }
+
+    fun linkState(radio: Radio): WirelessShutdown.LinkState {
+        val enabled = isEnabled(radio) ?: return WirelessShutdown.LinkState.UNKNOWN
+        return if (enabled) WirelessShutdown.LinkState.ON else WirelessShutdown.LinkState.OFF
+    }
 
     /** True when that radio is on. Null when the device has it but the state cannot be read. */
     fun isEnabled(radio: Radio): Boolean? {
@@ -74,10 +97,15 @@ class PrivacySettingsController(private val context: Context) {
         return when (radio) {
             Radio.AIRPLANE -> {
                 val intents = airplaneIntents()
-                if (canWriteSecureSettings()) {
-                    Plan.WriteAirplane(enabled, intents, R.string.privacy_airplane_explain)
+                val message = if (enabled) {
+                    R.string.privacy_airplane_explain_on
                 } else {
-                    Plan.Open(intents, R.string.privacy_airplane_explain)
+                    R.string.privacy_airplane_explain_off
+                }
+                if (canWriteSecureSettings()) {
+                    Plan.WriteAirplane(enabled, intents, message)
+                } else {
+                    Plan.Open(intents, message)
                 }
             }
             Radio.WIFI -> Plan.Open(wifiIntents(), R.string.privacy_wifi_explain)
@@ -89,6 +117,32 @@ class PrivacySettingsController(private val context: Context) {
             )
             Radio.MOBILE_DATA -> Plan.Open(mobileIntents(), R.string.privacy_mobile_explain)
         }
+    }
+
+    /** One settings page for a Wireless Shutdown guide. Empty when nothing remains. */
+    fun intentsFor(guide: WirelessShutdown.Guide): List<Intent> {
+        return when (guide) {
+            WirelessShutdown.Guide.NONE -> emptyList()
+            WirelessShutdown.Guide.AIRPLANE -> airplaneIntents()
+            WirelessShutdown.Guide.WIFI -> wifiIntents()
+            WirelessShutdown.Guide.BLUETOOTH -> listOf(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            WirelessShutdown.Guide.NFC -> nfcIntents()
+            WirelessShutdown.Guide.LOCATION -> listOf(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            WirelessShutdown.Guide.MOBILE -> mobileIntents()
+            WirelessShutdown.Guide.WIRELESS -> listOf(
+                Intent(Settings.ACTION_WIRELESS_SETTINGS),
+                Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS),
+            )
+        }
+    }
+
+    /**
+     * Turns Airplane Mode on when WRITE_SECURE_SETTINGS is already granted.
+     * Returns whether a following read confirms it is on. Does nothing otherwise.
+     */
+    fun enableAirplaneIfPermitted(): Boolean {
+        if (!canWriteSecureSettings()) return false
+        return writeAirplane(enabled = true)
     }
 
     /** Writes airplane mode when WRITE_SECURE_SETTINGS is granted. Returns whether the setting stuck. */
@@ -105,7 +159,7 @@ class PrivacySettingsController(private val context: Context) {
                 context.sendBroadcast(
                     Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", enabled),
                 )
-            } catch (_: SecurityException) {
+            } catch (_: RuntimeException) {
                 // The secure setting was written. This broadcast is limited to the system.
             }
             airplaneEnabled() == enabled
@@ -138,7 +192,9 @@ class PrivacySettingsController(private val context: Context) {
                 features.hasSystemFeature(PackageManager.FEATURE_LOCATION) ||
                     features.hasSystemFeature(PackageManager.FEATURE_LOCATION_GPS) ||
                     features.hasSystemFeature(PackageManager.FEATURE_LOCATION_NETWORK)
-            Radio.MOBILE_DATA -> features.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+            Radio.MOBILE_DATA ->
+                features.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) ||
+                    features.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_DATA)
         }
     }
 
@@ -197,22 +253,52 @@ class PrivacySettingsController(private val context: Context) {
         }
     }
 
+    /**
+     * User mobile-data setting, not "is cellular currently connected".
+     * Null when Android does not allow the read. A failure is not reported as off.
+     * API 29+ uses TelephonyManager.isDataEnabled (ACCESS_NETWORK_STATE).
+     * Older releases fall back to the legacy global setting when that call is denied.
+     */
     private fun mobileDataEnabled(): Boolean? {
-        return try {
-            Settings.Global.getInt(context.contentResolver, MOBILE_DATA) == 1
-        } catch (_: Settings.SettingNotFoundException) {
-            null
-        } catch (_: SecurityException) {
-            null
+        val telephony = context.getSystemService(TelephonyManager::class.java)
+        if (telephony != null) {
+            try {
+                return telephony.isDataEnabled
+            } catch (_: SecurityException) {
+                if (Build.VERSION.SDK_INT >= 29) return null
+            } catch (_: UnsupportedOperationException) {
+                return null
+            }
         }
+        if (Build.VERSION.SDK_INT >= 29) return null
+        return legacyMobileDataSetting()
+    }
+
+    private fun legacyMobileDataSetting(): Boolean? {
+        val resolver = context.contentResolver
+        val subId = SubscriptionManager.getDefaultDataSubscriptionId()
+        val keys = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            listOf("mobile_data$subId", MOBILE_DATA)
+        } else {
+            listOf(MOBILE_DATA)
+        }
+        for (key in keys) {
+            try {
+                return Settings.Global.getInt(resolver, key) == 1
+            } catch (_: Settings.SettingNotFoundException) {
+                continue
+            } catch (_: SecurityException) {
+                return null
+            }
+        }
+        return null
     }
 
     private fun airplaneIntents(): List<Intent> {
-        val intents = mutableListOf(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            intents += Intent(PANEL_INTERNET)
-        }
-        return intents
+        return listOf(
+            Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        )
     }
 
     private fun wifiIntents(): List<Intent> {
@@ -221,6 +307,7 @@ class PrivacySettingsController(private val context: Context) {
             intents += Intent(PANEL_WIFI)
         }
         intents += Intent(Settings.ACTION_WIFI_SETTINGS)
+        intents += Intent(Settings.ACTION_WIRELESS_SETTINGS)
         return intents
     }
 
@@ -235,23 +322,24 @@ class PrivacySettingsController(private val context: Context) {
 
     private fun bluetoothIntents(enabled: Boolean): List<Intent> {
         val intents = mutableListOf<Intent>()
-        if (bluetoothConnectGranted()) {
-            val action = if (enabled) {
-                BluetoothAdapter.ACTION_REQUEST_ENABLE
-            } else {
-                ACTION_REQUEST_DISABLE
-            }
-            intents += Intent(action)
+        if (enabled && bluetoothConnectGranted()) {
+            intents += Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
         }
         intents += Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
         return intents
     }
 
     private fun mobileIntents(): List<Intent> {
-        return listOf(
-            Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS),
-            Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
-        )
+        val intents = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            intents += Intent(PANEL_INTERNET)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            intents += Intent(Settings.ACTION_DATA_USAGE_SETTINGS)
+        }
+        intents += Intent(Settings.ACTION_WIRELESS_SETTINGS)
+        intents += Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS)
+        return intents
     }
 
     private fun wifiManager(): WifiManager? {
@@ -284,14 +372,6 @@ class PrivacySettingsController(private val context: Context) {
         private const val PANEL_WIFI = "android.settings.panel.action.WIFI"
         private const val PANEL_NFC = "android.settings.panel.action.NFC"
         private const val PANEL_INTERNET = "android.settings.panel.action.INTERNET_CONNECTIVITY"
-        private const val ACTION_REQUEST_DISABLE = "android.bluetooth.adapter.action.REQUEST_DISABLE"
         private const val MOBILE_DATA = "mobile_data"
-
-        /** Radios that are on, or whose state cannot be read. Radios already off are left out. */
-        fun radiosToTurnOff(states: Map<Radio, Boolean?>): List<Radio> {
-            return Radio.entries.mapNotNull { radio ->
-                if (radio !in states || states[radio] == false) null else radio
-            }
-        }
     }
 }

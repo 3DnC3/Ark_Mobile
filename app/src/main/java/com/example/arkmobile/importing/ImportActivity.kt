@@ -1,5 +1,7 @@
 package com.example.arkmobile.importing
 
+import com.example.arkmobile.ArkActivity
+
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -11,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.lifecycleScope
@@ -27,7 +28,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.launch
 
-class ImportActivity : AppCompatActivity() {
+class ImportActivity : ArkActivity() {
 
     private val jobs = mutableListOf<ImportJob>()
     private lateinit var adapter: ImportJobAdapter
