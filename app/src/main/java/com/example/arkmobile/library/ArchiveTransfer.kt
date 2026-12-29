@@ -20,6 +20,11 @@ sealed class TransferResult {
  */
 object ArchiveTransfer {
 
+    /**
+     * [expectedBytes] is an exact size from authoritative metadata or a pinned
+     * manifest. Pass null (or 0) when a catalog exposes only a rounded display
+     * label; the server's Content-Length/Content-Range then governs the transfer.
+     */
     fun download(
         url: String,
         partial: File,

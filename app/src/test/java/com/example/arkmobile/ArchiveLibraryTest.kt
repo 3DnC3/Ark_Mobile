@@ -217,6 +217,56 @@ class ArchiveLibraryTest {
     }
 
     @Test
+    fun roundedLabelWithNoExactSizeTransfersUsingServerLength() {
+        val root = tempDir()
+        val partial = File(root, "infographic.pdf.partial")
+        // The real Survival Codex "Eat Safe Food after a Power Outage" PDF.
+        // Its page shows "1.6 MB", which is a rounded label, not an exact size.
+        val body = ByteArray(1_675_372) { index ->
+            if (index < 8) "%PDF-1.7"[index].code.toByte() else 'A'.code.toByte()
+        }
+        ScriptServer { fileResponse(body, "application/pdf") }.use { server ->
+            var lastTotal = 0L
+            val result = ArchiveTransfer.download(
+                url = server.url,
+                partial = partial,
+                // Survival Codex only has a rounded display label; the service
+                // passes 0/null so the server Content-Length is authoritative.
+                expectedBytes = null,
+                extension = "pdf",
+                onProgress = { _, total -> lastTotal = total },
+                cancelled = { false },
+            )
+            assertTrue(result.toString(), result is TransferResult.Success)
+            assertEquals(1_675_372L, (result as TransferResult.Success).bytes)
+            assertEquals(1_675_372L, lastTotal)
+            assertEquals(1_675_372, partial.length().toInt())
+        }
+    }
+
+    @Test
+    fun exactMetadataMismatchIsStillRejected() {
+        val root = tempDir()
+        val partial = File(root, "pinned.pdf.partial")
+        val body = ByteArray(32) { index ->
+            if (index < 8) "%PDF-1.7"[index].code.toByte() else 'A'.code.toByte()
+        }
+        ScriptServer { fileResponse(body, "application/pdf") }.use { server ->
+            val result = ArchiveTransfer.download(
+                url = server.url,
+                partial = partial,
+                expectedBytes = 33L,
+                extension = "pdf",
+                onProgress = { _, _ -> },
+                cancelled = { false },
+            )
+            assertTrue(result is TransferResult.Failure)
+            assertTrue((result as TransferResult.Failure).message.contains("metadata says 33"))
+            assertFalse(partial.exists())
+        }
+    }
+
+    @Test
     fun shortBodyForAHugeLengthStaysSmallAndResumable() {
         val root = tempDir()
         val partial = File(root, "huge.zim.partial")

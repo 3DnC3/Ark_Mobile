@@ -230,6 +230,8 @@ class LibraryDownloadService : Service() {
             ArchiveTransfer.download(
                 url = spec.url,
                 partial = placed.partial,
+                // Only exact metadata is enforced. Catalogs that publish a
+                // rounded display label pass 0, so the HTTP length governs.
                 expectedBytes = effectiveExpected.takeIf { it > 0L },
                 extension = spec.extension,
                 onProgress = { written, total ->

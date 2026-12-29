@@ -653,14 +653,24 @@ class DownloadCenterActivity : ArkActivity() {
         if (state == WikipediaTierState.INSUFFICIENT_STORAGE) return true
         val needed = when {
             requiredNowBytes in 1 until Long.MAX_VALUE -> requiredNowBytes
-            else -> FileSizeLabels.bytes(sizeLabel)
+            else -> FileSizeLabels.upperBoundBytes(sizeLabel)
         }
         if (needed <= 0L) return false
         return needed > catalogUsableBytes()
     }
 
     private fun labelExceedsUsable(sizeLabel: String, partialBytes: Long): Boolean {
-        val full = FileSizeLabels.bytes(sizeLabel)
+        val full = FileSizeLabels.upperBoundBytes(sizeLabel)
+        if (full <= 0L) return false
+        return StorageCapacity.requiredNow(full, partialBytes) > catalogUsableBytes()
+    }
+
+    private fun topicExceedsUsable(file: TopicFile, partialBytes: Long): Boolean {
+        val full = if (file.exactSizeBytes > 0L) {
+            file.exactSizeBytes
+        } else {
+            FileSizeLabels.upperBoundBytes(file.sizeLabel)
+        }
         if (full <= 0L) return false
         return StorageCapacity.requiredNow(full, partialBytes) > catalogUsableBytes()
     }
@@ -1382,7 +1392,7 @@ class DownloadCenterActivity : ArkActivity() {
             return
         }
         val capacity = StorageCapacity.forDirectory(storage.libraryDir)
-        val labelBytes = FileSizeLabels.bytes(book.sizeLabel)
+        val labelBytes = FileSizeLabels.upperBoundBytes(book.sizeLabel)
         val partialBytes = placed.partial.takeIf { it.isFile }?.length() ?: 0L
         if (capacity == null || capacity.belowReserve ||
             (labelBytes > 0L && !capacity.canFit(StorageCapacity.requiredNow(labelBytes, partialBytes)))
@@ -1926,7 +1936,7 @@ class DownloadCenterActivity : ArkActivity() {
     private fun paintTopicRow(row: View, file: TopicFile) {
         val installed = topicInstalled(file)
         val partialBytes = topicPlaced(file)?.partial?.takeIf { it.isFile }?.length() ?: 0L
-        val tooBig = !installed && labelExceedsUsable(file.sizeLabel, partialBytes)
+        val tooBig = !installed && topicExceedsUsable(file, partialBytes)
         row.isEnabled = !tooBig
         row.alpha = if (tooBig) 0.45f else 1f
         if (tooBig) row.setOnClickListener(null)
@@ -1995,7 +2005,7 @@ class DownloadCenterActivity : ArkActivity() {
             }
             val bar = gutenbergProgressBar()
             val partialBytes = topicPlaced(shown)?.partial?.takeIf { it.isFile }?.length() ?: 0L
-            val tooBig = labelExceedsUsable(shown.sizeLabel, partialBytes)
+            val tooBig = topicExceedsUsable(shown, partialBytes)
             val button = vaultDownloadButton("", enabled = !tooBig && !topicResolving) {
                 val state = LibraryDownloads.ui.value
                 if (state.running && state.title == shown.fileName) {
@@ -2033,7 +2043,7 @@ class DownloadCenterActivity : ArkActivity() {
             bar.progress = 0
         }
         val partialBytes = topicPlaced(file)?.partial?.takeIf { it.isFile }?.length() ?: 0L
-        val tooBig = labelExceedsUsable(file.sizeLabel, partialBytes)
+        val tooBig = topicExceedsUsable(file, partialBytes)
         button.isEnabled = !tooBig && !topicResolving && (runningThis || !state.running)
         button.alpha = if (tooBig) 0.45f else 1f
         button.text = when {
@@ -2112,7 +2122,11 @@ class DownloadCenterActivity : ArkActivity() {
             return
         }
         val capacity = StorageCapacity.forDirectory(storage.libraryDir)
-        val full = if (file.sizeBytes > 0L) file.sizeBytes else FileSizeLabels.bytes(file.sizeLabel)
+        val full = if (file.exactSizeBytes > 0L) {
+            file.exactSizeBytes
+        } else {
+            FileSizeLabels.upperBoundBytes(file.sizeLabel)
+        }
         val partialBytes = placed.partial.takeIf { it.isFile }?.length() ?: 0L
         if (capacity == null || capacity.belowReserve ||
             (full > 0L && !capacity.canFit(StorageCapacity.requiredNow(full, partialBytes)))
@@ -2128,7 +2142,9 @@ class DownloadCenterActivity : ArkActivity() {
             extension = file.extension,
             category = file.folderId,
             url = file.url,
-            expectedBytes = file.sizeBytes,
+            // 0 means the provider gave no exact byte count; ArchiveTransfer
+            // then uses the HTTP Content-Length as the authoritative size.
+            expectedBytes = file.exactSizeBytes,
             sha256Url = "",
             checkedDownload = false,
             validateZim = false,

@@ -46,7 +46,7 @@ class TopicCatalogTest {
         assertTrue(fema[0].url.contains("12%20Ways%20to%20Prepare.pdf"))
         assertEquals("html", fema[1].extension)
         assertTrue(fema[0].fileName.endsWith(".pdf"))
-        assertEquals(265666L, fema[0].sizeBytes)
+        assertEquals(265666L, fema[0].exactSizeBytes)
     }
 
     @Test
@@ -94,6 +94,7 @@ class TopicCatalogTest {
         val map = catalog.filesIn("Navigation & trip planning").single()
         assertEquals("Finding Your Way", map.title)
         assertEquals("2 pages", map.sizeLabel)
+        assertEquals(0L, map.exactSizeBytes)
         assertEquals("06_Nature_Outdoor_Geography", map.folderId)
         assertTrue(map.url.endsWith("Finding-Your-Way.pdf"))
         assertEquals("03_Food_Cooking", catalog.filesIn("Food, nutrition & safe water").single().folderId)
@@ -127,11 +128,15 @@ class TopicCatalogTest {
         assertTrue(firstAid[0].needsResolve)
         assertEquals("https://survivalcodex.com/pages/library/fm-4-25-11-first-aid", firstAid[0].url)
         assertEquals("2.6 MB", firstAid[0].sizeLabel)
+        // A rounded display label must never become an exact download requirement.
+        assertEquals(0L, firstAid[0].exactSizeBytes)
         assertEquals("02_Medical_Health", firstAid[0].folderId)
         val canning = catalog.filesIn("FOOD").single()
         assertFalse(canning.needsResolve)
         assertEquals("https://survivalcodex.com/cdn/shop/files/canning.pdf?v=9", canning.url)
         assertEquals("03_Food_Cooking", canning.folderId)
+        assertEquals("16.5 MB", canning.sizeLabel)
+        assertEquals(0L, canning.exactSizeBytes)
 
         val resolved = SurvivalCodexCatalog.fileFromDocument(
             """<a href="//survivalcodex.com/cdn/shop/files/guide.epub">EPUB</a>
@@ -150,6 +155,7 @@ class TopicCatalogTest {
         assertEquals(9, catalog.topics.size)
         assertEquals(49, catalog.files.size)
         assertTrue(catalog.files.all { it.needsResolve && it.extension == "pdf" })
+        assertTrue(catalog.files.all { it.exactSizeBytes == 0L })
         assertEquals(4, catalog.filesIn("FIRST AID").size)
         assertEquals(14, catalog.filesIn("HAZARDS").size)
         assertTrue(catalog.files.all { it.fileName.endsWith(".pdf") })

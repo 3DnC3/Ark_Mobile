@@ -1,6 +1,5 @@
 package com.example.arkmobile.library
 
-import com.example.arkmobile.storage.FileSizeLabels
 import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.InputStream
@@ -21,7 +20,9 @@ data class TopicFile(
     val title: String,
     val url: String,
     val extension: String,
-    val sizeBytes: Long,
+    /** Exact byte count from the provider, or 0 when the provider gives only a rounded display size. */
+    val exactSizeBytes: Long,
+    /** Human-readable size for display only. Never used as an exact download requirement. */
     val sizeLabel: String,
     val folderId: String,
     val needsResolve: Boolean = false,
@@ -288,6 +289,3 @@ internal object TopicCatalogLoader {
         return fallback()
     }
 }
-
-internal fun labelBytes(sizeLabel: String): Long =
-    if (sizeLabel.isBlank()) 0L else FileSizeLabels.bytes(sizeLabel)

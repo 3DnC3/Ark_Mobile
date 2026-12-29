@@ -98,7 +98,7 @@ object SurvivalUniversityCatalog {
             title = title,
             url = url,
             extension = extension,
-            sizeBytes = 0L,
+            exactSizeBytes = 0L,
             sizeLabel = sizeLabel,
             folderId = folder,
         )

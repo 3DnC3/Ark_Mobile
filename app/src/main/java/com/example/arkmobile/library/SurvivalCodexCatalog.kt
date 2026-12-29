@@ -80,7 +80,10 @@ object SurvivalCodexCatalog {
                 title = title,
                 url = direct?.first ?: HtmlSnips.absolute(href, ORIGIN),
                 extension = direct?.second ?: "pdf",
-                sizeBytes = labelBytes(sizeLabel),
+                // The site publishes only a rounded display size such as
+                // "1.6 MB". Treat the exact size as unknown; the HTTP
+                // Content-Length is authoritative during the download.
+                exactSizeBytes = 0L,
                 sizeLabel = sizeLabel,
                 folderId = folderId(topic),
                 needsResolve = direct == null,
@@ -108,7 +111,7 @@ object SurvivalCodexCatalog {
                 title = title,
                 url = "$ORIGIN/pages/library/$slug",
                 extension = "pdf",
-                sizeBytes = labelBytes(sizeLabel),
+                exactSizeBytes = 0L,
                 sizeLabel = sizeLabel,
                 folderId = folderId(topic),
                 needsResolve = true,

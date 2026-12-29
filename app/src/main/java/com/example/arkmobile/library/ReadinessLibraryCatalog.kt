@@ -98,7 +98,9 @@ object ReadinessLibraryCatalog {
             title = title,
             url = url,
             extension = extension,
-            sizeBytes = bytes,
+            // The catalog's numeric byte field is authoritative; sizeLabel is
+            // only the formatted version shown beside the row.
+            exactSizeBytes = bytes,
             sizeLabel = TopicFiles.sizeLabel(bytes),
             folderId = folder,
         )
