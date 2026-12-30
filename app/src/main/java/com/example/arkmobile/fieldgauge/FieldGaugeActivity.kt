@@ -88,7 +88,7 @@ fun FieldGaugeApp(s: TiltSensor, log: LogStore, onBack: () -> Unit) {
         null -> Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("FieldGauge") },
+                    title = { Text("Level & Angle") },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

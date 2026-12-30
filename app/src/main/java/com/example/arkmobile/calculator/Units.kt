@@ -124,4 +124,13 @@ object Units {
     val fuelEconomy = UnitCategory("Fuel economy", listOf(
         lin("MPG (US)", 0.425143707), lin("MPG (UK)", 0.354006189), lin("km per liter", 1.0),
         UnitDef("L per 100 km", { 100 / it }, { 100 / it })))
+
+    // Base: liter. Field-tool fuel measures. Not added to the calculator catalog.
+    val fuelLiquid = UnitCategory("Fuel & liquids", listOf(
+        lin("Milliliter (mL)", 0.001), lin("Liter (L)", 1.0),
+        lin("US fluid ounce", 0.0295735295625), lin("US cup", 0.2365882365),
+        lin("US pint", 0.473176473), lin("US quart", 0.946352946),
+        lin("US gallon", 3.785411784), lin("UK gallon", 4.54609),
+        lin("5-gallon can", 18.92705892), lin("Jerry can (20 L)", 20.0),
+        lin("Oil barrel (42 US gal)", 158.987294928)))
 }
