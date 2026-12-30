@@ -24,8 +24,7 @@ private val plantLabels = setOf(
 
 private val vetoLabels = setOf(
     "pill", "tablet", "capsule", "medicine", "medication", "drug",
-    "person", "man", "woman", "dog", "cat", "bird", "fish", "car",
-    "bottle", "phone", "computer",
+    "dog", "cat", "bird", "fish",
 )
 
 fun rankPlants(

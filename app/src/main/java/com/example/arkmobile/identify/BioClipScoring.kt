@@ -72,11 +72,14 @@ object BioClipScoring {
      * screenshots and pill photos still score ~0.6 against some species.
      * So a high similarity alone never accepts. Acceptance requires an
      * independent corroboration:
-     *  - a MobileNet visual candidate (existing plant-photo index) from
-     *    the same genus as any BioCLIP top candidate, or
+     *  - an *independent* visual candidate ([visualIsIndependent] == true)
+     *    from the same genus as any BioCLIP top candidate (NOTE: the current
+     *    [PlantVisualSearch] index shares the BioCLIP encoder and is NOT
+     *    independent, so callers must pass `visualIsIndependent = false`), or
      *  - a plant-like ML Kit label together with a clear BioCLIP winner
      *    (similarity and margin above the caller's thresholds).
-     * A confident non-plant ML Kit label (pill, animal, ...) vetoes both.
+     * A confident medicine or animal label, with no plant-like label, vetoes
+     * both. A person, hand, bottle, or phone in the frame does not.
      */
     fun accepted(
         candidates: List<BioClipCandidate>,
@@ -85,11 +88,14 @@ object BioClipScoring {
         mlNonPlantVeto: Boolean,
         minSimilarityForMl: Float,
         minMarginForMl: Float,
+        visualIsIndependent: Boolean = true,
     ): Boolean {
         if (candidates.isEmpty() || mlNonPlantVeto) return false
-        val bioGenera = candidates.map { genusOf(it.label) }.filter { it.isNotEmpty() }.toSet()
-        val corroborated = visualTitles.any { genusOf(it) in bioGenera }
-        if (corroborated) return true
+        if (visualIsIndependent) {
+            val bioGenera = candidates.map { genusOf(it.label) }.filter { it.isNotEmpty() }.toSet()
+            val corroborated = visualTitles.any { genusOf(it) in bioGenera }
+            if (corroborated) return true
+        }
         val top = candidates[0]
         return mlPlantLike &&
             top.similarity >= minSimilarityForMl &&

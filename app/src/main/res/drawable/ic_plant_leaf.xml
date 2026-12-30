@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Leaf outline -->
+    <path
+        android:pathData="M24,74 C22,44 40,20 74,18 C72,52 50,72 24,74 Z"
+        android:strokeColor="#C9C4B6"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round" />
+    <!-- Petiole and midrib -->
+    <path
+        android:pathData="M14,84 L24,74 L68,24"
+        android:strokeColor="#C9C4B6"
+        android:strokeWidth="3"
+        android:strokeLineCap="round" />
+    <!-- Side veins -->
+    <path
+        android:pathData="M34,63 L32,48 M44,52 L41,37 M55,40 L52,27"
+        android:strokeColor="#8E8A7E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M34,63 L50,62 M44,52 L59,51 M55,40 L66,39"
+        android:strokeColor="#8E8A7E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+</vector>

@@ -204,6 +204,15 @@ class BioClipPlantDescriber(context: Context) {
         }
     }
 
+    /** Releases the cached ONNX session to reclaim RAM under memory pressure.
+     *  Safe to call repeatedly; the next inference reloads lazily if needed. */
+    fun releaseSession() {
+        synchronized(cacheLock) {
+            runCatching { cachedSession?.second?.close() }
+            cachedSession = null
+        }
+    }
+
     /** The taxa table is ~17 MB of floats; it was re-read and dequantized
      *  from the asset on every photo. Bundled assets cannot change at
      *  runtime, so a load failure is remembered too. */

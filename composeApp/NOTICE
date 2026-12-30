@@ -1,0 +1,4 @@
+Ark Rebuild packages libzim and libark_zim.
+This combined binary is offered under GPL-3.0-or-later because it includes libzim.
+The legacy :app module stays Apache-2.0.
+llama.cpp inside libark_llama_chat.so stays MIT.

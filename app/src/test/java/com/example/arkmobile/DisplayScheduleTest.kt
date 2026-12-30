@@ -129,8 +129,16 @@ class DisplayScheduleTest {
     fun redFilterMatrixStaysIndependentOfScreenDimAndContrast() {
         val red = DisplayGrade.matrix(redActive = true, redLevel = 0.2f, dim = null, contrast = 1f)
         assertNotNull(red)
-        assertEquals(0.299f * 1.08f * 0.2f, red!![0], 0.001f)
+        val gain = DisplayGrade.RED_CONTRAST_GAIN * 0.2f
+        val crush = -DisplayGrade.RED_CRUSH_PER_LEVEL * 0.2f
+        assertEquals(DisplayGrade.RED_LUMA_R * gain, red!![0], 0.001f)
+        assertEquals(crush, red[4], 0.001f)
         assertEquals(0f, red[5], 0.001f)
+        // Near-black field stays dark. Primary text luma is lifted above it.
+        val field = (16f * gain + crush).coerceAtLeast(0f)
+        val primary = 208f * gain + crush
+        assertTrue(field < 2f)
+        assertTrue(primary > 100f)
 
         val dimmed = DisplayGrade.matrix(redActive = true, redLevel = 0.2f, dim = 0.5f, contrast = 1f)
         assertNotNull(dimmed)

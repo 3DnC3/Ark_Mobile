@@ -191,5 +191,23 @@ class BioClipScoringTest {
         assertFalse(
             LibraryIdentifySearch.hasNonPlantVetoLabel(listOf(LabelScore("Flower", 0.95f))),
         )
+        assertFalse(LibraryIdentifySearch.hasNonPlantVetoLabel(listOf(LabelScore("Person", 0.96f))))
+        assertFalse(LibraryIdentifySearch.hasNonPlantVetoLabel(listOf(LabelScore("Bottle", 0.91f))))
+        assertFalse(LibraryIdentifySearch.hasNonPlantVetoLabel(listOf(LabelScore("Hand", 0.88f))))
+        assertTrue(LibraryIdentifySearch.hasBackgroundObjectLabel(listOf(LabelScore("Person", 0.96f))))
+        assertTrue(LibraryIdentifySearch.hasBackgroundObjectLabel(listOf(LabelScore("Hand", 0.88f))))
+        assertTrue(LibraryIdentifySearch.hasBackgroundObjectLabel(listOf(LabelScore("Bottle", 0.91f))))
+        assertFalse(LibraryIdentifySearch.hasBackgroundObjectLabel(listOf(LabelScore("Tablet", 0.95f))))
+        assertTrue(LibraryIdentifySearch.blocksPlantIdentification(listOf(LabelScore("Dog", 0.95f))))
+        assertFalse(
+            LibraryIdentifySearch.blocksPlantIdentification(
+                listOf(LabelScore("Dog", 0.95f), LabelScore("Leaf", 0.90f)),
+            ),
+        )
+        assertFalse(
+            LibraryIdentifySearch.blocksPlantIdentification(
+                listOf(LabelScore("Person", 0.96f), LabelScore("Plant", 0.80f)),
+            ),
+        )
     }
 }

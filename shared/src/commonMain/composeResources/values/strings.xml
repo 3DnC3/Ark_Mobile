@@ -34,7 +34,7 @@
     <string name="identify_prompt_hint">Describe Plant</string>
     <string name="identify_description_examples">Description Examples: Leaf shape &amp; Size, Leaf edges, Leaf arrangement, Surface color, Stems &amp; bark, Flowers/Fruit. Scent. Setting, Look-alike.</string>
     <string name="plant_db_download_button">Download Plant Database, Approx: 9 GB Optional</string>
-    <string name="identify_requirements_download_button">Download Model and Identifier</string>
+    <string name="identify_requirements_download_button">Download Plant Identifier</string>
     <string name="quick_water">Water Purification</string>
     <string name="quick_first_aid">First Aid</string>
     <string name="quick_shelter">Emergency Shelter</string>

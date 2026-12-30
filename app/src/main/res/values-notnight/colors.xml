@@ -6,6 +6,7 @@
     <color name="amber_accent">#4A463C</color>
     <color name="text_primary">#1A1C14</color>
     <color name="text_secondary">#5C584E</color>
+    <color name="text_disabled">#8A8478</color>
     <color name="text_secondary_strong">#2C2E24</color>
     <color name="field_green">#1E7A34</color>
     <color name="red_accent">#C62828</color>

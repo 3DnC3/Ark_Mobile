@@ -33,6 +33,8 @@ import java.io.File
 class IdentifyCameraActivity : ArkActivity() {
 
     private var imageCapture: ImageCapture? = null
+    private var pendingCapture: File? = null
+    private var acceptedCapture = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +86,14 @@ class IdentifyCameraActivity : ArkActivity() {
         bindCamera(previewView)
     }
 
+    override fun onDestroy() {
+        if (!acceptedCapture) {
+            deleteUnusableCapture(pendingCapture?.absolutePath, filesDir, accepted = false)
+            pendingCapture = null
+        }
+        super.onDestroy()
+    }
+
     private fun bindCamera(previewView: PreviewView) {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener(
@@ -118,6 +128,8 @@ class IdentifyCameraActivity : ArkActivity() {
         val capture = imageCapture ?: return
         val dir = File(filesDir, "identify").apply { mkdirs() }
         val photo = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+        pendingCapture = photo
+        acceptedCapture = false
         val options = ImageCapture.OutputFileOptions.Builder(photo).build()
         capture.takePicture(
             options,
@@ -128,6 +140,17 @@ class IdentifyCameraActivity : ArkActivity() {
                         this@IdentifyCameraActivity,
                         "captured ${photo.absolutePath} (${photo.length()} bytes)",
                     )
+                    if (isDestroyed || !photo.isFile || photo.length() <= 0L) {
+                        deleteUnusableCapture(photo.absolutePath, filesDir, accepted = false)
+                        pendingCapture = null
+                        if (!isDestroyed) {
+                            setResult(RESULT_CANCELED)
+                            finish()
+                        }
+                        return
+                    }
+                    acceptedCapture = true
+                    pendingCapture = null
                     setResult(RESULT_OK, Intent().putExtra(EXTRA_PHOTO_PATH, photo.absolutePath))
                     finish()
                 }
@@ -137,6 +160,8 @@ class IdentifyCameraActivity : ArkActivity() {
                         this@IdentifyCameraActivity,
                         "capture failed ${exception.imageCaptureError}: ${exception.message}",
                     )
+                    deleteUnusableCapture(photo.absolutePath, filesDir, accepted = false)
+                    pendingCapture = null
                     TopToast.makeText(
                         this@IdentifyCameraActivity,
                         getString(R.string.identify_no_camera),

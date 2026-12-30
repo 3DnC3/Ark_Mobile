@@ -44,10 +44,23 @@ object LibraryIdentifySearch {
         "saw", "yes", "yeah", "dont",
     )
 
-    private val nonPlantVetoLabels = setOf(
+    /**
+     * Subjects that are not a plant: medicine and animals. A confident hit
+     * here, with no plant-like label, still rejects a plant identification.
+     */
+    private val hardNonPlantLabels = setOf(
         "pill", "tablet", "capsule", "medicine", "medication", "drug",
-        "person", "man", "woman", "dog", "cat", "bird", "fish", "car",
-        "bottle", "phone", "computer",
+        "dog", "cat", "bird", "fish",
+    )
+
+    /**
+     * Objects that often share the frame with a plant (a person, a hand
+     * holding a leaf, a bottle, a phone). They are context. They are not
+     * proof that the photograph contains no plant.
+     */
+    private val backgroundObjectLabels = setOf(
+        "person", "man", "woman", "hand", "finger", "bottle", "phone",
+        "car", "computer", "screenshot",
     )
 
     /**
@@ -61,14 +74,27 @@ object LibraryIdentifySearch {
         }
 
     /**
-     * True when any confident ML Kit label says the subject is clearly not
-     * a plant (a pill, animal, person, ...). Vetoes BioCLIP plant naming so
-     * a pill photo can never be given a confident plant identification.
+     * True when a confident label names medicine or an animal. A person,
+     * hand, bottle, phone, or other background object does not count.
+     * Callers must still keep a plant-like label from being thrown out.
      */
     fun hasNonPlantVetoLabel(labels: List<LabelScore>): Boolean =
         labels.any {
-            it.confidence >= MAIN_OBJECT_CONFIDENCE && it.name.trim().lowercase() in nonPlantVetoLabels
+            it.confidence >= MAIN_OBJECT_CONFIDENCE && it.name.trim().lowercase() in hardNonPlantLabels
         }
+
+    /** True when a confident label is a background object rather than the plant itself. */
+    fun hasBackgroundObjectLabel(labels: List<LabelScore>): Boolean =
+        labels.any {
+            it.confidence >= MAIN_OBJECT_CONFIDENCE && it.name.trim().lowercase() in backgroundObjectLabels
+        }
+
+    /**
+     * Hard non-plant subject and no plant-like label. This is the only ML Kit
+     * result that blocks plant naming on its own. Background objects do not.
+     */
+    fun blocksPlantIdentification(labels: List<LabelScore>): Boolean =
+        hasNonPlantVetoLabel(labels) && !hasPlantLikeLabel(labels)
 
     /** The single highest-confidence specific label. Other guesses are not searched. */
     fun usefulLabels(labels: List<LabelScore>): List<String> {

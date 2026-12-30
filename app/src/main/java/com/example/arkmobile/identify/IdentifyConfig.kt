@@ -117,7 +117,16 @@ object IdentifyConfig {
 
     const val MEDIUM_CONFIDENCE_WARNING =
         "NOT 100% CONFIDENT: this is a best guess only, not a certain identification. " +
-            "Verify it against the sources below before acting on it."
+            "Do not consume this plant based on this result. Verify it against the sources below before acting on it."
+
+    const val UNCERTAIN_DO_NOT_EAT_WARNING =
+        "WARNING: Identification is uncertain. Do NOT eat, handle, or use this plant based on this result."
+
+    const val HIGH_SAFETY_NOTE =
+        "Safety notice: A photo match does not guarantee edibility or safety. Always verify distinguishing traits and toxic lookalikes using trusted references before consuming any wild plant."
+
+    const val MODEL_PREDICTION_NOTE =
+        "Note: Model scores are uncalibrated ranking signals, not true probabilities. Verified botanical facts appear only in the Offline Library Reference section below."
 
     const val MEDICAL_DISCLAIMER =
         "Medical disclaimer: Ark Mobile is not a medical professional and this is not " +

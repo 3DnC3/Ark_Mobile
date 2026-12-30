@@ -51,10 +51,13 @@ import com.example.arkmobile.ai.VisionCompanion
 import com.example.arkmobile.ai.resource.DeviceCapabilityDetector
 import com.example.arkmobile.ai.resource.PowerResourceManager
 import androidx.lifecycle.Lifecycle
+import com.example.arkmobile.identify.CapturedPlantPhoto
 import com.example.arkmobile.identify.GemmaVisionDescriber
+import com.example.arkmobile.identify.GuidedPlantIdentifyActivity
 import com.example.arkmobile.identify.IdentifyCameraActivity
 import com.example.arkmobile.identify.IdentifyEntry
 import com.example.arkmobile.identify.IdentifyScoring
+import com.example.arkmobile.identify.PlantContext
 import com.example.arkmobile.identify.PlantDatabase
 import com.example.arkmobile.identify.PlantIntent
 import com.example.arkmobile.identify.PlantVisualSearch
@@ -218,6 +221,16 @@ class AiChatActivity : ArkActivity() {
         }
     }
 
+    private val guidedIdentifyLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val photos = GuidedPlantIdentifyActivity.parsePhotos(result.data)
+        val context = GuidedPlantIdentifyActivity.parseContext(result.data)
+        if (photos.isEmpty()) return@registerForActivityResult
+        startGuidedIdentification(photos, context)
+    }
+
     private val visionCameraLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -236,7 +249,6 @@ class AiChatActivity : ArkActivity() {
         setContentView(R.layout.activity_ai_chat)
 
         localAiManager = LocalAiManager.shared(this)
-        localAiManager.start()
         storageManager = LibraryStorageManager(this)
         isRedFilterActive = intent.getBooleanExtra(EXTRA_RED_FILTER_ACTIVE, false)
         zimExcerpt = intent.getStringExtra(EXTRA_ZIM_EXCERPT)?.takeIf { it.isNotBlank() }
@@ -258,7 +270,7 @@ class AiChatActivity : ArkActivity() {
                 if (!photoPath.isNullOrBlank()) {
                     stageIdentificationPhoto(photoPath)
                 } else if (identifyMode && !skipInitialCamera) {
-                    launchIdentifyCamera()
+                    showIdentifyModeChooser()
                 }
             } else if (pendingIdentifyPhoto != null) {
                 pendingIdentifyMessageIndex = messages.indexOfLast {
@@ -586,7 +598,7 @@ class AiChatActivity : ArkActivity() {
         val btnSend = findViewById<MaterialButton>(R.id.btn_send_prompt)
         val btnCamera = findViewById<MaterialButton>(R.id.btn_identify_camera)
         btnCamera.visibility = if (identifyMode) View.VISIBLE else View.GONE
-        btnCamera.setOnClickListener { launchIdentifyCamera() }
+        btnCamera.setOnClickListener { showIdentifyModeChooser() }
         findViewById<MaterialButton>(R.id.btn_download_plant_db)
             ?.setOnClickListener { startPlantDatabaseDownload() }
         findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
@@ -707,15 +719,10 @@ class AiChatActivity : ArkActivity() {
         updateChatImageButton()
     }
 
-    private fun chatModelInstalled(): Boolean =
-        LiteRtModelRegistry.isVerified(storageManager.modelsDir, LiteRtChatCatalog.defaultModel)
-
-    /** Identify screen: one tap starts the chat model and the plant identifier. */
+    /** Identify screen: downloads only the OpenPlants plant identifier.
+     *  The normal Chat LLM is never required for plant identification. */
     private fun startIdentifyRequirementsDownload() {
         if (!identifyMode) return
-        if (!chatModelInstalled() && !ChatModelDownload.isRunning()) {
-            startModelDownload(LiteRtChatCatalog.defaultModel)
-        }
         if (!PlantIdentificationManager(this).isInstalled() && !PlantModelTransfer.isRunning()) {
             startPlantModelDownload()
         }
@@ -750,25 +757,14 @@ class AiChatActivity : ArkActivity() {
             return
         }
         modelDownloadRunning = true
-        val progressBar = findViewById<ProgressBar>(
-            if (identifyMode) R.id.progress_identify_model else R.id.progress_ai_model_download,
-        )
-        val tvProgress = findViewById<TextView>(
-            if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
-        )
-        val btnDownload = if (identifyMode) {
-            findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
-        } else {
-            null
+        if (!identifyMode) {
+            val progressBar = findViewById<ProgressBar>(R.id.progress_ai_model_download)
+            val tvProgress = findViewById<TextView>(R.id.tv_ai_download_progress)
+            progressBar?.visibility = View.VISIBLE
+            tvProgress?.visibility = View.VISIBLE
+            progressBar?.isIndeterminate = true
+            tvProgress?.text = getString(R.string.ai_download_connecting)
         }
-        btnDownload?.isEnabled = false
-        btnDownload?.text = getString(R.string.identify_requirements_downloading)
-        progressBar?.visibility = View.VISIBLE
-        tvProgress?.visibility = View.VISIBLE
-        progressBar?.isIndeterminate = true
-        tvProgress?.text = getString(
-            if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting,
-        )
         updateModelControls()
         renderModelMenu()
     }
@@ -776,45 +772,33 @@ class AiChatActivity : ArkActivity() {
     private fun showModelDownload(ui: ChatModelDownload.Ui, justFinished: Boolean, justFailed: Boolean) {
         if (isDestroyed) return
         modelDownloadRunning = ui.running
-        val progressBar = findViewById<ProgressBar>(
-            if (identifyMode) R.id.progress_identify_model else R.id.progress_ai_model_download,
-        )
-        val tvProgress = findViewById<TextView>(
-            if (identifyMode) R.id.tv_identify_model_status else R.id.tv_ai_download_progress,
-        )
-        val btnDownload = if (identifyMode) {
-            findViewById<MaterialButton>(R.id.btn_download_identify_requirements)
-        } else {
-            null
-        }
-        if (ui.running) {
-            btnDownload?.isEnabled = false
-            btnDownload?.text = getString(R.string.identify_requirements_downloading)
-            progressBar?.visibility = View.VISIBLE
-            tvProgress?.visibility = View.VISIBLE
-            val known = ui.totalBytes > 0L
-            progressBar?.isIndeterminate = !known
-            if (known) progressBar?.progress = ui.percent
-            val writtenMb = (ui.writtenBytes / (1024 * 1024)).toInt()
-            val totalMb = (ui.totalBytes / (1024 * 1024)).toInt()
-            tvProgress?.text = when {
-                ui.message == ChatModelDownload.CHECKING_MESSAGE -> ui.message
-                !known -> getString(
-                    if (identifyMode) R.string.identify_model_connecting else R.string.ai_download_connecting,
-                )
-                identifyMode -> getString(R.string.identify_model_progress, ui.percent, writtenMb, totalMb)
-                else -> getString(R.string.ai_downloading_progress, ui.percent, writtenMb, totalMb)
+        if (!identifyMode) {
+            val progressBar = findViewById<ProgressBar>(R.id.progress_ai_model_download)
+            val tvProgress = findViewById<TextView>(R.id.tv_ai_download_progress)
+            if (ui.running) {
+                progressBar?.visibility = View.VISIBLE
+                tvProgress?.visibility = View.VISIBLE
+                val known = ui.totalBytes > 0L
+                progressBar?.isIndeterminate = !known
+                if (known) progressBar?.progress = ui.percent
+                val writtenMb = (ui.writtenBytes / (1024 * 1024)).toInt()
+                val totalMb = (ui.totalBytes / (1024 * 1024)).toInt()
+                tvProgress?.text = when {
+                    ui.message == ChatModelDownload.CHECKING_MESSAGE -> ui.message
+                    !known -> getString(R.string.ai_download_connecting)
+                    else -> getString(R.string.ai_downloading_progress, ui.percent, writtenMb, totalMb)
+                }
+            } else if (justFailed) {
+                progressBar?.visibility = View.GONE
+                tvProgress?.visibility = View.VISIBLE
+                tvProgress?.text = getString(R.string.ai_download_failed, ui.message)
+                TopToast.makeText(this, getString(R.string.ai_download_failed, ui.message), Toast.LENGTH_LONG).show()
+            } else if (justFinished) {
+                progressBar?.visibility = View.GONE
+                tvProgress?.visibility = View.GONE
+                val model = LiteRtChatCatalog.byFileName(ui.fileName)
+                if (model != null) onCatalogDownloadReady(model)
             }
-        } else if (justFailed) {
-            progressBar?.visibility = View.GONE
-            tvProgress?.visibility = View.VISIBLE
-            tvProgress?.text = getString(R.string.ai_download_failed, ui.message)
-            TopToast.makeText(this, getString(R.string.ai_download_failed, ui.message), Toast.LENGTH_LONG).show()
-        } else if (justFinished) {
-            progressBar?.visibility = View.GONE
-            tvProgress?.visibility = View.GONE
-            val model = LiteRtChatCatalog.byFileName(ui.fileName)
-            if (model != null) onCatalogDownloadReady(model)
         }
         updateModelControls()
         refreshIdentifyRequirements()
@@ -1007,6 +991,95 @@ class AiChatActivity : ArkActivity() {
             } finally {
                 if (!isDestroyed && generation == identifyGeneration) setSearching(active = false)
             }
+        }
+    }
+
+    private fun startGuidedIdentification(
+        photos: List<CapturedPlantPhoto>,
+        context: PlantContext?,
+    ) {
+        if (isDestroyed || !::chatAdapter.isInitialized || photos.isEmpty()) return
+        val viewsText = photos.joinToString(", ") { it.viewType.displayName }
+        val contextPart = context?.takeIf { !it.isEmpty() }?.let { "\nContext: ${it.summaryLine()}" }.orEmpty()
+        val preprompt = getString(R.string.identify_preprompt)
+        val userSummary = "$preprompt Guided session (${photos.size} photos: $viewsText)$contextPart"
+        val userMessage = ChatMessage(MessageSender.USER, userSummary, photos.first().path)
+        val aiMessage = ChatMessage(MessageSender.AI, "...")
+        val generation = beginIdentifyTurn(listOf(userMessage, aiMessage))
+        val aiMessageIndex = 1
+        findViewById<RecyclerView>(R.id.rv_chat_messages)?.scrollToPosition(aiMessageIndex)
+        setSearching(active = true)
+        identifyJob = lifecycleScope.launch(Dispatchers.Main) {
+            try {
+                localAiManager.identifySession(
+                    photos = photos,
+                    description = null,
+                    context = context,
+                ).collect { result ->
+                    if (isDestroyed || generation != identifyGeneration) return@collect
+                    aiMessage.text = result.message
+                    aiMessage.sourceLinks = result.links
+                    aiMessage.imagePath = result.imagePath
+                    aiMessage.imageLink = result.imageLink
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
+                if (!isDestroyed && generation == identifyGeneration &&
+                    (aiMessage.text.isBlank() || aiMessage.text == "...")
+                ) {
+                    aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (!isDestroyed && generation == identifyGeneration) {
+                    aiMessage.text = LibraryIdentifySearch.COULD_NOT_IDENTIFY
+                    chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
+                }
+            } finally {
+                if (!isDestroyed && generation == identifyGeneration) setSearching(active = false)
+            }
+        }
+    }
+
+    private fun showIdentifyModeChooser() {
+        if (!identifyMode || isDestroyed || isFinishing) return
+        val options = arrayOf(
+            getString(R.string.identify_mode_quick),
+            getString(R.string.identify_mode_guided),
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.identify_mode_title)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    launchIdentifyCamera()
+                } else {
+                    launchGuidedIdentify()
+                }
+            }
+            .setNegativeButton(R.string.identify_cancel_button, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.let { window ->
+                ScreenDisplay.apply(
+                    window,
+                    SettingsManager(this),
+                    isRedFilterActive,
+                    ContextCompat.getColor(this, R.color.bg_dark),
+                )
+            }
+        }
+        dialog.show()
+    }
+
+    private fun launchGuidedIdentify() {
+        if (!identifyMode) return
+        try {
+            guidedIdentifyLauncher.launch(
+                GuidedPlantIdentifyActivity.createIntent(this, isRedFilterActive),
+            )
+        } catch (_: Exception) {
+            TopToast.makeText(this, R.string.identify_no_camera, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1448,8 +1521,8 @@ class AiChatActivity : ArkActivity() {
     }
 
     /**
-     * Center Identify control. Stays until the chat model file and the
-     * OpenPlants package are both installed, then the whole group is removed.
+     * Center Identify control. Stays only while the optional OpenPlants
+     * plant identifier is not installed; never depends on the Chat LLM.
      */
     private fun refreshIdentifyRequirements() {
         val layout = findViewById<View>(R.id.layout_identify_requirements) ?: return
@@ -1457,33 +1530,24 @@ class AiChatActivity : ArkActivity() {
             layout.visibility = View.GONE
             return
         }
-        val modelReady = chatModelInstalled()
         val identifierReady = PlantIdentificationManager(this).isInstalled()
-        if (modelReady && identifierReady) {
+        if (identifierReady) {
             layout.visibility = View.GONE
             return
         }
         layout.visibility = View.VISIBLE
         val btn = findViewById<MaterialButton>(R.id.btn_download_identify_requirements) ?: return
-        val modelBusy = modelDownloadRunning || ChatModelDownload.isRunning()
         val identifierBusy = identifierDownloadRunning || PlantModelTransfer.isRunning()
-        btn.isEnabled = !modelBusy && !identifierBusy
+        btn.isEnabled = !identifierBusy
         btn.text = getString(
-            if (modelBusy || identifierBusy) {
-                R.string.identify_requirements_downloading
+            if (identifierBusy) {
+                R.string.plant_model_downloading
             } else {
-                R.string.identify_requirements_download_button
+                R.string.plant_model_download_button
             },
         )
-        val modelBar = findViewById<ProgressBar>(R.id.progress_identify_model)
-        val modelStatus = findViewById<TextView>(R.id.tv_identify_model_status)
-        if (modelBusy) {
-            modelBar?.visibility = View.VISIBLE
-            modelStatus?.visibility = View.VISIBLE
-        } else if (modelReady) {
-            modelBar?.visibility = View.GONE
-            modelStatus?.visibility = View.GONE
-        }
+        findViewById<ProgressBar>(R.id.progress_identify_model)?.visibility = View.GONE
+        findViewById<TextView>(R.id.tv_identify_model_status)?.visibility = View.GONE
         val identifierBar = findViewById<ProgressBar>(R.id.progress_identify_identifier)
         val identifierStatus = findViewById<TextView>(R.id.tv_identify_identifier_status)
         when {
@@ -1494,7 +1558,7 @@ class AiChatActivity : ArkActivity() {
                     identifierStatus?.text = getString(R.string.plant_model_downloading)
                 }
             }
-            !plantModelError.isNullOrBlank() && !identifierReady -> {
+            !plantModelError.isNullOrBlank() -> {
                 identifierBar?.visibility = View.GONE
                 identifierStatus?.visibility = View.VISIBLE
                 identifierStatus?.text = plantModelError
@@ -2323,6 +2387,17 @@ class AiChatActivity : ArkActivity() {
     }
 
     private fun paintModelDialog(dialog: AlertDialog) {
+        if (isRedFilterActive) {
+            dialog.window?.let { window ->
+                ScreenDisplay.apply(
+                    window,
+                    SettingsManager(this),
+                    true,
+                    ContextCompat.getColor(this, R.color.bg_dark),
+                )
+            }
+            return
+        }
         val black = ContextCompat.getColor(this, R.color.black)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.WHITE))
         dialog.findViewById<TextView>(android.R.id.message)?.setTextColor(black)

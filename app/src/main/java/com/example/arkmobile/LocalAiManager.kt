@@ -909,8 +909,20 @@ class LocalAiManager(context: Context) {
 
     private val identifyUseCase: IdentifyUseCase by lazy { IdentifyUseCase(appContext) }
 
-    fun identifyPhoto(path: String, description: String? = null): Flow<IdentifyResult> = flow {
-        emit(identifyUseCase.identifyPhoto(path, description))
+    fun identifyPhoto(
+        path: String,
+        description: String? = null,
+        context: com.example.arkmobile.identify.PlantContext? = null,
+    ): Flow<IdentifyResult> = flow {
+        emit(identifyUseCase.identifyPhoto(path, description, context))
+    }.flowOn(Dispatchers.IO)
+
+    fun identifySession(
+        photos: List<com.example.arkmobile.identify.CapturedPlantPhoto>,
+        description: String? = null,
+        context: com.example.arkmobile.identify.PlantContext? = null,
+    ): Flow<IdentifyResult> = flow {
+        emit(identifyUseCase.identifySession(photos, description, context))
     }.flowOn(Dispatchers.IO)
 
     /** Looks up a typed description in the offline library. Does not start the chat model. */

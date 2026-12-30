@@ -1,6 +1,7 @@
 package com.example.arkmobile.identify
 
 import android.content.Context
+import com.example.arkmobile.LabelScore
 import com.example.arkmobile.LibraryIdentifySearch
 import com.example.arkmobile.LibraryStorageManager
 import com.example.arkmobile.PhotoLabeler
@@ -17,7 +18,25 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
-enum class ConfidenceTier { HIGH, MEDIUM, LOW }
+enum class ConfidenceTier {
+    /** Strong species-level evidence corroborated by independent signals. */
+    HIGH,
+
+    /** Likely species identification, though uncertainty remains. */
+    MEDIUM,
+
+    /** Genus is reasonably supported, but species is uncertain. */
+    GENUS_ONLY,
+
+    /** Only the plant family can be supported from available evidence. */
+    FAMILY_ONLY,
+
+    /** Insufficient evidence for a dependable identification. */
+    LOW,
+
+    /** No reliable plant classification could be made (or non-plant subject). */
+    UNIDENTIFIED,
+}
 
 /** A library hit with its computed term coverage (0..1) for the query. */
 data class ScoredHit(
@@ -211,9 +230,12 @@ object IdentifyScoring {
     }
 
     fun tierRank(tier: ConfidenceTier): Int = when (tier) {
-        ConfidenceTier.HIGH -> 3
-        ConfidenceTier.MEDIUM -> 2
+        ConfidenceTier.HIGH -> 5
+        ConfidenceTier.MEDIUM -> 4
+        ConfidenceTier.GENUS_ONLY -> 3
+        ConfidenceTier.FAMILY_ONLY -> 2
         ConfidenceTier.LOW -> 1
+        ConfidenceTier.UNIDENTIFIED -> 0
     }
 
     fun sentencesOf(text: String): List<String> {
@@ -390,6 +412,12 @@ data class IdentifyResult(
     val imagePath: String? = null,
     /** Article the picture was retrieved from (photo tap target). */
     val imageLink: com.example.arkmobile.SourceLink? = null,
+    /** Optional per-photo quality feedback (single- or multi-photo sessions). */
+    val qualityWarnings: List<String> = emptyList(),
+    /** Structured multi-photo fusion summary when evaluated via [IdentifyUseCase.identifySession]. */
+    val fusion: SessionFusionResult? = null,
+    /** Verified botanical details extracted strictly from offline library passages. */
+    val botanical: BotanicalDetails? = null,
 )
 
 /**
@@ -427,13 +455,16 @@ class IdentifyUseCase(context: Context) {
         val description: VisionDescription?,
         val bioClipCandidates: List<BioClipCandidate>,
         val caution: String? = null,
+        /** Labels already read for this photo. Null means ML Kit has not run yet. */
+        val mlLabels: List<LabelScore>? = null,
     )
 
-    /** OpenPlants ran and either named the photo or asked for the BioCLIP chain. */
+    /** OpenPlants ran and returned ranked predictions (uncalibrated softmax). */
     private data class OpenPlantsRead(
         val usable: Boolean,
         val photo: PhotoDescription?,
         val caution: String?,
+        val predictions: List<com.example.arkmobile.identify.plant.PlantPrediction> = emptyList(),
     )
 
     /** One deepening round: query, the name it may establish, and the taxon a hit must mention. */
@@ -443,27 +474,32 @@ class IdentifyUseCase(context: Context) {
         val requiredTaxon: String? = null,
     )
 
-    suspend fun identifyPhoto(photoPath: String, userDescription: String? = null): IdentifyResult {
-        // A usable OpenPlants name is looked up on its own. The BioCLIP
-        // session stays closed for that photo. Missing, uncertain, or failed
-        // classification falls through to the current chain.
-        val plantRead = readOpenPlants(photoPath)
-        if (plantRead?.usable == true && plantRead.photo != null) {
-            val described = plantRead.photo
-            val query = listOfNotNull(
-                described.description?.searchText()?.takeIf { it.isNotBlank() },
-                userDescription?.trim()?.takeIf { it.isNotBlank() },
-            ).joinToString(" ")
-            return searchAndRender(
-                query,
-                described.description,
-                bioClipCandidates = described.bioClipCandidates,
-                caution = described.caution,
-            )
+    suspend fun identifyPhoto(
+        photoPath: String,
+        userDescription: String? = null,
+        context: PlantContext? = null,
+    ): IdentifyResult {
+        val releaseBioClip = releaseCachedBioClip(AIResourceManager.mode(appContext))
+        try {
+            return identifyPhotoBody(photoPath, userDescription, context)
+        } finally {
+            if (releaseBioClip) bioClipDescriber.releaseSession()
         }
-        // Visual similarity against the plant database's own photos narrows
-        // candidates independently of the vision model's naming. The index
-        // builds in the background on first use after the DB lands.
+    }
+
+    private suspend fun identifyPhotoBody(
+        photoPath: String,
+        userDescription: String?,
+        context: PlantContext?,
+    ): IdentifyResult {
+        val quality = PhotoQualityEvaluator.evaluate(photoPath, PlantViewType.WHOLE_PLANT)
+        val qualityWarnings = listOfNotNull(quality.guidance)
+        // Run OpenPlants AND BioCLIP sequentially when resources allow instead of
+        // letting an uncalibrated 20% / 5pp softmax score short-circuit BioCLIP.
+        val plantRead = readOpenPlants(photoPath)
+        val openPlantsPreds = plantRead?.predictions.orEmpty()
+        // Same-encoder BioCLIP visual index: helpful for article association and
+        // minor tie-breaking, never treated as independent model confirmation.
         PlantVisualSearch.maybeBuildAsync(appContext)
         val visualCandidates = try {
             PlantVisualSearch.search(appContext, photoPath)
@@ -479,6 +515,53 @@ class IdentifyUseCase(context: Context) {
             )
         }
         val described = describePhoto(photoPath, visualCandidates, plantRead?.caution)
+        // If both plant models produced candidates, evaluate them together via the
+        // multi-photo fusion engine so agreement/disagreement and safety rules apply
+        // consistently across Quick Identify and Guided Identify!
+        if (openPlantsPreds.isNotEmpty() && described.bioClipCandidates.isNotEmpty()) {
+            val labels = described.mlLabels ?: try {
+                photoLabeler.label(photoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val evidence = PhotoEvidence(
+                photo = CapturedPlantPhoto(PlantViewType.WHOLE_PLANT, photoPath, quality),
+                quality = quality,
+                mlLabels = labels,
+                visibleFeatures = MultiPhotoFusion.detectFeatures(labels),
+                openPlantsPredictions = openPlantsPreds,
+                bioClipCandidates = described.bioClipCandidates,
+                visualCandidates = visualCandidates,
+                mlPlantLike = LibraryIdentifySearch.hasPlantLikeLabel(labels),
+                mlNonPlantVeto = LibraryIdentifySearch.blocksPlantIdentification(labels),
+            )
+            return evaluateSessionEvidence(
+                listOf(evidence),
+                userDescription = userDescription,
+                context = context,
+                fallbackCaution = plantRead?.caution,
+            )
+        }
+        // Only OpenPlants ran (BioCLIP missing/failed): use OpenPlants name with
+        // single-model MEDIUM cap and uncalibrated softmax caution.
+        if (openPlantsPreds.isNotEmpty() && plantRead?.usable == true && plantRead.photo != null) {
+            val opDescribed = plantRead.photo
+            val query = listOfNotNull(
+                opDescribed.description?.searchText()?.takeIf { it.isNotBlank() },
+                userDescription?.trim()?.takeIf { it.isNotBlank() },
+            ).joinToString(" ")
+            return searchAndRender(
+                query,
+                opDescribed.description,
+                visualCandidates,
+                bioClipCandidates = opDescribed.bioClipCandidates,
+                caution = opDescribed.caution,
+                qualityWarnings = qualityWarnings,
+                context = context,
+            )
+        }
         // Any details the user typed after the photo are appended to the
         // visual description's query so they sharpen retrieval without
         // replacing what the photo itself established.
@@ -492,6 +575,134 @@ class IdentifyUseCase(context: Context) {
             visualCandidates,
             described.bioClipCandidates,
             described.caution,
+            qualityWarnings = qualityWarnings,
+            context = context,
+        )
+    }
+
+    /**
+     * Evaluates multiple guided photographs as one unified identification session.
+     *
+     * Runs models sequentially for memory/battery control:
+     *  1. Per-photo image quality assessment.
+     *  2. OpenPlants ViT-Base across usable photos (session created & closed per call).
+     *  3. BioCLIP 2.5 Mobile across usable photos (shared session, released if RAM is tight).
+     *  4. ML Kit labels for visible feature hints & plant/non-plant gate.
+     *  5. Optional same-encoder visual index lookup (tie-breaking/articles only).
+     *  6. Offline botanical library lookup + family/lookalike extraction + fusion.
+     */
+    suspend fun identifySession(
+        photos: List<CapturedPlantPhoto>,
+        userDescription: String? = null,
+        context: PlantContext? = null,
+    ): IdentifyResult {
+        val activePhotos = photos.filter { !it.skipped && it.path.isNotBlank() }
+        if (activePhotos.isEmpty()) {
+            val emptyFusion = MultiPhotoFusion.fuse(emptyList(), context)
+            return IdentifyResult(
+                tier = ConfidenceTier.UNIDENTIFIED,
+                description = null,
+                hits = emptyList(),
+                queryTerms = emptyList(),
+                message = renderSession(emptyFusion, null, emptyList(), IdentifyScoring.AnalyzedInfo(), archiveInstalled = false, context = context, caution = null),
+                fusion = emptyFusion,
+            )
+        }
+        // Single-photo guided capture still runs through the full session fusion path
+        // so view type, quality feedback, and optional context are honored.
+        PlantVisualSearch.maybeBuildAsync(appContext)
+        val mode = AIResourceManager.mode(appContext)
+        val runOpenPlants = plantIdentifier.isInstalled() &&
+            mode != OperatingMode.LOW_MEMORY &&
+            mode != OperatingMode.EMERGENCY
+
+        // Step 1: evaluate image quality for every photograph.
+        val evaluated = activePhotos.map { photo ->
+            val quality = photo.qualityReport ?: PhotoQualityEvaluator.evaluate(photo.path, photo.viewType)
+            photo.copy(qualityReport = quality) to quality
+        }
+
+        // Step 2 (sequential): run OpenPlants first so its native weights are
+        // completely released before BioCLIP runs on tighter RAM budgets.
+        val opByPath = LinkedHashMap<String, List<com.example.arkmobile.identify.plant.PlantPrediction>>()
+        if (runOpenPlants) {
+            for ((photo, quality) in evaluated) {
+                if (!quality.isUsable) continue
+                val preds = try {
+                    withTimeoutOrNull(IdentifyConfig.OPENPLANTS_TIMEOUT_MS) {
+                        plantIdentifier.classify(photo.path)
+                    } ?: emptyList()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: LinkageError) {
+                    emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (preds.isNotEmpty()) opByPath[photo.path] = preds
+            }
+        } else if (plantIdentifier.isInstalled()) {
+            IdentifyLog.write(appContext, "session: openplants skipped under $mode")
+        }
+
+        // Step 3 (sequential): run BioCLIP 2.5 Mobile across usable photos.
+        val bioByPath = LinkedHashMap<String, List<BioClipCandidate>>()
+        val visualByPath = LinkedHashMap<String, List<VisualCandidate>>()
+        for ((photo, quality) in evaluated) {
+            if (!quality.isUsable) continue
+            val bio = try {
+                withTimeoutOrNull(IdentifyConfig.BIOCLIP_TIMEOUT_MS) {
+                    bioClipDescriber.classify(photo.path)
+                } ?: emptyList()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (bio.isNotEmpty()) bioByPath[photo.path] = bio
+            val vis = try {
+                PlantVisualSearch.search(appContext, photo.path, topK = 5)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (vis.isNotEmpty()) visualByPath[photo.path] = vis
+        }
+        if (releaseCachedBioClip(mode)) {
+            bioClipDescriber.releaseSession()
+        }
+
+        // Step 4: ML Kit image labels for visible-feature detection & non-plant veto.
+        val evidenceList = evaluated.map { (photo, quality) ->
+            val labels = if (!quality.isUsable) {
+                emptyList()
+            } else {
+                try {
+                    photoLabeler.label(photo.path)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            PhotoEvidence(
+                photo = photo,
+                quality = quality,
+                mlLabels = labels,
+                visibleFeatures = MultiPhotoFusion.detectFeatures(labels),
+                openPlantsPredictions = opByPath[photo.path].orEmpty(),
+                bioClipCandidates = bioByPath[photo.path].orEmpty(),
+                visualCandidates = visualByPath[photo.path].orEmpty(),
+                mlPlantLike = LibraryIdentifySearch.hasPlantLikeLabel(labels),
+                mlNonPlantVeto = LibraryIdentifySearch.blocksPlantIdentification(labels),
+            )
+        }
+        return evaluateSessionEvidence(
+            evidenceList = evidenceList,
+            userDescription = userDescription,
+            context = context,
+            fallbackCaution = null,
         )
     }
 
@@ -533,12 +744,14 @@ class IdentifyUseCase(context: Context) {
                 usable = false,
                 photo = null,
                 caution = PlantSafetyValidator.uncertainNote(predictions),
+                predictions = predictions,
             )
         }
         val candidates = predictions.map { BioClipCandidate(it.name, it.probability) }
         return OpenPlantsRead(
             usable = true,
             caution = PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
+            predictions = predictions,
             photo = PhotoDescription(
                 description = VisionDescription(
                     kind = SubjectKind.PLANT,
@@ -549,6 +762,163 @@ class IdentifyUseCase(context: Context) {
                 bioClipCandidates = candidates,
                 caution = PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
             ),
+        )
+    }
+
+    private suspend fun evaluateSessionEvidence(
+        evidenceList: List<PhotoEvidence>,
+        userDescription: String?,
+        context: PlantContext?,
+        fallbackCaution: String?,
+    ): IdentifyResult {
+        // Collect candidate scientific names from both models across all usable photos
+        // so we can fetch offline botanical articles, family names, and lookalikes.
+        val requestedNames = buildList {
+            for (ev in evidenceList) {
+                ev.openPlantsPredictions.take(3).forEach { add(it.name.trim()) }
+                ev.bioClipCandidates.take(3).forEach { add(it.label.trim()) }
+            }
+        }.filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .take(IdentifyConfig.BIOCLIP_TOP_K * 2)
+
+        val plantLookup = withContext(Dispatchers.IO) {
+            PlantZimKnowledge.lookup(appContext, libraryDir, requestedNames)
+        }
+        val plantArticles = plantLookup.articles
+
+        // Retrieve supporting passages from other library documents if available.
+        val baseTerms = buildList {
+            requestedNames.take(5).forEach { add(it) }
+            userDescription?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString(" ")
+        val retrieved = if (baseTerms.isBlank()) {
+            emptyList()
+        } else {
+            try {
+                withContext(Dispatchers.IO) {
+                    RagRetriever.retrieve(appContext, libraryDir, baseTerms, maxHits = MAX_HITS)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        val allHits = PlantZimKnowledge.merge(
+            plantArticles.map { it.hit },
+            retrieved,
+        )
+        val preliminaryTerms = RagRetriever.termsOf(baseTerms)
+        val preliminaryScored = allHits.map { ScoredHit(it, IdentifyScoring.coverageOf(it, preliminaryTerms)) }
+        val familyByGenus = BotanicalExtractor.familyByGenus(preliminaryScored)
+
+        // Gentle optional context matching (NEVER excludes any species!).
+        val contextSupportBySpecies = mutableMapOf<String, Double>()
+        if (context != null && !context.isEmpty()) {
+            val ctxTerms = context.matchingTerms()
+            if (ctxTerms.isNotEmpty()) {
+                for (article in plantArticles) {
+                    val lower = article.hit.text.lowercase()
+                    val matched = ctxTerms.count { term -> Regex("\\b${Regex.escape(term)}\\b").containsMatchIn(lower) }
+                    if (matched > 0) {
+                        val boost = (matched * 0.02).coerceAtMost(0.06)
+                        contextSupportBySpecies[MultiPhotoFusion.normalizeKey(article.candidate)] = boost
+                    }
+                }
+            }
+        }
+
+        val fusion = MultiPhotoFusion.fuse(
+            evidenceList = evidenceList,
+            context = context,
+            familyByGenus = familyByGenus,
+            contextSupportBySpecies = contextSupportBySpecies,
+        )
+
+        // Determine the primary lookup name based on fused taxonomic level.
+        val lookupSpecies = fusion.topSpecies ?: fusion.candidates.firstOrNull()?.scientificName
+        val primaryQuery = listOfNotNull(
+            lookupSpecies?.takeIf { it.isNotBlank() },
+            userDescription?.trim()?.takeIf { it.isNotBlank() },
+        ).joinToString(" ")
+        val queryTerms = RagRetriever.termsOf(primaryQuery)
+
+        // Keep strictly matched evidence for the resolved species/genus so unrelated
+        // plants are never quoted as facts about this candidate.
+        val matchedHits = if (!lookupSpecies.isNullOrBlank() &&
+            (fusion.tier == ConfidenceTier.HIGH || fusion.tier == ConfidenceTier.MEDIUM)
+        ) {
+            val direct = PlantZimKnowledge.hitsFor(plantArticles, requestedNames, lookupSpecies, lookupSpecies)
+            val evidence = PlantZimKnowledge.speciesEvidence(direct, retrieved, requestedNames, lookupSpecies, lookupSpecies)
+            evidence
+                .map { ScoredHit(it, IdentifyScoring.coverageOf(it, queryTerms.ifEmpty { listOf(lookupSpecies) })) }
+                .filter { IdentifyScoring.taxonomicMatch(it.hit, lookupSpecies) }
+                .sortedByDescending { it.coverage }
+        } else {
+            emptyList()
+        }
+        val shown = matchedHits.filter { it.coverage > 0.0 }.ifEmpty { matchedHits }.take(MAX_SHOWN_HITS)
+        val displayDescription = VisionDescription(
+            kind = if (fusion.tier == ConfidenceTier.UNIDENTIFIED) SubjectKind.UNCLEAR else SubjectKind.PLANT,
+            name = fusion.topSpecies ?: fusion.topGenus ?: fusion.topFamily.orEmpty(),
+            unclear = fusion.tier == ConfidenceTier.UNIDENTIFIED || fusion.tier == ConfidenceTier.LOW,
+            source = when {
+                "OpenPlants ViT-Base" in fusion.modelsRan -> DescriberSource.OPENPLANTS
+                "BioCLIP 2.5 Mobile" in fusion.modelsRan -> DescriberSource.BIOCLIP
+                else -> DescriberSource.ML_LABELS
+            },
+            alternates = fusion.candidates.drop(1).map { it.scientificName },
+        )
+        val analyzed = if (shown.isNotEmpty() && (fusion.tier == ConfidenceTier.HIGH || fusion.tier == ConfidenceTier.MEDIUM)) {
+            IdentifyScoring.analyze(shown, displayDescription)
+        } else {
+            IdentifyScoring.AnalyzedInfo()
+        }
+        val botanical = if (!lookupSpecies.isNullOrBlank() && shown.isNotEmpty()) {
+            BotanicalExtractor.extract(lookupSpecies, shown, context)
+        } else if (fusion.topFamily != null) {
+            BotanicalDetails(family = fusion.topFamily)
+        } else {
+            null
+        }
+        val links = shown.mapNotNull { scoredHit ->
+            val kind = scoredHit.hit.linkKind ?: return@mapNotNull null
+            val target = scoredHit.hit.linkTarget ?: return@mapNotNull null
+            com.example.arkmobile.SourceLink(scoredHit.hit.source, kind, target)
+        }.distinctBy { it.label }
+
+        val message = renderSession(
+            fusion = fusion,
+            botanical = botanical,
+            shown = shown,
+            analyzed = analyzed,
+            archiveInstalled = plantLookup.installed,
+            context = context,
+            caution = fallbackCaution ?: PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
+        )
+        IdentifyLog.write(
+            appContext,
+            "session tier=${fusion.tier} models=${fusion.modelsRan} photos=${evidenceList.size} " +
+                "agreeSp=${fusion.modelsAgreeOnSpecies} agreeG=${fusion.modelsAgreeOnGenus} " +
+                "top=${fusion.topSpecies ?: fusion.topGenus ?: fusion.topFamily}",
+        )
+        return IdentifyResult(
+            tier = fusion.tier,
+            description = displayDescription,
+            hits = shown,
+            queryTerms = queryTerms,
+            message = message,
+            links = links,
+            imagePath = shown.firstOrNull { it.hit.imagePath != null }?.hit?.imagePath,
+            imageLink = shown.firstOrNull { it.hit.imagePath != null }?.hit?.let { hit ->
+                val kind = hit.linkKind ?: return@let null
+                val target = hit.linkTarget ?: return@let null
+                com.example.arkmobile.SourceLink(hit.source, kind, target)
+            },
+            qualityWarnings = fusion.qualityWarnings,
+            fusion = fusion,
+            botanical = botanical,
         )
     }
 
@@ -604,15 +974,19 @@ class IdentifyUseCase(context: Context) {
                 candidates = bioCandidates,
                 visualTitles = visualCandidates.map { it.title },
                 mlPlantLike = LibraryIdentifySearch.hasPlantLikeLabel(labels),
-                mlNonPlantVeto = LibraryIdentifySearch.hasNonPlantVetoLabel(labels),
+                mlNonPlantVeto = LibraryIdentifySearch.blocksPlantIdentification(labels),
                 minSimilarityForMl = IdentifyConfig.BIOCLIP_ML_MIN_SIMILARITY,
                 minMarginForMl = IdentifyConfig.BIOCLIP_ML_MIN_MARGIN,
+                // PlantVisualSearch uses the exact same BioCLIP encoder, so it is
+                // NOT independent confirmation of BioCLIP.
+                visualIsIndependent = false,
             )
             IdentifyLog.write(
                 appContext,
                 "bioclip accepted=$accepted labels=" +
                     labels.joinToString { "${it.name}@${"%.2f".format(it.confidence)}" },
             )
+            val fromLabels = descriptionFromLabels(labels)
             if (accepted) {
                 return PhotoDescription(
                     description = VisionDescription(
@@ -623,11 +997,22 @@ class IdentifyUseCase(context: Context) {
                     ),
                     bioClipCandidates = bioCandidates,
                     caution = caution,
+                    mlLabels = labels,
                 )
             }
+            if (fromLabels != null && !fromLabels.isBlank()) {
+                return PhotoDescription(fromLabels, bioCandidates, caution, mlLabels = labels)
+            }
+            val vision = try {
+                visionDescriber.describe(photoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            return PhotoDescription(vision ?: fromLabels, bioCandidates, caution, mlLabels = labels)
         }
-        // ML Kit labels are cheap and already used to corroborate BioCLIP;
-        // a usable label is enough to skip the multi-gigabyte vision engine.
+        // ML Kit labels are cheap; a usable label skips the multi-gigabyte vision engine.
         val labels = try {
             labelDescriber.describe(photoPath)
         } catch (cancelled: CancellationException) {
@@ -653,6 +1038,8 @@ class IdentifyUseCase(context: Context) {
         visualCandidates: List<VisualCandidate> = emptyList(),
         bioClipCandidates: List<BioClipCandidate> = emptyList(),
         caution: String? = null,
+        qualityWarnings: List<String> = emptyList(),
+        context: PlantContext? = null,
     ): IdentifyResult {
         val requestedNames = bioClipCandidates.map { it.label }
         val plantLookup = withContext(Dispatchers.IO) {
@@ -790,22 +1177,15 @@ class IdentifyUseCase(context: Context) {
                 if (tier == maxTier) break
             }
         }
-        // Visual corroboration: a strong photo similarity whose article is
-        // also among the text hits lifts MEDIUM to HIGH.
+        // Note: PlantVisualSearch uses the same BioCLIP encoder as BioClipPlantDescriber,
+        // so visual-index similarity is NOT independent confirmation and must NEVER
+        // promote a single-model MEDIUM result to HIGH.
         val visualTop = visualCandidates.firstOrNull()
-        if (tier == ConfidenceTier.MEDIUM && visualTop != null &&
-            visualTop.similarity >= IdentifyConfig.VISUAL_HIGH_SIMILARITY &&
-            bestDescription?.unclear != true &&
-            bestDescription?.source != DescriberSource.OPENPLANTS
-        ) {
-            val corroborated = scored.any { scoredHit ->
-                scoredHit.hit.source.contains(visualTop.title) ||
-                    visualTop.title.contains(scoredHit.hit.source.substringAfterLast("·").trim())
-            }
-            if (corroborated) {
-                tier = ConfidenceTier.HIGH
-                IdentifyLog.write(appContext, "visual corroboration -> HIGH (${visualTop.title} @${visualTop.similarity})")
-            }
+        if (visualTop != null && visualTop.similarity >= IdentifyConfig.VISUAL_HIGH_SIMILARITY) {
+            IdentifyLog.write(
+                appContext,
+                "same-encoder visual match noted without promotion (${visualTop.title} @${visualTop.similarity})",
+            )
         }
         // Nothing matched even the BioCLIP genus: say so instead of showing
         // an unrelated species that merely shares a word.
@@ -871,6 +1251,8 @@ class IdentifyUseCase(context: Context) {
                     ),
                 ),
                 caution = caution,
+                qualityWarnings = qualityWarnings,
+                context = context,
             ),
             links = links,
             imagePath = shown.firstOrNull { it.hit.imagePath != null }?.hit?.imagePath,
@@ -878,6 +1260,12 @@ class IdentifyUseCase(context: Context) {
                 val kind = hit.linkKind ?: return@let null
                 val target = hit.linkTarget ?: return@let null
                 com.example.arkmobile.SourceLink(hit.source, kind, target)
+            },
+            qualityWarnings = qualityWarnings,
+            botanical = if (displayDescription?.name.isNullOrBlank() || shown.isEmpty()) {
+                null
+            } else {
+                BotanicalExtractor.extract(displayDescription.name, shown, context)
             },
         )
     }
@@ -892,6 +1280,8 @@ class IdentifyUseCase(context: Context) {
         speciesLookup: Boolean = false,
         alternativesNote: String? = null,
         caution: String? = null,
+        qualityWarnings: List<String> = emptyList(),
+        context: PlantContext? = null,
     ): String {
         val lines = mutableListOf<String>()
 
@@ -899,20 +1289,42 @@ class IdentifyUseCase(context: Context) {
             ConfidenceTier.HIGH -> {
                 val name = bestName(description, shown)
                 lines += if (name.isNotBlank()) {
-                    "Identification: $name"
+                    "Identification (HIGH): $name"
                 } else {
-                    "Identification from your library sources:"
+                    "Identification from your library sources (HIGH):"
                 }
+                lines += ""
+                lines += IdentifyConfig.HIGH_SAFETY_NOTE
             }
             ConfidenceTier.MEDIUM -> {
                 val name = bestName(description, shown)
                 lines += if (name.isNotBlank()) {
-                    "Best guess: $name"
+                    "Best guess (MEDIUM): $name"
                 } else {
-                    "Best guess from your library sources:"
+                    "Best guess from your library sources (MEDIUM):"
                 }
                 lines += ""
                 lines += IdentifyConfig.MEDIUM_CONFIDENCE_WARNING
+            }
+            ConfidenceTier.GENUS_ONLY -> {
+                val name = bestName(description, shown).substringBefore(' ')
+                lines += if (name.isNotBlank()) {
+                    "Genus-only match (GENUS ONLY): $name sp."
+                } else {
+                    "Genus-only match (GENUS ONLY)"
+                }
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+            }
+            ConfidenceTier.FAMILY_ONLY -> {
+                val name = bestName(description, shown)
+                lines += if (name.isNotBlank()) {
+                    "Family-only match (FAMILY ONLY): $name"
+                } else {
+                    "Family-only match (FAMILY ONLY)"
+                }
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
             }
             ConfidenceTier.LOW -> {
                 lines += LibraryIdentifySearch.COULD_NOT_IDENTIFY
@@ -925,24 +1337,41 @@ class IdentifyUseCase(context: Context) {
                     }
                 }
                 lines += ""
-                lines += "Tip: send a clearer close-up photo, or add color, size, location, markings, or a name you suspect, and I will search again."
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+                lines += "Tip: try Guided Identify with multiple views (whole plant, leaves, flowers, fruit, or bark) or add color, size, habitat, or location."
             }
+            ConfidenceTier.UNIDENTIFIED -> {
+                lines += "Unidentified (UNIDENTIFIED): Insufficient evidence for a reliable classification."
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+                lines += "Tip: retake clear close-up photos of leaves, flowers, or fruit in even daylight."
+            }
+        }
+
+        if (qualityWarnings.isNotEmpty()) {
+            lines += ""
+            lines += "Photo quality notes"
+            qualityWarnings.forEach { lines += "• $it" }
+        }
+        if (context != null && !context.isEmpty()) {
+            lines += ""
+            lines += "Provided context (used only to support ranking, never to exclude species): ${context.summaryLine()}"
         }
 
         // One best-guess answer, backed by direct lines quoted from the
         // retrieved passages under analysis headings (description, edibility
         // and cooking, poison, medicinal use/preparation), then sources.
-        if (tier != ConfidenceTier.LOW) {
+        if (tier == ConfidenceTier.HIGH || tier == ConfidenceTier.MEDIUM) {
             fun section(title: String, quotes: List<String>) {
                 if (quotes.isEmpty()) return
                 lines += ""
                 lines += title
                 quotes.forEach { lines += "\"$it\"" }
             }
-            section("Description", analyzed.description)
-            section("Edible / cooking", analyzed.edible)
-            section("Poisonous", analyzed.poison)
-            section("Medicinal value / preparation", analyzed.medicinal)
+            section("Description (Offline Library Reference)", analyzed.description)
+            section("Edible / cooking (Offline Library Reference)", analyzed.edible)
+            section("Poisonous / warnings (Offline Library Reference)", analyzed.poison)
+            section("Medicinal value / preparation (Offline Library Reference)", analyzed.medicinal)
             if (shown.isNotEmpty()) {
                 lines += ""
                 lines += "Sources: " + shown.map { it.hit.source }.distinct().joinToString("; ")
@@ -979,6 +1408,159 @@ class IdentifyUseCase(context: Context) {
         return lines.joinToString("\n")
     }
 
+    private fun renderSession(
+        fusion: SessionFusionResult,
+        botanical: BotanicalDetails?,
+        shown: List<ScoredHit>,
+        analyzed: IdentifyScoring.AnalyzedInfo,
+        archiveInstalled: Boolean,
+        context: PlantContext?,
+        caution: String?,
+    ): String {
+        val lines = mutableListOf<String>()
+        val outcomeLabel = when (fusion.tier) {
+            ConfidenceTier.HIGH -> "HIGH"
+            ConfidenceTier.MEDIUM -> "MEDIUM"
+            ConfidenceTier.GENUS_ONLY -> "GENUS ONLY"
+            ConfidenceTier.FAMILY_ONLY -> "FAMILY ONLY"
+            ConfidenceTier.LOW -> "LOW"
+            ConfidenceTier.UNIDENTIFIED -> "UNIDENTIFIED"
+        }
+        when (fusion.tier) {
+            ConfidenceTier.HIGH -> {
+                lines += "Identification ($outcomeLabel): ${fusion.topSpecies.orEmpty()}"
+                if (botanical?.commonNames?.isNotEmpty() == true) {
+                    lines += "Common names: ${botanical.commonNames.joinToString(", ")}"
+                }
+                fusion.topFamily?.let { lines += "Family: $it" }
+                lines += ""
+                lines += IdentifyConfig.HIGH_SAFETY_NOTE
+            }
+            ConfidenceTier.MEDIUM -> {
+                lines += "Likely identification ($outcomeLabel): ${fusion.topSpecies.orEmpty()}"
+                if (botanical?.commonNames?.isNotEmpty() == true) {
+                    lines += "Common names: ${botanical.commonNames.joinToString(", ")}"
+                }
+                fusion.topFamily?.let { lines += "Family: $it" }
+                lines += ""
+                lines += IdentifyConfig.MEDIUM_CONFIDENCE_WARNING
+            }
+            ConfidenceTier.GENUS_ONLY -> {
+                lines += "Genus-level match ($outcomeLabel): ${fusion.topGenus ?: "Unknown"} sp."
+                fusion.topFamily?.let { lines += "Family: $it" }
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+            }
+            ConfidenceTier.FAMILY_ONLY -> {
+                lines += "Family-level match ($outcomeLabel): ${fusion.topFamily ?: "Unknown"}"
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+            }
+            ConfidenceTier.LOW -> {
+                lines += "Low confidence ($outcomeLabel): Species could not be reliably confirmed."
+                fusion.candidates.firstOrNull()?.let {
+                    lines += "Closest model candidate (unconfirmed): ${it.scientificName}"
+                }
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+            }
+            ConfidenceTier.UNIDENTIFIED -> {
+                lines += "Unidentified ($outcomeLabel): Insufficient evidence for a reliable classification."
+                lines += ""
+                lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
+            }
+        }
+
+        // Photo quality warnings (per photo, never hides other valid evidence).
+        if (fusion.qualityWarnings.isNotEmpty()) {
+            lines += ""
+            lines += "Photo quality feedback"
+            fusion.qualityWarnings.forEach { lines += "• $it" }
+        }
+
+        // Which photographs contributed useful evidence.
+        if (fusion.contributingPhotos.isNotEmpty()) {
+            lines += ""
+            lines += "Photos evaluated (${fusion.contributingPhotos.size})"
+            fusion.contributingPhotos.forEach { ev ->
+                val features = ev.visibleFeatures
+                    .filter { it != VisibleFeature.WHOLE_PLANT }
+                    .joinToString(", ") { it.label }
+                val qualityTag = if (!ev.quality.isUsable) "poor quality" else if (ev.quality.needsRetake) "limited clarity" else "clear"
+                val featurePart = if (features.isBlank()) "" else " · saw $features"
+                lines += "• ${ev.photo.viewType.displayName} ($qualityTag$featurePart)"
+            }
+        }
+
+        // Model prediction evidence (explicitly separated from offline reference facts).
+        if (fusion.modelsRan.isNotEmpty()) {
+            lines += ""
+            lines += "Model predictions (uncalibrated)"
+            lines += "Models run: ${fusion.modelsRan.joinToString(", ")}"
+            fusion.agreementNotes.forEach { lines += "• $it" }
+            fusion.uncertaintyReasons.forEach { lines += "• Uncertainty: $it" }
+            if (fusion.candidates.size > 1) {
+                lines += "Other candidates:"
+                fusion.candidates.drop(1).take(4).forEach { cand ->
+                    val flags = buildList {
+                        if (cand.supportedByOpenPlants) add("OpenPlants")
+                        if (cand.supportedByBioClip) add("BioCLIP")
+                    }.joinToString("+")
+                    lines += "  - ${cand.scientificName} (${flags.ifBlank { "candidate" }})"
+                }
+            }
+            lines += IdentifyConfig.MODEL_PREDICTION_NOTE
+        }
+
+        if (context != null && !context.isEmpty()) {
+            lines += ""
+            lines += "Provided context (never excludes introduced/cultivated plants): ${context.summaryLine()}"
+            if (botanical?.habitatMatches?.isNotEmpty() == true) {
+                botanical.habitatMatches.forEach { lines += "  • \"$it\"" }
+            }
+        }
+
+        // Verified offline library reference section.
+        if (shown.isNotEmpty() && (fusion.tier == ConfidenceTier.HIGH || fusion.tier == ConfidenceTier.MEDIUM)) {
+            lines += ""
+            lines += "Offline Library Reference"
+            fun section(title: String, quotes: List<String>) {
+                if (quotes.isEmpty()) return
+                lines += ""
+                lines += title
+                quotes.forEach { lines += "\"$it\"" }
+            }
+            section("Distinguishing characteristics", botanical?.characteristics?.ifEmpty { analyzed.description } ?: analyzed.description)
+            section("Similar species / lookalikes", botanical?.lookalikes.orEmpty())
+            section("Edible / cooking notes (verify independently)", analyzed.edible)
+            section("Toxicity / warnings", (botanical?.toxicLookalikes.orEmpty() + analyzed.poison).distinct())
+            section("Medicinal notes (reference only)", analyzed.medicinal)
+            lines += ""
+            lines += "Sources: " + shown.map { it.hit.source }.distinct().joinToString("; ")
+            PlantZimKnowledge.otherDocumentNote(archiveInstalled, shown.map { it.hit.source })?.let {
+                lines += ""
+                lines += it
+            }
+        } else if (!archiveInstalled && !fusion.topSpecies.isNullOrBlank()) {
+            lines += ""
+            lines += PlantZimKnowledge.missingArticleNote(false, fusion.topSpecies)
+        } else if (archiveInstalled && !fusion.topSpecies.isNullOrBlank() && shown.isEmpty()) {
+            lines += ""
+            lines += PlantZimKnowledge.missingArticleNote(true, fusion.topSpecies)
+        }
+
+        val topText = shown.firstOrNull()?.hit?.text.orEmpty()
+        if (analyzed.poison.isNotEmpty() || botanical?.toxicLookalikes?.isNotEmpty() == true || AVOID_PATTERN.containsMatchIn(topText)) {
+            lines += ""
+            lines += IdentifyConfig.POISON_WARNING
+        }
+        if (!caution.isNullOrBlank() && fusion.tier == ConfidenceTier.HIGH) {
+            lines += ""
+            lines += caution
+        }
+        return lines.joinToString("\n")
+    }
+
     private fun bestName(description: VisionDescription?, scored: List<ScoredHit>): String {
         val fromDescription = description?.name?.trim().orEmpty()
         if (fromDescription.isNotBlank()) return fromDescription
@@ -1000,3 +1582,7 @@ class IdentifyUseCase(context: Context) {
         val MEDICINE_PATTERN = Regex("(?i)pill|tablet|capsule|medicine|medication|pharmac")
     }
 }
+
+/** Quick Identify and Guided Identify both drop the cached BioCLIP session when RAM is tight. */
+internal fun releaseCachedBioClip(mode: OperatingMode): Boolean =
+    mode == OperatingMode.LOW_MEMORY || mode == OperatingMode.EMERGENCY

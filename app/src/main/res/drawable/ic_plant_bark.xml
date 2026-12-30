@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Trunk edges -->
+    <path
+        android:pathData="M30,14 L30,82 M66,14 L66,82"
+        android:strokeColor="#C9C4B6"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
+    <!-- Side twig -->
+    <path
+        android:pathData="M66,38 L82,24"
+        android:strokeColor="#C9C4B6"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+    <!-- Bark ridges / texture -->
+    <path
+        android:pathData="M39,20 C42,32 37,42 40,56 M48,16 C51,28 46,44 49,64 M57,24 C55,36 59,48 56,74 M41,66 L41,78 M50,70 L49,80"
+        android:strokeColor="#8E8A7E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round" />
+</vector>

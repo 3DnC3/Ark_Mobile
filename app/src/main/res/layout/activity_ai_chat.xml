@@ -284,8 +284,8 @@
             android:paddingVertical="8dp"
             tools:listitem="@layout/item_chat_message" />
 
-        <!-- Identify only. One control downloads the chat model and the plant
-             identifier together, then leaves once both are installed. -->
+        <!-- Identify only. Downloads the optional OpenPlants plant identifier
+             independently of the Chat LLM, then hides once installed. -->
         <LinearLayout
             android:id="@+id/layout_identify_requirements"
             android:layout_width="match_parent"
@@ -303,7 +303,7 @@
                 style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/identify_requirements_download_button"
+                android:text="@string/plant_model_download_button"
                 android:textColor="@color/amber_accent"
                 android:textSize="14sp"
                 app:backgroundTint="@color/card_bg"

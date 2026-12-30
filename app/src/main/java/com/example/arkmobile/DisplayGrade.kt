@@ -8,6 +8,19 @@ package com.example.arkmobile
  */
 object DisplayGrade {
 
+    /** Rec. 601 luma weights. The red filter keeps green and blue at zero. */
+    const val RED_LUMA_R = 0.299f
+    const val RED_LUMA_G = 0.587f
+    const val RED_LUMA_B = 0.114f
+
+    /**
+     * Contrast stretch for the red filter, scaled by the user's red level.
+     * Near-black stays near zero. Brighter text is lifted. This is not a
+     * flat boost of every red value.
+     */
+    const val RED_CONTRAST_GAIN = 2.86f
+    const val RED_CRUSH_PER_LEVEL = 46f
+
     fun matrix(
         redActive: Boolean,
         redLevel: Float,
@@ -39,10 +52,10 @@ object DisplayGrade {
 
     private fun redMatrix(brightness: Float): FloatArray {
         val level = brightness.coerceIn(RedFilter.MIN_BRIGHTNESS, RedFilter.MAX_BRIGHTNESS)
-        val gain = 1.08f * level
-        val crush = -16f * level
+        val gain = RED_CONTRAST_GAIN * level
+        val crush = -RED_CRUSH_PER_LEVEL * level
         return floatArrayOf(
-            0.299f * gain, 0.587f * gain, 0.114f * gain, 0f, crush,
+            RED_LUMA_R * gain, RED_LUMA_G * gain, RED_LUMA_B * gain, 0f, crush,
             0f, 0f, 0f, 0f, 0f,
             0f, 0f, 0f, 0f, 0f,
             0f, 0f, 0f, 1f, 0f,
