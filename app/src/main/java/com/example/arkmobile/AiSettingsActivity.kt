@@ -237,6 +237,17 @@ class AiSettingsActivity : ArkActivity() {
             getString(R.string.ai_history_clear_subtitle),
             getString(R.string.ai_history_clear_action),
         ) { confirmClearHistory() }
+
+        // 9. Automated Local AI Survival Benchmark & Diagnostics.
+        val benchmarkColumn = addSection(R.string.ai_section_benchmark, R.string.ai_section_benchmark_desc)
+        addActionRow(
+            benchmarkColumn,
+            getString(R.string.ai_benchmark_row_title),
+            getString(R.string.ai_benchmark_row_desc),
+            getString(R.string.ai_benchmark_run_action),
+        ) {
+            startActivity(com.example.arkmobile.benchmark.AiBenchmarkActivity.createIntent(this))
+        }
     }
 
     private fun refreshDynamic() {

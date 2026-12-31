@@ -1013,4 +1013,10 @@
     <string name="ai_history_clear_confirm">Delete all saved ARK Chat and Identify messages from this phone?</string>
     <string name="ai_history_cleared">Chat history cleared.</string>
     <string name="ai_history_nothing">No saved chat history.</string>
+
+    <string name="ai_section_benchmark">Benchmark &amp; Diagnostics</string>
+    <string name="ai_section_benchmark_desc">Automated local AI evaluation for emergency and survival performance.</string>
+    <string name="ai_benchmark_row_title">Survival Model Benchmark</string>
+    <string name="ai_benchmark_row_desc">Run 50 emergency &amp; survival questions offline (Test A Model-Only vs Test B Full ARK).</string>
+    <string name="ai_benchmark_run_action">Open Benchmark</string>
 </resources>

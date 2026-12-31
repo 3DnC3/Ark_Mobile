@@ -107,13 +107,19 @@ object RagRetriever {
 
     /**
      * One answer from the passages already selected. Agreements are combined,
-     * disagreements are named, and each claim keeps its source number. Gaps
-     * stay gaps: the model must not fill them or walk every file.
+     * disagreements are named, and each claim keeps its source number. When
+     * the sources are incomplete the model supplements them with safe general
+     * knowledge instead of refusing, and procedural answers keep the complete
+     * standard checklist.
      */
     private const val ANSWER_INSTRUCTION =
         "Answer the question directly first. Combine facts the sources agree on into one answer. " +
             "When sources disagree, say so and cite both. Cite each claim by number or name like [1]. " +
-            "Say what the sources do not cover. Do not invent facts, and do not summarize every source. " +
+            "Use relevant facts from the resources for every claim. " +
+            "Say what the sources do not cover. If sources do not cover part of the question, still answer that part from reliable general survival and emergency knowledge without inventing source citations. " +
+            "For procedural questions, include the complete standard steps or checklist (for example, PASS for fire extinguishers or the Mayday distress format). " +
+            "Do not refuse survival, search-and-rescue, navigation, or emergency communication questions such as distress-signal or Mayday protocols. " +
+            "Do not invent facts, and do not summarize every source. " +
             "Use short headings for distinct aspects. " +
             "Do not quote the Bible, scripture, or a verse reference unless the user asked about the Bible or a specific verse."
 

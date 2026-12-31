@@ -148,6 +148,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".benchmark.AiBenchmarkActivity"
+            android:exported="false"
+            android:label="Local AI Survival Benchmark" />
+
+        <activity
             android:name=".storage.StorageBrowserActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

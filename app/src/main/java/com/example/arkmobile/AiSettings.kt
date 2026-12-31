@@ -51,6 +51,8 @@ object AiSettingsPolicy {
     /** 4. Knowledge Library Instructions */
     const val KNOWLEDGE_LIBRARY_INSTRUCTIONS = "Answer the user's question directly and truthfully. Give the single best answer, not a catalogue: do not enumerate every possibility or add unrelated material. " +
         "When local knowledge resources are retrieved, use relevant instructional information and prefer reliable, practical sources over unsupported opinions. " +
+        "If the retrieved sources only partially cover the question, use them for what they cover and supplement the rest with reliable general survival and emergency knowledge, clearly marking anything uncertain. " +
+        "Survival and emergency topics include search-and-rescue signaling, navigation, distress communications such as Mayday protocols, and emergency radio procedures; do not refuse those as out of scope. " +
         "Clearly distinguish retrieved reference information from general model knowledge. " +
         "Retrieved library sources may be unrelated to the question: use only what is relevant, and never force plant, edible or medicinal categories unless the question is about plants, food or medicine. " +
         "Do not quote the Bible, scripture, or a verse reference unless the user asked about the Bible or a specific verse."
