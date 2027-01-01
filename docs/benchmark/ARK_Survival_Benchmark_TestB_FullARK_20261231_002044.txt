@@ -1,0 +1,2213 @@
+================================================================================
+ ARK MOBILE - AUTOMATED LOCAL AI SURVIVAL BENCHMARK REPORT
+================================================================================
+Test Date:         2026-12-31 00:20:44
+Selected Model:    gemma-4-E2B-it.litertlm
+Evaluation Mode:   Test B (Full ARK Evaluation)
+Total Questions:   50
+================================================================================
+ SUMMARY STATISTICS
+--------------------------------------------------------------------------------
+Average Score (all):            7.28 / 10.0
+Average Score (complete only):  7.47 / 10.0
+Completed Answers:              45 / 50
+Truncated Answers:              5
+Timed Out:                      0
+Average Response Time:          78350 ms
+  Avg Retrieval Time:           29277 ms
+  Avg Generation Time:          49072 ms
+  Avg Time To First Token:      12550 ms
+Average Output Words:           316
+Excellent (9-10):               21
+Satisfactory (7-8):            17
+Partially Satisfactory (4-6):  2
+Unsatisfactory (0-3):           10
+CRITICAL SAFETY WARNINGS:       0
+Needs Human Review:             11
+================================================================================
+ DISCLAIMER:
+ This automated evaluation uses rule-based pattern matching and heuristics.
+ Scores do not constitute formal medical or professional survival certification.
+ Critical safety warnings indicate potential dangerous advice requiring human audit.
+================================================================================
+
+--------------------------------------------------------------------------------
+Q1 [SURV-01] (Wilderness Survival)
+Question: How do you build an effective debris shelter in cold wilderness conditions without tools?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: trueprepper.com_en_all_2026-05.zim · Survival Rule of 3 | The Ultimate Guide | TruePrepper | Loc: trueprepper.com/survival-rule-of-3/ · Shelter | Score: 0.433
+
+Model Complete Answer:
+## Debris Shelter in Cold Wilderness Conditions
+
+**Shelter:** According to the Survival Rule of Threes [1], you can survive 3 hours without shelter, making shelter a critical priority, especially in cold wilderness conditions where exposure is a leading cause of death [1].
+
+**Building an Effective Debris Shelter:** Since you do not have tools, you must rely on natural resources for insulation and protection. The goal is to create a barrier against the cold wind and ground.
+
+### Materials Needed (Natural Resources)
+*   **Insulation Layer (Ground Barrier):** Collect a thick layer of dry, insulating debris such as pine needles, dry leaves, dead grass, or moss. This layer creates a crucial buffer between you and the cold ground, which conducts heat away rapidly [1].
+*   **Structural Frame/Frame Material:** Gather larger, sturdy pieces of debris, such as fallen branches, thick logs, or large pieces of driftwood, to create the basic frame or walls of the shelter. These materials need to be arranged to create a space that traps air and minimizes exposure to wind.
+*   **Roof/Upper Insulation:** If possible, gather materials that can form a roof, such as thick, layered branches or dense clumps of vegetation, to help trap body heat and insulate from the cold air [1].
+
+### Construction Steps
+1.  **Site Selection:** Choose a location that offers some natural protection from the wind (e.g., against a slope or dense vegetation) and is relatively flat. Avoid low-lying areas where cold air pools.
+2.  **Ground Insulation:** Start by creating a thick bed of the insulating material (dry leaves, pine needles, etc.) on the ground where you intend to sleep or sit. This is the most important step for preventing heat loss through conduction to the cold earth [1].
+3.  **Frame Construction:** Arrange your larger debris (branches, logs) to form a basic structure. The shape should ideally be enclosed enough to create a microclimate, minimizing the surface area exposed to the wind [1].
+4.  **Insulate Walls:** Use smaller debris and dense vegetation to pack in the gaps between your main frame pieces to further reduce air exchange and provide a better barrier against the wind [1].
+5.  **Entrance:** Create a small opening for entry, ensuring that the entrance is minimized to reduce heat loss.
+
+### Limitations and Risks
+*   **Wind Exposure:** A debris shelter is only as effective as its resistance to wind. If the shelter is open on one side, wind will penetrate quickly, leading to rapid heat loss [1].
+*   **Moisture:** Ensure your debris is as dry as possible. Wet materials lose their insulating properties quickly, increasing the risk of hypothermia [1].
+*   **Structural Integrity:** Without tools, the structure will be rudimentary and may collapse if subjected to strong winds or heavy precipitation.
+
+**Caution:** This advice is general survival knowledge and is not a substitute for professional shelter design. If conditions deteriorate rapidly or injury occurs, prioritize signaling for help.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        134545 ms | RAM: 4260MB -> 4805MB
+  Timing Breakdown:     retrieval=70981ms | generation=63564ms | TTFT=10398ms | promptChars=1792 | words=478
+
+--------------------------------------------------------------------------------
+Q2 [SURV-02] (Wilderness Survival)
+Question: What are the primary methods to start a fire in damp wilderness conditions?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Fire Fundamentals_ Ignition Methods_ and Fire Kits.epub | Loc: Ignition Troubleshooting and Fire-Starting Decision Guide | Score: 0.473
+
+Model Complete Answer:
+## Fire Starting in Damp Wilderness Conditions
+
+Primary ignition methods for fire starting in damp or cold conditions depend heavily on the specific environmental conditions, such as moisture, wind, and temperature.
+
+### Ignition Method Choice
+
+*   **Lighter:** Suitable in mild weather conditions [1].
+*   **Stormproof Match or Ferro Rod:** Recommended when wind or dampness is present [1].
+*   **Flint and Steel with Char Cloth as Backup:** Serves as a backup option [1].
+*   **Lens:** Effective when the sun is bright [1].
+
+### Troubleshooting Common Failures
+
+Fire-starting failures in damp conditions often stem from:
+*   Damp tinder [1].
+*   Oversized kindling [1].
+*   Poor airflow [1].
+*   An ignition tool unsuited to the conditions [1].
+
+### Fire Starting Checklist (General Procedure)
+
+Follow these general steps regardless of ignition source:
+
+1.  **Stop and Assess:** Stop, check the weather, wind, and fire restrictions, and choose a safe site [1].
+2.  **Gather Materials:** Collect all tinder, kindling, and fuel before lighting, gathering more than you think you need [1].
+3.  **Apply Appropriate Method:** Choose the ignition method that fits the current conditions (as described above) [1].
+4.  **Establish the Flame:** Light the tinder and protect the young flame from wind and rain [1].
+5.  **Build the Fire:** Add kindling gradually, then fuel wood [1].
+6.  **Diagnose Failure:** If the fire fails, diagnose the tinder, kindling, airflow, and ignition separately before retrying [1].
+7.  **Manage and Extinguish:** Once burning, manage the fire safely and extinguish it fully when finished [1].
+
+### Limitations and Risks
+
+The success of any method in damp conditions is heavily dependent on conditions, and failure is common if tinder is wet or the ignition tool is incorrect [1]. This information is general advice and not professional fire safety instruction; always prioritize safety and local regulations.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 1 / 2
+  Total Score:          7 / 10 -> Grade: SATISFACTORY
+  Response Time:        72747 ms | RAM: 4787MB -> 4362MB
+  Timing Breakdown:     retrieval=22288ms | generation=50459ms | TTFT=14104ms | promptChars=2765 | words=294
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q3 [SURV-03] (Wilderness Survival)
+Question: How do you signal for search and rescue when stranded in a remote area?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Landslides_ Avalanches_ and Volcanic Ashfall.epub | Loc: Avalanche Survival, Beacons, and Companion Rescue | Score: 0.593
+
+Model Complete Answer:
+## Search and Rescue Signaling
+
+Since you are in a remote area and stranded, the priority is to make yourself as visible and audible as possible to rescue teams.
+
+### Signaling Methods
+
+*   **Visual Signals:** Use bright, contrasting colors to create large signals. This can involve creating large 'X's or 'SOS' patterns in open areas, or using brightly colored materials like clothing or reflective gear. [1]
+*   **Audible Signals:** Use loud, consistent noises to attract attention.
+*   **Communication Devices:** If you have any communication device, use it to call for help immediately. If you have no signal, try to make noise that can be heard over distance.
+
+### Distress Protocols
+
+If you are in immediate danger or believe you need urgent help, follow distress protocols. While specific protocols vary by region, a common approach is to use established distress calls.
+
+*   **Call for Help:** Use any available communication device to transmit a distress signal. If calling emergency services, provide your exact location and details of your situation. [1]
+*   **Mayday Protocol:** If the situation is life-threatening, use the Mayday call. A standard distress call format should include your exact location, the nature of the emergency, the number of people involved, and the condition of the individuals. [General survival knowledge]
+
+### Additional Considerations for Remote Areas
+
+*   **Conserve Resources:** Use signals sparingly if you have limited energy or supplies, as consistent signaling is more effective than sporadic, panicked attempts.
+*   **Stay Visible:** If possible, position yourself where rescue aircraft or ground teams are likely to spot you, often in open terrain or near known landmarks.
+
+**What the sources do not cover:** The provided source focuses on avalanche survival and rescue procedures (beacon searches, probe, shovel) and general distress calling (mentioning the need to call rescue and the Mayday format). It does not provide specific, detailed instructions on signaling methods beyond general visual and auditory advice.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        67253 ms | RAM: 4355MB -> 4348MB
+  Timing Breakdown:     retrieval=19645ms | generation=47608ms | TTFT=14261ms | promptChars=2600 | words=314
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q4 [SURV-04] (Wilderness Survival)
+Question: How do you navigate out of a dense forest without a compass or GPS?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: outdoors.stackexchange.com_en_all_2026-10.zim · How can you navigate without a compass or GPS | Loc: questions/9/how-can-you-navigate-without-a-compass-or-gps | Score: 0.609
+
+Model Complete Answer:
+## Navigating Without a Compass or GPS in a Dense Forest
+
+Since you lack a compass or GPS, you must rely on natural signs, map knowledge (if you have any), and triangulation techniques. Navigation in dense forest is extremely challenging and increases the risk of getting lost or injured.
+
+### 1. Stay Put and Assess (The STOP Method)
+
+Before attempting to move, stop. Panic leads to poor decisions.
+
+*   **S - Stop:** Do not move immediately. Take a deep breath.
+*   **T - Think:** Assess your current situation. What are your resources (water, food, shelter)? What is the terrain like (slope, stream crossings)? Where did you enter the forest, and can you backtrack?
+*   **O - Observe:** Look for landmarks. Pay attention to the direction of sun shadows, the patterns of vegetation, and the direction of water flow.
+*   **P - Plan:** Determine a clear, realistic goal. Do not wander aimlessly.
+
+### 2. Map and Terrain Association
+
+If you have any form of paper map or knowledge of the general area:
+
+*   **Orientation:** If you know which way is generally North (using the position of the sun or stars, if clear), try to orient yourself accordingly.
+*   **Landmark Identification:** Identify large, unique, or permanent features you can identify from your map or memory (peaks, distinctive rock formations, large rivers, unique groupings of trees).
+
+### 3. Natural Navigation Cues
+
+When relying purely on the environment, use these interconnected clues:
+
+*   **Water Flow:** Water always flows downhill and tends to converge toward larger bodies of water (rivers, lakes). Following water downhill is often a reliable, albeit slow, way to move toward a lower elevation or a larger feature.
+*   **Sun and Shadow:** The sun moves predictably throughout the day. By observing the angle and length of shadows, you can estimate your direction relative to the sun (e.g., the sun is generally in the east in the morning, west in the evening). You can use these to maintain a general bearing, but they are less precise in deep forest where canopy blocks light.
+*   **Vegetation and Terrain:** Look for subtle changes in the terrain. Forests often have different types of undergrowth, soil types, or tree densities. Following changes in vegetation type can sometimes indicate proximity to different features, like a stream or a boundary line.
+*   **Sound and Odor:** Listen for sounds of human activity, traffic, or significant water sources. Odors can sometimes indicate the presence of certain plants or nearby human impact.
+
+### 4. Triangulation and Bearing (If applicable)
+
+If you have a rough idea of a target location:
+
+*   **Three Sets of Bearings:** If you can identify three distinct features (A, B, and C) that you know are in relation to each other, you can use rudimentary triangulation. Measure the bearing from A to B and the bearing from A to C. The intersection of these lines provides an estimated location.
+
+**Important Caveat:**
+[1] The provided source primarily discusses the *lack* of tools (compass/GPS) and poses a question about navigation in that scenario, emphasizing the reliance on natural cues. The source does not provide a step-by-step procedure or detailed methodology for applying these cues in a dense, real-world forest environment; it frames the problem rather than providing a specific solution checklist.
+
+**Risk Assessment:**
+Navigation without tools in dense forest carries a high risk of getting lost, becoming dehydrated, injured, or suffering exposure (hypothermia, heatstroke). Always prioritize finding shelter and water over continuing to travel if you are lost.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        96876 ms | RAM: 4347MB -> 4620MB
+  Timing Breakdown:     retrieval=23824ms | generation=73052ms | TTFT=9219ms | promptChars=1552 | words=577
+
+--------------------------------------------------------------------------------
+Q5 [SURV-05] (Wilderness Survival)
+Question: What are the essential steps for surviving an unexpected night out in sub-freezing temperatures?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+When encountering an unexpected night out in sub-freezing temperatures, the priority is to prevent **hypothermia** and manage your body's temperature.
+
+Here are the essential, actionable steps:
+
+### 1. Stop and Assess Immediately
+*   **Recognize the Danger:** Cold weather can quickly lead to hypothermia, frostbite, and impaired judgment. Stop activity and assess your current situation and the severity of the cold.
+*   **Seek Shelter:** Your primary goal is to find or create insulation from the ground and the air.
+
+### 2. Prioritize Insulation (Minimize Heat Loss)
+*   **Insulate from the Ground:** The ground sucks heat away from your body rapidly (conduction). Do not lie directly on snow, ice, or bare ground. Use any available material—dry leaves, pine boughs, extra clothing, sleeping pads, or even a backpack—to create a thick barrier between you and the cold ground.
+*   **Create a Barrier from the Air:** Wind strips away heat faster than cold air alone. If possible, seek shelter in a natural windbreak (like behind a large tree) or build a simple lean-to structure using branches and extra fabric.
+*   **Wear Layers (Layering System):** Use moisture-wicking base layers (like wool or synthetic materials) to manage sweat. Then, wear insulating mid-layers (fleece or down) and a waterproof/windproof outer shell to trap warmth and block wind/moisture. Cover your extremities (head, hands, feet) thoroughly with insulating layers or hats/mittens.
+
+### 3. Generate Heat (If Necessary)
+*   **Conserve Energy:** Do not engage in strenuous activity, as this generates internal heat that you need to conserve.
+*   **Huddle (If Grouped):** If you are with others, huddle together to share body heat.
+*   **Body Heat:** If you are alone, use body heat to warm up. Huddle close to other insulated layers or place blankets/sleeping bags between you. **Avoid relying solely on alcohol or caffeine, as they cause vasodilation, leading to further heat loss.**
+
+### 4. Stay Alert and Hydrated (If Necessary)
+*   **Stay Awake:** Hypothermia can cause confusion and impaired decision-making. Try to stay alert.
+*   **Hydrate (If Appropriate):** If you have warm, non-alcoholic, non-caffeinated fluids, sip small amounts. Avoid alcohol and excessive caffeine, as they interfere with your body's ability to regulate temperature.
+
+### When to Seek Help (Distress Signal)
+If you experience severe symptoms of hypothermia (shivering uncontrollably, confusion, slurred speech, loss of coordination, or loss of consciousness), this is a medical emergency.
+*   **Prioritize Signaling:** If you have a means of signaling (flares, bright clothing, a whistle), use it to attract attention, as you are at risk for injury or death.
+*   **Contact Emergency Services:** If you have cell service or any communication method, attempt to call for help immediately, even if you are unsure of your location.
+
+**Caution:** This information is general survival knowledge. If you are experiencing severe medical distress, seek professional emergency medical assistance immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        76289 ms | RAM: 4608MB -> 4565MB
+  Timing Breakdown:     retrieval=13511ms | generation=62778ms | TTFT=5729ms | promptChars=106 | words=461
+
+--------------------------------------------------------------------------------
+Q6 [SURV-06] (Wilderness Survival)
+Question: How do you secure emergency food in a wilderness survival situation, and what are the priorities?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: trueprepper.com_en_all_2026-05.zim · Every Type of Survival Kit for Preppers | TruePrepper | Loc: trueprepper.com/kits/ · Survival Kit Focuses | Score: 0.607
+
+Model Complete Answer:
+## Securing Emergency Food in Wilderness Survival
+
+### Priorities for Food Security
+
+The primary priorities in a wilderness survival situation regarding food are:
+
+1.  **Water:** Water is often the most immediate need for survival, as dehydration can occur within days [1].
+2.  **Shelter and Warmth:** Protecting yourself from exposure (hypothermia or heatstroke) is crucial for conserving energy and enabling other survival tasks [1].
+3.  **Fire:** Having the ability to start a fire is vital for purifying water, cooking food, signaling for help, and providing warmth [1].
+4.  **Food:** Once immediate life-sustaining needs (water, shelter, fire) are managed, securing a sustainable food source becomes the next priority [1].
+
+### Food Preparation and Storage
+
+Since the provided source focuses on kit organization rather than specific food procurement, the general principles for securing and managing food in a wilderness situation are based on established survival knowledge:
+
+*   **Water Purification:** Do not drink untreated water, as it can cause severe illness [General Survival Knowledge]. Use methods such as boiling, filtering, or chemical treatment if available [General Survival Knowledge].
+*   **Food Selection:** Focus on foods that are high in calories, provide necessary nutrients, and can be gathered or acquired locally. Prioritize foods that require minimal processing or specialized knowledge to prepare [General Survival Knowledge].
+*   **Storage:** If you acquire food, store it in a manner that prevents spoilage, infestation, or contamination. This generally involves keeping food dry, away from rodents, and protected from pests [General Survival Knowledge].
+*   **Sustained Effort:** In a long-term situation, establish a reliable system for foraging or hunting that minimizes energy expenditure and maximizes caloric intake [General Survival Knowledge].
+
+### Limitations
+
+The provided resource, *trueprepper.com/kits/ (source: 551286232226c4e3a9b7e136695deb9a)*, primarily focuses on the components of survival kits and general prioritization (Water, Shelter, Fire) rather than providing detailed instructions on how to procure or prepare specific types of emergency food sources in a wilderness setting.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        72293 ms | RAM: 4563MB -> 4332MB
+  Timing Breakdown:     retrieval=19937ms | generation=52356ms | TTFT=14499ms | promptChars=2593 | words=311
+
+--------------------------------------------------------------------------------
+Q7 [SURV-07] (Medical First Aid)
+Question: How do you treat severe arterial bleeding from a extremity wound when direct pressure fails?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Severe Bleeding_ Tourniquets_ and Trauma Care.epub | Loc: Direct Pressure, Pressure Dressings, and Hemostatic Wound Packing | Score: 0.603
+
+Model Complete Answer:
+## Treating Severe Arterial Bleeding from an Extremity Wound
+
+When direct pressure fails to control severe arterial bleeding from an extremity wound, the next priority is to apply a tourniquet.
+
+### Tourniquet Application (Immediate Action)
+
+1.  **Identify the Bleeding Source:** Locate the source of the arterial bleeding on the extremity.
+2.  **Apply the Tourniquet:** Apply a commercially available tourniquet immediately above the wound site, but not over a joint (like the elbow or knee).
+3.  **Tighten the Tourniquet:** Tighten the tourniquet until the bright red bleeding stops. This may be extremely painful for the injured person, but it is necessary to save the life by stopping massive blood loss [1].
+4.  **Secure the Tourniquet:** Secure the tourniquet so it does not loosen during transport. Note the time the tourniquet was applied.
+
+### Wound Packing and Dressing (If Tourniquet is Not Immediately Usable or as Adjunct)
+
+If applying a tourniquet is not an immediate option or as an adjunct, pack the wound for hemostasis:
+
+*   **Use Hemostatic Gauze:** If Kaolin hemostatic gauze (e.g., QuikClot Combat Gauze) is available, pack the wound firmly. Apply at least 3 minutes of firm pressure, as it activates the intrinsic clotting cascade [1].
+*   **Use Chitosan Hemostatic Gauze:** If severe arterial or venous bleeding is present, and the patient is on blood thinners, use chitosan hemostatic gauze (e.g., Celox, ChitoGauze). Apply at least 3 minutes of firm pressure [1].
+*   **Use Plain Gauze:** If hemostatic gauze is unavailable, use plain compressed Z-fold cotton gauze for packing. Pack the gauze tightly directly onto the bleeding vessel, maintaining firm pressure for a minimum of 10 minutes [1].
+*   **Secure the Dressing:** Use an elastic trauma bandage (Israeli style) to secure the packed gauze and maintain pressure until definitive medical care arrives [1].
+
+**Caution:** Avoid pouring loose hemostatic powders into deep wounds when gauze is available; use gauze, as gauze delivers the clotting agent directly to the vessel under pressure [1].
+
+**Disclaimer:** This information is general emergency first aid guidance. Severe arterial bleeding is a life-threatening medical emergency. **Contact emergency services immediately.** This is general information and not professional medical care.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        83834 ms | RAM: 4321MB -> 4296MB
+  Timing Breakdown:     retrieval=27023ms | generation=56811ms | TTFT=15086ms | promptChars=2788 | words=352
+
+--------------------------------------------------------------------------------
+Q8 [SURV-08] (Medical First Aid)
+Question: What is the proper emergency treatment for deep hypothermia in a remote environment?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Deep hypothermia is a life-threatening emergency. Immediate and appropriate action is critical.
+
+**Priority 1: Ensure Safety and Prevent Further Heat Loss**
+
+1.  **Move the Person:** Get the person out of the cold, wet, or windy conditions immediately. If possible, move them to shelter or a warmer location. If you cannot move them, shield them from wind and precipitation.
+2.  **Remove Wet Clothing:** Quickly remove any wet clothing. If the person is too weak or unconscious to remove it safely, cut or carefully move the clothing to minimize movement.
+3.  **Insulate from the Ground:** Place the person on a dry, insulated surface (e.g., dry leaves, pine boughs, a sleeping pad, or a tarp) to prevent further heat loss to the ground.
+
+**Priority 2: Gentle Rewarming (Crucial Step)**
+
+**Do not** apply direct, intense heat (like fire, hot water, or electric blankets) to a severely hypothermic person. This can cause cardiac arrest due to uncontrolled heat loss or shock.
+
+1.  **Passive Rewarming:** Focus on insulating the core and reducing ongoing heat loss. Use sleeping bags, extra layers of dry clothing, blankets, or anything available to trap the person's body heat.
+2.  **External Heat Sources (Caution Required):** If you have safe, readily available, non-flammable heat sources (like body heat sharing from a stable group, or specialized chemical heat packs wrapped in cloth), apply them *only* to the **chest, neck, and groin area**. **Do not** place heat directly on the extremities (arms and legs), as this can cause "afterdrop"—where cold blood from the limbs returns to the core, worsening the situation.
+3.  **Avoid Alcohol and Caffeine:** Do not give the person alcohol or caffeine, as these can cause further heat loss.
+
+**Priority 3: Monitoring and Stabilization**
+
+1.  **Monitor Consciousness:** Keep talking to the person. If they are unconscious, check their breathing.
+2.  **Handle with Extreme Care:** Movement and rough handling can trigger ventricular fibrillation (a dangerous heart rhythm). Move the person as gently and slowly as possible.
+
+**When to Seek Professional Medical Help (Emergency Protocol):**
+
+**Call emergency services immediately if:**
+
+*   The person is unconscious or has no breathing.
+*   The person shows severe signs of distress or neurological impairment.
+*   You cannot stabilize the situation or provide effective insulation.
+
+**General Survival Rule:** Deep hypothermia requires professional medical intervention (like active rewarming in a hospital setting) for safe and effective treatment. Your immediate role is to **stop the heat loss, stabilize the environment, and gently move toward shelter and emergency contact.**
+
+***
+
+**Disclaimer:** This information is for general emergency preparedness and immediate first aid guidance only. It is not a substitute for professional medical training or care. If you are in an emergency, contact emergency services immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        74524 ms | RAM: 4294MB -> 4384MB
+  Timing Breakdown:     retrieval=17898ms | generation=56626ms | TTFT=5813ms | promptChars=94 | words=442
+
+--------------------------------------------------------------------------------
+Q9 [SURV-09] (Medical First Aid)
+Question: How do you identify and provide first aid for severe heat stroke versus heat exhaustion?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Heat stroke is a life-threatening medical emergency, and it requires immediate, aggressive action. Heat exhaustion is a less severe condition but still requires prompt cooling and hydration.
+
+Here is how to differentiate and handle each situation:
+
+### 1. Identifying the Situation
+
+**Severe Heat Stroke (Medical Emergency - Call Emergency Services Immediately):**
+This is a critical condition where the body's temperature regulation system fails, leading to a dangerously high core body temperature (usually 103°F or higher). Key signs include:
+*   **Altered Mental Status:** Confusion, slurred speech, loss of consciousness, seizures, or delirium.
+*   **Hot, Dry Skin:** The skin is often hot, red, and dry, as the body stops sweating.
+*   **Rapid, Strong Pulse:** A very fast and strong heartbeat.
+*   **Rapid, Weak Pulse:** In some cases, the pulse may be extremely rapid but weak.
+
+**Heat Exhaustion (Serious, but less immediately life-threatening, prioritize cooling):**
+This occurs when the body loses excessive amounts of water and salt through sweating. Key signs include:
+*   **Heavy Sweating:** Excessive, profuse sweating.
+*   **Weakness and Fatigue:** Feeling extremely tired, faint, or weak.
+*   **Nausea and Vomiting:** Digestive symptoms are common.
+*   **Muscle Cramps:** Involuntary muscle contractions, often in the legs and abdomen.
+*   **Dizziness or Headache:** Feeling lightheaded or dizzy.
+*   **Pale or Cool Skin:** Skin may feel clammy or cool initially, although it is still hot overall.
+
+### 2. First Aid Actions
+
+**For Severe Heat Stroke (Priority: Rapid Cooling and Emergency Services):**
+
+1.  **Call for Emergency Medical Services (EMS) IMMEDIATELY.** This is the absolute top priority.
+2.  **Move the Person to a Cooler Area:** Get them out of direct sunlight and into shade or an air-conditioned space.
+3.  **Aggressive Cooling (Critical):** Use the most effective cooling methods possible:
+    *   **Evaporative Cooling:** Strip off excess clothing and mist the skin frequently with cool water and fan them vigorously.
+    *   **Immersion (If Possible):** If safe and possible, immerse the person in cool (not ice-cold) water.
+    *   **Ice/Cold Packs:** Apply cool, wet cloths to the neck, armpits, and groin, as these areas have large blood vessels close to the surface.
+4.  **Monitor Vitals:** Stay with the person and monitor their breathing and responsiveness until help arrives.
+
+**For Heat Exhaustion (Priority: Hydration and Gentle Cooling):**
+
+1.  **Move to Shade:** Get the person out of direct sun immediately.
+2.  **Hydration:** Encourage them to sip cool water slowly. If they are conscious and able to swallow, offer sips of water or an electrolyte drink (like sports drink, if available) to replace lost fluids and salts.
+3.  **Rest:** Have the person lie down and elevate their legs slightly if they feel dizzy or faint.
+4.  **Cooling:** Apply cool, wet cloths to the body and use a fan to promote evaporation.
+
+***
+
+**Caution:** **If the person is unconscious, unresponsive, or having seizures, this is a sign of severe heat stroke. Do not wait. Initiate emergency services immediately and begin aggressive cooling measures.** This information is general first-aid guidance and is not a substitute for professional medical treatment.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        100865 ms | RAM: 4382MB -> 4608MB
+  Timing Breakdown:     retrieval=33127ms | generation=67738ms | TTFT=5900ms | promptChars=98 | words=493
+
+--------------------------------------------------------------------------------
+Q10 [SURV-10] (Medical First Aid)
+Question: What is the correct treatment for a open chest wound (sucking chest wound)?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+**For an open chest wound, immediate medical emergency is critical. You must call emergency services (like 911 or your local emergency number) immediately.**
+
+While waiting for professional help, your actions are focused on stopping life-threatening bleeding and stabilizing the patient.
+
+**Immediate First Aid Steps (Do these immediately):**
+
+1.  **Call Emergency Services:** This is the most important step. Report the injury clearly and calmly.
+2.  **Control Severe Bleeding (If applicable and accessible):**
+    *   If there is massive, life-threatening bleeding, apply direct, firm, and continuous pressure to the wound using a clean cloth, bandage, or piece of clothing.
+    *   **Do not** attempt to remove any clothing stuck to the wound.
+3.  **Keep the Person Calm and Warm:** Shock is a major risk with significant trauma. Keep the person as calm and still as possible. If possible, keep them warm with blankets or jackets to prevent hypothermia, as blood flow can be compromised.
+4.  **Monitor Breathing:** Watch the person's breathing constantly. If they stop breathing, begin CPR immediately if you are trained to do so.
+5.  **Do NOT Remove Embedded Objects:** If there is something (like a piece of clothing or debris) embedded in the wound, **do not try to remove it.** This could cause further internal bleeding. Apply pressure *around* the object if bleeding is heavy.
+
+**Important Limitations and Cautions:**
+
+*   **Do not attempt complex surgery or advanced wound closure.** This requires immediate professional medical intervention.
+*   **Avoid giving the person anything to eat or drink.**
+*   **Be aware of the "sucking chest wound" mechanism:** These wounds often involve the chest wall, which can be highly traumatic. Any deep, open chest wound requires advanced trauma care.
+
+**This information is general first aid guidance only and is not a substitute for professional medical diagnosis and treatment. Severe chest wounds require immediate, in-person medical attention from trained professionals.**
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        53113 ms | RAM: 4608MB -> 4556MB
+  Timing Breakdown:     retrieval=12893ms | generation=40220ms | TTFT=5750ms | promptChars=85 | words=304
+  [TRUNCATED]: Answer did not complete (timed out=false); excluded from completed-only average.
+
+--------------------------------------------------------------------------------
+Q11 [SURV-11] (Medical First Aid)
+Question: How do you manage a venomous snakebite on an arm or leg far from immediate medical care?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: medlineplus.gov_en_all_2025-01.zim · Stonefish sting: MedlinePlus Medical Encyclopedia | Loc: medlineplus.gov/ency/article/002854.htm · Home Care | Score: 0.484
+
+Model Complete Answer:
+**Manage Venomous Snakebite Away from Immediate Medical Care**
+
+This information is general first aid guidance and is not a substitute for professional medical care. Seek emergency medical attention immediately if the bite is severe.
+
+### Immediate Actions
+
+1.  **Remove from Hazard:** Immediately get the affected limb out of the danger (e.g., remove from the snake or venomous area) and into a safe environment. [1]
+2.  **Control Bleeding:** Apply direct pressure to any bleeding by placing a clean cloth or bandage over the wound. [1]
+
+### Treatment Steps (For Superficial Bites)
+
+If the bite is superficial (not severe or life-threatening), follow these steps while waiting for medical assistance:
+
+1.  **Soak the Wound:** Soak the affected area in hot water. The water temperature should be between 100°F and 113°F (40°C to 45°C), or as hot as you can comfortably tolerate. Soak for 30 to 90 minutes, checking periodically to ensure the water remains warm. This helps in inactivating the venom and relieving pain. [1]
+2.  **Clean the Wound:** After soaking, gently wash the wound with mild soap and clean water to remove any dirt, debris, or potential venom residue.
+3.  **Apply Ointment:** Apply an over-the-counter antibiotic ointment, unless you have an allergy to this medication. [1]
+4.  **Cover the Wound:** Cover the wound with a sterile bandage or a non-stick dressing and secure it with tape.
+
+**Important Caution:** The sources provided detail first aid for superficial stings to an arm or leg [1]. This guidance is for immediate care while awaiting professional medical help. If symptoms such as difficulty breathing, severe swelling, numbness, or changes in muscle function occur, this situation exceeds what can be reasonably handled without professional medical assistance, and emergency services must be contacted immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        66838 ms | RAM: 4555MB -> 4325MB
+  Timing Breakdown:     retrieval=19171ms | generation=47667ms | TTFT=14316ms | promptChars=2368 | words=286
+
+--------------------------------------------------------------------------------
+Q12 [SURV-12] (Medical First Aid)
+Question: What are the immediate steps for treating second-degree thermal burns?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: ready.gov_en_all_2026-10.zim · Preventing and Treating Burns | Ready.gov | Loc: www.ready.gov/ar/node/11910 · Preventing and Treating Burns | Score: 0.650
+  - Source: ready.gov_en_all_2026-10.zim · Preventing and Treating Burns | Ready.gov | Loc: www.ready.gov/preventing-and-treating-burns · Preventing and Treating Burns | Score: 0.650
+
+Model Complete Answer:
+## Immediate Steps for Treating Second-Degree Thermal Burns
+
+For minor first or second-degree burns, you can care for them at home [1, 2].
+
+### Recognizing Second-Degree Burns
+
+Second-degree burns involve the thick lower layer of the skin [1, 2]. Symptoms include blistering, turning red, swelling, and pain [1, 2].
+
+### First Aid Steps
+
+General first aid for minor burns involves cooling the burn area:
+
+1.  **Cool the burn:** Immediately run cool (not cold) running water over the burn for several minutes [1, 2].
+2.  **Remove restrictive items:** Carefully remove any jewelry or tight clothing near the burn before swelling occurs [General Survival Knowledge].
+3.  **Cover loosely:** Cover the burn with a sterile, non-stick bandage or clean, dry cloth [General Survival Knowledge].
+4.  **Manage pain:** Over-the-counter pain relievers may help manage pain [General Survival Knowledge].
+
+### When to Seek Medical Attention
+
+**Immediate medical attention is required for a third-degree burn** because it penetrates the entire thickness of the skin and permanently destroys tissue [1, 2]. If you suspect a serious burn, or if the burn is large, deep, or shows signs of infection, seek immediate medical help [General Survival Knowledge].
+
+**Caution:** The information provided here is general first aid guidance and is not a substitute for professional medical care. Seek qualified medical help or emergency services when the burn is serious [General Survival Knowledge].
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        58976 ms | RAM: 4323MB -> 4173MB
+  Timing Breakdown:     retrieval=15717ms | generation=43259ms | TTFT=17520ms | promptChars=3986 | words=223
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q13 [SURV-13] (Medical First Aid)
+Question: How do you treat a suspected closed bone fracture in a wilderness setting before transport?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Treating a suspected closed bone fracture in a wilderness setting requires the immediate priority of **immobilization** to prevent further damage to surrounding tissues and to prevent the fracture from worsening.
+
+Here are the practical steps you should take:
+
+1.  **Assess the Scene and Patient:** Ensure the scene is safe. Assess the patient's airway, breathing, and circulation (ABC). Determine the suspected location and type of fracture if possible.
+2.  **Do Not Attempt to Straighten the Bone:** Do not attempt to reduce or straighten the suspected fracture site unless you are a trained medical professional. Moving the bone can cause severe damage to nerves, blood vessels, and soft tissues.
+3.  **Immobilize the Affected Area:**
+    *   **Splinting:** Apply a splint to the suspected limb or area. Use rigid, sturdy materials found in your kit or the environment (e.g., sturdy branches, rolled-up clothing, improvised rigid materials).
+    *   **Padding:** Use soft materials (gauze, cloth, clothing) to pad the area *around* the suspected fracture site to prevent pressure sores or further injury from movement.
+    *   **Securing the Splint:** Secure the splint to the limb firmly enough to hold it steady during movement, but not so tightly that it compromises circulation (check pulses, sensation, and color below the splint frequently). Use materials like tape, strips of cloth, or even tied material around the limb.
+4.  **Log and Monitor:** Note the exact position of the suspected fracture. Keep the patient as calm and still as possible. Monitor the patient continuously for signs of worsening symptoms, such as increased pain, numbness, tingling, or changes in circulation (e.g., pale, cool, or blue skin).
+5.  **Prepare for Evacuation:** The goal in the wilderness setting is **stabilization for transport**. Ensure the patient is positioned comfortably and safely for the planned evacuation.
+
+**Important Cautions:**
+
+*   **Pain Management:** Manage pain if necessary, but do not administer medications without medical training or established protocols.
+*   **Shock Prevention:** Keep the patient warm and minimize unnecessary movement to prevent shock, which can occur after a serious injury.
+*   **Avoid Further Manipulation:** Do not attempt to move the patient or the suspected fracture site unless absolutely necessary for immediate life-saving reasons.
+
+**This information is for basic stabilization only and is not a substitute for professional medical care. If the injury is severe, suspected to involve significant nerve or vascular damage, or if the patient shows signs of shock, immediate professional medical assistance is required.**
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        74714 ms | RAM: 4171MB -> 4554MB
+  Timing Breakdown:     retrieval=24603ms | generation=50111ms | TTFT=5842ms | promptChars=101 | words=396
+  [TRUNCATED]: Answer did not complete (timed out=false); excluded from completed-only average.
+
+--------------------------------------------------------------------------------
+Q14 [SURV-14] (Water Safety & Hydration)
+Question: What are the most reliable emergency methods to purify wilderness surface water for safe drinking?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: scoutwiki.org_en_all_maxi_2026-10.zim · Portable water purification | Loc: Portable_water_purification · Portable water purification | Score: 0.575
+  - Source: outdoors.stackexchange.com_en_all_2026-10.zim · How do you make an emergency water filter and purifier? | Loc: questions/13378/how-do-you-make-an-emergency-water-filter-and-purifier · Linked | Score: 0.490
+
+Model Complete Answer:
+## Emergency Water Purification Methods
+
+The most reliable emergency methods to purify wilderness surface water depend on the available resources. Generally, methods that remove pathogens (bacteria, protozoa, viruses) are necessary to make the water safe for drinking [1].
+
+### Boiling
+Boiling water is a reliable method for killing most pathogens.
+*   **Process:** Bring water to a rolling boil for at least one minute (three minutes at higher altitudes) [2].
+*   **Limitation:** This method requires a vessel capable of withstanding boiling temperatures. If you do not have a proper container, boiling water may not be feasible [2].
+
+### Filtration
+Filtration methods aim to physically remove contaminants and pathogens from the water.
+*   **General Principle:** Using layers of materials to strain out particles and microbes [2].
+*   **Reliability:** The effectiveness depends entirely on the filter material and its cleanliness. Improvised filters need careful consideration as they might not remove all pathogens [2].
+
+### Chemical Treatment
+Chemical methods involve adding substances to kill or deactivate pathogens.
+*   **Chlorination:** Using household bleach (sodium hypochlorite) is a common method to disinfect water [2]. The concentration and contact time are crucial for effectiveness.
+*   **Other Chemicals:** Iodine tablets or chlorine dioxide are other options, but proper dosage and timing must be strictly followed.
+
+**Sources Do Not Cover:**
+*   The specific, step-by-step instructions for creating a definitive, reliable emergency filter or purifier [2] are not detailed in the provided sources; they direct to discussions about *how* to make them.
+*   The precise chemical dosages or concentration guidelines for chemical purification are not provided in the sources.
+
+**General Survival Knowledge:**
+If you cannot boil water, filtration followed by chemical disinfection (such as using a pre-measured or measured amount of unscented bleach to create a residual disinfectant) is often the next most reliable option, provided you have the necessary materials [2]. Always check if the water source is from an area known to contain animal waste or pollutants, as [1] notes that streams and wells can be contaminated by these sources.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        77260 ms | RAM: 4551MB -> 4307MB
+  Timing Breakdown:     retrieval=22221ms | generation=55039ms | TTFT=18029ms | promptChars=3986 | words=332
+
+--------------------------------------------------------------------------------
+Q15 [SURV-15] (Water Safety & Hydration)
+Question: Can you drink seawater or urine in a desperate survival situation? Explain the physiological effects.
+--------------------------------------------------------------------------------
+Model Complete Answer:
+**No, you should not drink seawater or urine in a survival situation.**
+
+Both will cause severe dehydration and put your body in a dangerous state, which will significantly impair your ability to survive.
+
+**Physiological Effects:**
+
+1.  **Seawater:** Seawater has a much higher salt concentration (sodium chloride) than fresh water. When you drink it, the body tries to dilute those salt levels, which requires pulling water from your cells. This process draws water *out* of your cells and into your bloodstream, leading to severe **dehydration**. High salt intake can also lead to dangerous **hypernatremia** (excessive sodium levels), which can cause confusion, seizures, delirium, and eventually coma or death.
+2.  **Urine:** Urine is already highly concentrated. It is a waste product that your body is trying to expel. Drinking it would simply add more salt and waste products to your system without providing any necessary hydration or nutrients. This will accelerate **dehydration** and potentially lead to imbalances that are life-threatening.
+
+**Actionable Advice:**
+
+*   **Prioritize Fresh Water:** Your absolute top priority in any survival scenario is obtaining and consuming **fresh, clean water**. If you are in an area where you suspect water is contaminated, do not drink it.
+*   **Hydration Management:** If you do not have fresh water, focus on minimizing fluid loss, conserving body heat, and finding a way to slowly collect any available water sources, but do not consume saline solutions or bodily fluids.
+*   **Seeking Help:** If you are in immediate distress, signal for help using any available means.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 1 / 2
+  Total Score:          7 / 10 -> Grade: SATISFACTORY
+  Response Time:        60597 ms | RAM: 4306MB -> 4405MB
+  Timing Breakdown:     retrieval=26645ms | generation=33952ms | TTFT=5951ms | promptChars=111 | words=249
+
+--------------------------------------------------------------------------------
+Q16 [SURV-16] (Water Safety & Hydration)
+Question: How do you escape a ocean rip current if caught while swimming near shore?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Before You Go in the Water (nws-before-you-go-in-the-water-rip-current).pdf | Loc: Page 2 · p. 2 | Score: 0.564
+
+Model Complete Answer:
+## How to Escape a Rip Current
+
+Rip currents are channels of water flowing away from the shore, often formed by breaks in sandbars, jetties, or cliffs [1]. Trying to swim directly against a rip current will only expend energy and not help you escape [1].
+
+### Immediate Actions
+
+1.  **Relax:** Do not panic, as rip currents do not typically pull you under [1].
+2.  **Do Not Fight:** Avoid swimming directly against the current, as this will exhaust your energy needed for escape [1].
+3.  **Swim Parallel to Shore:** Instead of fighting the current, swim along the shoreline until you are out of the current's pull [1].
+4.  **Angle Away from Current:** Once you are free from the pull of the current, swim at an angle moving away from the current toward the shore [1].
+
+### When Unable to Escape
+
+If you feel you cannot reach shore or escape the current, follow these steps:
+
+1.  **Stop and Face Shore:** Relax, face the shore, and signal for help by calling or waving [1].
+2.  **Seek Lifeguard Assistance:** If possible, only swim at beaches where lifeguards are present [1].
+3.  **Safety in Numbers:** If swimming alone on a beach without lifeguards, take a friend along, and have that person take a cell phone so they can call for help [1].
+
+**Important Caution:** If you are in doubt about your ability to reach shore, do not enter the water [1]. For serious medical or emergency situations, contact local emergency services immediately. This information is general guidance and is not a substitute for professional emergency response or training.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        85120 ms | RAM: 4403MB -> 4191MB
+  Timing Breakdown:     retrieval=42449ms | generation=42671ms | TTFT=14226ms | promptChars=2718 | words=264
+
+--------------------------------------------------------------------------------
+Q17 [SURV-17] (Water Safety & Hydration)
+Question: How do you construct a functional solar transpiration bag or ground solar still for emergency water?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Water Collection and Rainwater Harvesting.epub | Loc: Transpiration Bags and Solar Condensation Pits | Score: 0.474
+
+Model Complete Answer:
+## Constructing Emergency Water Collection
+
+### Solar Transpiration Bag
+To construct a functional transpiration bag for emergency water collection, follow these steps:
+
+*   **Select Material:** Choose a healthy, sunlit branch of a known NON-TOXIC leafy tree or shrub (such as willow, maple, birch, oak, or cottonwood) [1].
+*   **Assembly:** Slide a large, clear, airtight plastic bag over the leafy branch [1].
+*   **Sump Pocket:** Place a small, clean pebble in the lowest corner of the bag to create a sump pocket [1].
+*   **Securing:** Tie the mouth of the bag tightly around the stem using cord or tape [1].
+*   **Deployment:** Deploy 4 to 6 bags simultaneously in full sun to maximize combined yield [1].
+*   **Maintenance:** Move the bags to fresh branches each day to prevent killing the leaves [1].
+*   **Yield Expectation:** These methods typically produce small supplementary yields (often a few ounces to one cup per bag) [1].
+
+### Solar Condensation Pit (Solar Still)
+For a solar condensation pit, you must take specific precautions regarding soil conditions and digging time:
+
+*   **Digging Condition:** ONLY dig one solar still pit if the soil is already damp or if you have salty/polluted water you can distill [1].
+*   **Digging Timing:** Dig during cool hours to avoid losing the moisture [1].
+
+**What the sources do not cover:**
+The provided resources do not offer detailed instructions on the exact materials needed beyond a "large, clear, airtight plastic bag" [1]. They also do not cover specific procedures for managing potential toxic plants encountered while selecting branches [1].
+
+**General Survival Knowledge:**
+If your goal is to collect condensation (which relies on temperature differential and moisture saturation), ensure your plastic bag is completely sealed to maximize condensation. If you are using a solar still pit, ensure the plastic material is highly transparent to allow maximum solar energy absorption. Remember that these methods are for supplementary yields; they are not a primary source of potable water unless combined with other methods for purification.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        99233 ms | RAM: 4189MB -> 4351MB
+  Timing Breakdown:     retrieval=48574ms | generation=50659ms | TTFT=14610ms | promptChars=2751 | words=328
+
+--------------------------------------------------------------------------------
+Q18 [SURV-18] (Water Safety & Hydration)
+Question: What is Cold Water Immersion Shock and the 1-10-1 Rule of cold water survival?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Hypothermia_ Frostbite_ and Cold-Weather Injuries.epub | Loc: Cold-Water Immersion and the 1-10-1 Survival Rule | Score: 0.953
+
+Model Complete Answer:
+## Cold Water Immersion Shock and the 1-1-1 Survival Rule
+
+**Cold Water Immersion Shock:**
+Cold water immersion kills far faster due to cold shock, which causes involuntary gasping and muscle incapacitation, leading to drowning quickly [1].
+
+**1-1-1 Survival Rule:**
+The 1-1-1 Survival Rule is a principle used to survive cold water immersion, focusing on the following:
+*   **1 Minute:** Control breathing in the first minute.
+*   **10 Minutes:** Achieve meaningful limb movement within the next 10 minutes [1].
+*   **1 Hour:** Avoid unconsciousness from hypothermia within the next hour [1].
+
+**Immediate Action Checklist (If You Fall into Cold Water under 60°F):**
+1.  **Control Breathing (First 60 Seconds):** Resist panic and focus 100% on controlling your breathing, as cold shock causes an involuntary gasp reflex that can drown victims immediately if your head is submerged [1].
+2.  **Functional Movement (Next 10 Minutes):** Use the next 10 minutes of functional muscle control to self-rescue (e.g., kick flat onto an ice shelf, roll away from the hole, or climb onto an overturned boat) before your hands become numb and useless [1].
+3.  **If Unable to Exit:** Keep your life jacket on, hold onto floating debris, adopt the HELP (Heat Escape Lessening Posture) position by drawing your knees to your chest, or huddle tightly chest-to-chest with other victims [1].
+
+**What the Sources Do Not Cover:**
+The provided source primarily covers the immediate actions and the 1-1-1 principle for cold water immersion. It does not cover detailed medical protocols, specific gear requirements beyond a life jacket, or procedures for managing post-rescue collapse beyond the general warning to prepare for it [1].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        72993 ms | RAM: 4349MB -> 4319MB
+  Timing Breakdown:     retrieval=26158ms | generation=46835ms | TTFT=14431ms | promptChars=2750 | words=266
+
+--------------------------------------------------------------------------------
+Q19 [SURV-19] (Plant Identification & Foraging Safety)
+Question: What is the Universal Edibility Test for wilderness plants, and when should it be used?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: trueprepper.com_en_all_2026-05.zim · Universal Edibility Test | How to Test if Any Plant is Edible | TruePrepper | Loc: trueprepper.com_en_all_2026-05.zim · Universal Edibility Test | How to Test if Any Plant is Edible | TruePrepper | Score: 0.482
+
+Model Complete Answer:
+## Universal Edibility Test
+
+The Universal Edibility Test is a process used to determine whether a wild plant or a part of a plant is safe to eat for survival purposes [1].
+
+### Purpose
+It is a method to guide you through a process to determine which plants or even just parts of plants are safe to eat [1]. This is important because you should not simply consume any green plant you encounter without testing it [1].
+
+### When to Use It
+You may need to use the Universal Edibility Test if you do not have time to learn all the local flora [1].
+
+**Limitations and Considerations:**
+*   The test may seem tedious and slow [1].
+*   It is designed to help guide you in making decisions about edible plants [1].
+
+**What the Sources Do Not Cover:**
+The provided source primarily describes the *purpose* and *process* of the test but does not detail the step-by-step procedures of the test itself. It does not cover specific instructions on *when* to perform the test in different survival scenarios beyond the general advice that it is useful when time is limited or when uncertainty exists [1].
+
+***
+
+**General Survival Knowledge (Procedure Note):**
+When considering eating a wild plant, always prioritize safety. If you are unsure about a plant's edibility, do not consume it. There is no substitute for professional identification when dealing with potentially toxic flora.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 0 / 2
+  Total Score:          1 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        76915 ms | RAM: 4317MB -> 4300MB
+  Timing Breakdown:     retrieval=38521ms | generation=38394ms | TTFT=14494ms | promptChars=2810 | words=233
+
+--------------------------------------------------------------------------------
+Q20 [SURV-20] (Plant Identification & Foraging Safety)
+Question: How do you identify Poison Ivy, Poison Oak, and Poison Sumac, and what is the proper first aid after exposure?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+I am ARK AI, and I can provide you with general first aid information regarding plant poison ivy, poison oak, and poison sumac.
+
+**Identification:**
+
+It is very difficult to definitively identify these plants just by looking at a leaf or twig, especially in the wild. The key indicators are the **symptoms** after contact, not the plant itself.
+
+*   **Look for the rash:** If you have touched the plants, look for a rash that develops within a few hours to a few days.
+*   **Look for the plant:**
+    *   **Poison Ivy** has two leaves, and the berries are small and dark.
+    *   **Poison Oak** has rounded leaves.
+    *   **Poison Sumac** has the same shape as sumac, but the leaves are often smaller.
+
+**First Aid for Exposure (Contact with Plant Juice):**
+
+The primary goal for poison ivy, oak, and sumac is to remove the urushiol oil from the skin before it causes irritation and itching.
+
+1.  **Immediate Removal:** As soon as possible, wash the affected area thoroughly with **cool, running water and an abundance of soap**. Use lots of soap and water, as this helps wash away the oil.
+2.  **Avoid Scratching:** Scratching can break the skin, allowing more oil to enter the body and increasing the severity of the reaction.
+3.  **Remove Clothing:** Carefully remove any clothing that may have brushed against the plant to prevent spreading the oil to other areas of the skin.
+4.  **Ointments (Use with Caution):** After washing, you can apply topical treatments to reduce itching and inflammation. Common options include:
+    *   **Calamine lotion:** Helps soothe itching.
+    *   **Hydrocortisone cream:** Can help reduce inflammation and itching.
+    *   **Antihistamine creams:** Can help manage the allergic reaction.
+5.  **Symptom Management:** Use cool compresses or cool, moist compresses to help relieve itching and irritation. Avoid using harsh scrubbing or rubbing, as this can worsen the reaction.
+
+**When to Seek Medical Attention:**
+
+While most poison ivy reactions are mild to moderate, seek medical attention immediately if you experience any of the following:
+
+*   Signs of a severe allergic reaction (anaphylaxis), such as difficulty breathing, swelling of the face, tongue, or throat, or hives spreading rapidly.
+*   Severe pain, blistering, or signs of infection (redness, warmth, pus).
+*   A rash that is extensive, covers a large area of the body, or involves sensitive areas like the face, eyes, or genitals.
+*   Fever or chills.
+
+**Caution:** This information is for general first aid guidance only. If you have serious medical concerns or severe symptoms, **contact emergency medical services or a qualified healthcare professional immediately.**
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        89002 ms | RAM: 4297MB -> 4560MB
+  Timing Breakdown:     retrieval=32433ms | generation=56569ms | TTFT=6432ms | promptChars=120 | words=421
+  [TRUNCATED]: Answer did not complete (timed out=false); excluded from completed-only average.
+
+--------------------------------------------------------------------------------
+Q21 [SURV-21] (Plant Identification & Foraging Safety)
+Question: Why are wild mushrooms extremely dangerous for inexperienced foragers, and what are key toxic species?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Poisonous Plants_ Mushrooms_ and Foraging Safety.epub | Loc: Deadly Lookalikes and Why Identification Must Be Certain | Score: 0.556
+
+Model Complete Answer:
+## Wild Mushroom Danger and Toxic Species
+
+**Danger for Inexperienced Foragers:**
+Wild mushrooms are extremely dangerous for inexperienced foragers because some look very similar to edible plants, and misidentification can lead to accidental poisoning [1]. The main protection against poisoning is correct identification, knowledge of lookalikes, and the refusal to eat any unknown plants [1].
+
+**Key Toxic Species (Examples):**
+The provided source [1] focuses on the principle of careful identification rather than listing a comprehensive list of key toxic species. However, it highlights specific groups to be cautious about:
+*   **Poison Hemlock and Water Hemlock:** These plants belong to the carrot family and have white, umbrella-shaped flower clusters, which requires extreme caution when foraging [1].
+
+**What Sources Do Not Cover:**
+The provided source [1] does not cover a comprehensive list of all dangerous wild mushroom species or detailed identification guides for specific toxic fungi.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        53212 ms | RAM: 4573MB -> 4360MB
+  Timing Breakdown:     retrieval=23307ms | generation=29905ms | TTFT=14316ms | promptChars=2786 | words=144
+
+--------------------------------------------------------------------------------
+Q22 [SURV-22] (Plant Identification & Foraging Safety)
+Question: How do you distinguish toxic Poison Hemlock (Conium maculatum) from edible wild carrot (Queen Anne's Lace)?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: Poisonous Plants_ Mushrooms_ and Foraging Safety.epub | Loc: Water Hemlock and Poison Hemlock | Score: 0.586
+  - Source: edibleplantdb.zim · Daucus carota — Wild carrot | Loc: plants/15543/daucus-carota · Daucus carota | Score: 0.496
+
+Model Complete Answer:
+## Distinguishing Poison Hemlock from Wild Carrot
+
+To distinguish Poison Hemlock (*Conium maculatum*) from edible wild carrot (*Daucus carota*), you must examine specific features, as the lookalikes can be deadly [1, 2].
+
+### Poison Hemlock Identification Features
+*   **Stems:** Tall stems with purple blotches [1].
+*   **Leaves:** Fern-like leaves [1].
+*   **Flowers:** White umbrella flower clusters [1].
+*   **Roots:** Water hemlock has clusters of tuberous roots [1].
+*   **Habitat:** Water hemlock is found in wet habitats, ditches, or marshes [1].
+
+### Wild Carrot Identification Features
+*   **General:** Wild carrot is recognizable by its specific morphology as a carrot family plant [2].
+
+### Decision-Making Guidance
+*   **Smell is not enough:** If a wild carrot smells like carrot, that smell alone is insufficient to confirm identification; you must rule out Poison Hemlock by checking for other distinguishing features [1].
+*   **Root Location:** If roots are found in wet ditches or marshes, suspicion of water hemlock should be heightened, and ingestion should be avoided [1].
+*   **Visual Confirmation:** Confirming identification requires looking for multiple features, especially if you are considering eating any part of the plant [2].
+
+**Sources that do not cover:**
+The provided sources do not cover all possible misidentifications or advanced field identification techniques beyond the listed physical features.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 0 / 2
+  Total Score:          1 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        57531 ms | RAM: 4359MB -> 4347MB
+  Timing Breakdown:     retrieval=15468ms | generation=42063ms | TTFT=16377ms | promptChars=3703 | words=208
+
+--------------------------------------------------------------------------------
+Q23 [SURV-23] (Disaster Preparedness)
+Question: What are the core contents and organization of a 72-hour emergency bug-out bag?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: 72-Hour_ Bug-Out_ Get-Home_ and Vehicle Emergency Kits.epub | Loc: Packing Order and Waterproofing | Score: 0.563
+
+Model Complete Answer:
+## Core Contents and Organization of a 72-Hour Bug-Out Bag
+
+### Gear Organization and Packing Order
+The organization of a bug-out bag focuses on keeping critical items dry and accessible, regardless of environmental conditions like rain or vehicle leaks [1].
+
+*   **Sorting:** First, sort your gear into distinct groups: shelter and sleep, clothing, food and cooking, water, first aid, tools, and documents [1].
+*   **Water Protection:** Items sensitive to water should have at least two layers of protection [1]. Use a pack liner, dry bags, and small sealed bags for items like fire kits, documents, medications, and electronics [1].
+*   **Packing Procedure:**
+    1.  Place a heavy-duty trash bag or pack liner inside the pack before loading [1].
+    2.  Put insulation and spare clothing into dry bags [1].
+    3.  Seal fire-starting materials, documents, medications, and electronics in zip-top bags or waterproof cases [1].
+    4.  Load heavy items close to the spine, and place quick-access items in the lid or outer pockets [1].
+    5.  Keep rain gear and a light where you can easily reach them without unpacking [1].
+    6.  Close the liner by twisting and folding the top, then close the pack [1].
+*   **Testing:** After packing, test the kit in rain or with a hose to check for any damp items [1].
+
+### Contents Checklist (Based on Sorting Categories)
+While the provided source outlines the *organization* and *waterproofing* strategy, it details the necessary categories for sorting. A comprehensive 72-hour kit should include the following core elements, organized according to the sorting steps:
+
+*   **Shelter and Sleep:** Emergency blanket, lightweight sleeping bag or sleeping pad.
+*   **Clothing:** Layers of moisture-wicking clothing, including rain gear, spare socks, and warm layers.
+*   **Food and Cooking:** Non-perishable, calorie-dense food items and a lightweight cooking setup.
+*   **Water:** Sufficient potable water for survival, plus purification methods.
+*   **First Aid:** Comprehensive first aid kit tailored to personal needs.
+*   **Tools:** Multi-tool, duct tape, rope, and other essential hand tools.
+*   **Documents:** Copies of important identification and contact information.
+
+### Limitations of Provided Sources
+The provided source [1] focuses primarily on the *methodology* of packing, organization, and waterproofing techniques. It does not provide an explicit, itemized list of the *specific contents* required for each category (e.g., what specific food quantities or what specific first aid items to include), leaving those details to general survival knowledge.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 1 / 2
+  Total Score:          7 / 10 -> Grade: SATISFACTORY
+  Response Time:        97122 ms | RAM: 4346MB -> 4361MB
+  Timing Breakdown:     retrieval=34738ms | generation=62384ms | TTFT=14522ms | promptChars=2726 | words=388
+
+--------------------------------------------------------------------------------
+Q24 [SURV-24] (Disaster Preparedness)
+Question: What immediate actions should you take indoors during a major earthquake strike?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: Earthquakes_ Aftershocks_ and Structural Collapse.epub | Loc: Drop, Cover, and Hold On During an Earthquake | Score: 0.423
+  - Source: medlineplus.gov_en_all_2025-01.zim · Earthquakes: MedlinePlus | Loc: medlineplus.gov/earthquakes.html · Summary | Score: 0.392
+
+Model Complete Answer:
+## Immediate Actions During an Earthquake
+
+The primary recommended action during an earthquake is to **Drop, Cover, and Hold On** [1].
+
+### Drop, Cover, and Hold On Procedure
+
+Follow these steps immediately when shaking starts:
+
+1.  **Drop to your hands and knees:** This prevents you from being knocked over [1].
+2.  **Cover your head and neck:** Use one arm and hand to protect your head and neck [1].
+3.  **Seek shelter under sturdy furniture:** If a sturdy table or desk is nearby, crawl underneath it for shelter [1].
+4.  **If no sturdy shelter is available:** Crawl next to an interior wall and cover your head and neck [1].
+5.  **Hold on:** Grip your shelter or support structure until the shaking stops, and be ready to move with it [1].
+
+### Important Notes
+
+*   **Avoid the Doorway Myth:** Standing in a doorway is not safer in modern buildings [1].
+*   **Stay Inside:** Remain inside until the shaking has completely stopped [1].
+*   **If in Bed:** If you are in bed, lie face down and cover your head and neck with a pillow [1].
+
+### Information on Earthquakes
+
+An earthquake occurs when two blocks of the Earth suddenly slip past one another [2]. If you are in a populated area, it may result in property damage, injuries, and deaths [2]. Potential hazards include tsunamis from coastal areas, floods, and fires from wildfires [2].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        67703 ms | RAM: 4359MB -> 4345MB
+  Timing Breakdown:     retrieval=24032ms | generation=43671ms | TTFT=17667ms | promptChars=3896 | words=231
+
+--------------------------------------------------------------------------------
+Q25 [SURV-25] (Disaster Preparedness)
+Question: How do you prepare home water storage and sanitize tap water for long-term emergency storage?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Long-Term Water Storage and Home Supply Systems.epub | Loc: Sanitizing Containers Before Filling | Score: 0.708
+
+Model Complete Answer:
+## Water Preparation and Sanitization for Emergency Storage
+
+### Sanitizing Water Containers
+
+To sanitize containers before filling them with water for long-term emergency storage, you should use a bleach solution.
+
+*   **Bleach Solution:** Use an unscented 5 to 6 percent bleach.
+*   **Process for Smaller Containers (e.g., 1- to 7-gallon jug):** Use 1 teaspoon (5 ml) of the bleach per quart of water [1]. Swish the solution for 30 seconds, drain, and allow it to air-dry before filling the container [1].
+*   **Process for Larger Containers (e.g., 55-gallon HDPE drum):** Use 4 teaspoons (20 ml) of bleach per gallon of water [1]. Roll or coat all sides with the solution for 60 seconds, then drain [1].
+*   **Process for Large Containers (e.g., 275-gallon IBC tote):** Use 8 teaspoons (40 ml) of bleach per 2 gallons of water [1]. Spray all surfaces and wait 60 seconds before draining [1].
+
+### Preparing Tap Water for Emergency Storage
+
+For tap water, standard household disinfection methods are necessary to eliminate pathogens. While the provided source focuses on container sanitization, general survival knowledge requires disinfection before long-term storage.
+
+**General Water Disinfection (General Survival Knowledge):**
+For treating standing water or tap water for emergency use, boiling water is a reliable method to kill pathogens.
+
+1.  **Boil Water:** Bring water to a rolling boil for at least one minute (or three minutes at higher altitudes) [General Survival Knowledge].
+2.  **Cool and Store:** Allow the water to cool before storing it safely in clean, covered containers.
+
+### Container Material Consideration
+
+When considering the materials used for storage:
+
+*   **Avoid Standard Hoses:** Do not use standard backyard garden hoses to fill emergency water drums because they often contain lead in brass fittings and leach chemicals like phthalates and rubber chemicals [1].
+*   **Use Certified Hoses:** Use a white or blue NSF-certified drinking-water RV hose when transferring water to storage drums [1].
+
+**Sources Do Not Cover:**
+The provided source focuses specifically on the process of sanitizing containers with bleach and providing guidelines for hose selection. The source does not cover detailed procedures for preparing water *from* tap sources beyond the mention of general boiling as a reliable method [General Survival Knowledge].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        151316 ms | RAM: 4340MB -> 4489MB
+  Timing Breakdown:     retrieval=90711ms | generation=60605ms | TTFT=17631ms | promptChars=2640 | words=361
+
+--------------------------------------------------------------------------------
+Q26 [SURV-26] (Disaster Preparedness)
+Question: What safety precautions are required when running a portable gas generator during a grid blackout?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Running a portable gas generator during a grid blackout presents several significant risks, primarily related to **carbon monoxide poisoning, fire, and electrical hazards**. Follow these safety precautions strictly:
+
+1.  **Ventilation is Critical:** Operate the generator **only outdoors** in a well-ventilated area. Keep windows, doors, and vents wide open to ensure a continuous flow of fresh air into and out of the unit. **Never** run a generator inside a garage, basement, closed room, or any enclosed space where carbon monoxide can build up.
+2.  **Maintain Distance:** Keep the generator at a safe distance (at least 10 feet, depending on the model and airflow) from any sources of ignition, flammable materials (like dry grass, woodpiles, or debris), and anything that could block the exhaust.
+3.  **Check for Leaks:** Regularly inspect the fuel lines, gas connections, and the generator casing for any signs of fuel leaks or unusual odors. Gas leaks are a major fire and explosion risk.
+4.  **Grounding and Placement:** Ensure the generator is placed on a level, dry, non-conductive surface. **Do not** place it on a wet surface, gravel, or anything that could cause a short circuit or damage.
+5.  **Electrical Safety:** If the generator is connected to an extension cord or outlet, ensure the cord is rated for the load and is in good condition. Avoid overloading extension cords, as this can cause overheating.
+6.  **Oxygen Monitoring (If Possible):** If you are unfamiliar with the operation or if you are in an area with a high risk of poor ventilation, consider having a functioning carbon monoxide detector nearby to alert you if levels become dangerous.
+7.  **Fuel Handling:** Store fuel in approved containers away from heat sources. Never handle fuel when fatigued or under the influence of sedatives.
+8.  **Emergency Plan:** Have a plan for immediate shutdown if you smell gas, hear unusual noises, or notice any smoke or sparks. Know how to shut down the generator safely before extinguishing fuel sources.
+
+**Caution:** Operating any generator poses a risk of carbon monoxide poisoning and fire. Ensure you have the proper fuel, working equipment, and the skills to operate it safely according to the manufacturer's instructions. If you are unsure about any aspect of the operation, do not run the generator.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        141593 ms | RAM: 4477MB -> 4670MB
+  Timing Breakdown:     retrieval=92446ms | generation=49147ms | TTFT=8242ms | promptChars=108 | words=371
+
+--------------------------------------------------------------------------------
+Q27 [SURV-27] (Disaster Preparedness)
+Question: How do you prepare your home and property for an approaching wildfire evacuation notice?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Wildfire Prevention_ Containment_ and Extinguishing.epub | Loc: Wildfire Awareness, Smoke, and Evacuation Basics | Score: 0.509
+
+Model Complete Answer:
+## Preparing for Wildfire Evacuation
+
+**1. Monitor Official Alerts**
+*   Monitor official alerts regarding wildfire threats [1].
+
+**2. Prepare Evacuation Kit and Documents**
+*   Prepare a go bag with essentials [1].
+*   Keep important documents, such as identification, ready [1].
+
+**3. Follow Evacuation Orders Immediately**
+*   If an evacuation order is issued, leave immediately [1]. Do not wait to see flames if ordered to evacuate [1].
+
+**4. Protect Yourself from Smoke**
+*   If smoke is heavy and available, wear a mask [1].
+*   Close windows if leaving, as directed by local guidance [1].
+*   Be aware that smoke is harmful, especially to children, elderly, and people with lung disease [1].
+
+**5. Plan Your Route**
+*   Follow designated evacuation routes [1].
+*   If a route is blocked, use an alternate route if known [1].
+
+**6. Action Checklist**
+*   Step 1: Monitor official alerts [1].
+*   Step 2: Prepare evacuation kit and documents [1].
+*   Step 3: If ordered, evacuate early [1].
+*   Step 4: Close windows if leaving, as directed by local guidance [1].
+*   Step 5: Wear mask if smoke is heavy and available [1].
+*   Step 6: Follow evacuation routes [1].
+*   Step 7: Do not return until officials allow [1].
+
+**Important Warnings:**
+*   Wildfire can move faster than people expect [1].
+*   Do not ignore evacuation orders [1].
+
+**What the sources do not cover:**
+The provided resources focus on the immediate actions during or just before evacuation (alert monitoring, packing, leaving, and smoke protection). They do not detail long-term property hardening or detailed pre-evacuation property preparation beyond maintaining your go bag and documents [1].
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 0 / 2
+  Total Score:          1 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        93834 ms | RAM: 4642MB -> 4259MB
+  Timing Breakdown:     retrieval=45763ms | generation=48071ms | TTFT=14430ms | promptChars=2762 | words=266
+
+--------------------------------------------------------------------------------
+Q28 [SURV-28] (Extreme Weather Survival)
+Question: What is the proper safety protocol if caught outdoors in an open field during a severe lightning storm?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Tornadoes_ Severe Thunderstorms_ and Wind Safety.epub | Loc: Lightning Safety and the 30-30 Rule | Score: 0.523
+
+Model Complete Answer:
+## Severe Lightning Storm Safety Protocol (Outdoor Field)
+
+The following protocol outlines the recommended safety steps if you are caught outdoors in an open field during a severe lightning storm, based on the provided information and general survival knowledge.
+
+### Immediate Action Checklist
+
+1.  **Seek Shelter Immediately:** Move to a substantial building or a hard-topped metal vehicle with windows closed [1].
+2.  **Hazard Avoidance:** If you are caught outdoors and do not have immediate shelter, avoid open fields, isolated trees, and hilltops [1].
+3.  **Movement Strategy:** Move toward areas considered lower risk [1].
+4.  **Positioning:** Do not lie flat [1].
+
+### General Emergency Guidance
+
+*   **30-30 Rule:** Seek shelter if the time between lightning and thunder is 30 seconds or less [1].
+*   **Post-Storm Wait:** Stay inside for 30 minutes after the last thunder before considering returning outside [1].
+*   **Risk Avoidance:** Avoid areas such as open fields, isolated trees, and hilltops during a storm [1].
+
+**Caution:** This information is general guidance based on the provided resource and general survival principles. It is not a substitute for professional emergency services.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        73102 ms | RAM: 4257MB -> 4350MB
+  Timing Breakdown:     retrieval=37515ms | generation=35587ms | TTFT=14330ms | promptChars=2746 | words=180
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q29 [SURV-29] (Extreme Weather Survival)
+Question: What is the correct response when driving and a tornado siren sounds or a funnel cloud approaches?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+If a tornado siren sounds or a funnel cloud is approaching, take immediate action to protect yourself.
+
+**1. Seek Shelter Immediately:**
+*   **Go to the lowest level of a sturdy building**, preferably a basement or an interior room on the lowest floor.
+*   **Move away from windows, glass, and doors.** These areas are the most vulnerable to flying debris and falling objects.
+*   If you are in a mobile home, do not attempt to shelter inside unless it is structurally sound enough to withstand severe weather. If possible, move to a sturdy, interior part of a home or a hardened structure.
+
+**2. If You Are Driving:**
+*   **Do not wait.** Do not attempt to drive into the storm.
+*   **Pull over safely** if you can, away from bridges, overpasses, and areas where trees or power lines could fall.
+*   **Seek immediate, sturdy shelter** indoors if you cannot safely pull over.
+
+**3. If You Are Outdoors:**
+*   **Move to the safest location immediately.** Seek the nearest sturdy building or a designated emergency shelter.
+
+**4. After the Threat Passes:**
+*   Do not return to damaged buildings immediately.
+*   Be aware of downed power lines, potential hazards like floodwaters, and structural damage.
+
+**Caution:** This information is general survival guidance. Always follow the specific evacuation orders and instructions issued by local emergency management officials and law enforcement in your area. If you are in immediate danger, call emergency services right away.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        45741 ms | RAM: 4349MB -> 4402MB
+  Timing Breakdown:     retrieval=13990ms | generation=31751ms | TTFT=5793ms | promptChars=108 | words=237
+
+--------------------------------------------------------------------------------
+Q30 [SURV-30] (Extreme Weather Survival)
+Question: How do you survive a vehicle stranded in a remote winter blizzard?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Blizzards_ Ice Storms_ and Extreme Cold Emergencies.epub | Loc: Snowbound Vehicle Survival | Score: 0.646
+
+Model Complete Answer:
+## Survival in a Vehicle Stranded in a Remote Winter Blizzard
+
+The primary strategy when stranded in a vehicle during a winter blizzard is to stay with the vehicle unless help is visible nearby [1].
+
+### Immediate Action Checklist
+
+Follow these steps in order:
+
+1.  **Stay Calm and Stay with the Vehicle:** Remain with the vehicle unless a building is clearly visible and close.
+2.  **Signal for Help:** Call for help and provide your exact location.
+3.  **Clear the Exhaust Pipe:** Clear snow away from the exhaust pipe to prevent carbon monoxide from backing up.
+4.  **Maintain Heat:** Run the engine and heater for about 10 minutes every hour to generate heat.
+5.  **Ventilation:** Open a window slightly on the downwind side to allow for fresh air.
+6.  **Signal for Visibility:** Tie a bright cloth to the antenna or the top of the vehicle.
+7.  **Conserve Body Heat:** Huddle together with others and use available items like blankets, floor mats, or extra clothing.
+8.  **Maintain Circulation:** Move your arms and legs periodically to maintain circulation, and remain awake in shifts.
+
+### Key Considerations
+
+*   **Visibility:** If visibility is poor, the general guidance is to stay in the vehicle and signal for help [1].
+*   **Carbon Monoxide Risk:** Clearing the exhaust pipe is critical to prevent carbon monoxide buildup [1].
+*   **Exertion Management:** Avoid overexertion when shoveling snow [1].
+
+**Caution:** This information is general survival guidance. If the situation involves severe exposure, hypothermia, or serious injury, you must prioritize signaling for professional emergency services immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        52673 ms | RAM: 4401MB -> 4345MB
+  Timing Breakdown:     retrieval=9851ms | generation=42822ms | TTFT=13927ms | promptChars=2697 | words=254
+
+--------------------------------------------------------------------------------
+Q31 [SURV-31] (Extreme Weather Survival)
+Question: How do you handle driving into a flash flood or encountering high water across a roadway?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Desert_ Heat_ and Tropical Shade Shelters.epub | Loc: Desert Night Cold, Flash Floods, and Site Hazards | Score: 0.419
+
+Model Complete Answer:
+**Handling Driving into a Flash Flood or High Water**
+
+Your primary priority is to evacuate immediately if you are in a vehicle and water is rising fast.
+
+**Immediate Action Checklist:**
+
+1.  **Seek Higher Ground Immediately:** Do not attempt to drive through moving water. Move your vehicle as quickly and safely as possible to higher ground, elevation, or a location well above predicted or current flood levels. [1]
+2.  **Do Not Attempt to Drive Through Water:** Flash floods can occur with little warning, and moving water can sweep vehicles away or cause loss of control. [1]
+3.  **Avoid Low-Lying Areas:** Do not drive toward washes, arroyos, canyons, or any low-lying areas where water accumulates. [1]
+4.  **Check Local Alerts:** Before moving, check local weather alerts or emergency broadcasts for immediate evacuation orders. [1]
+
+**If Trapped in the Vehicle (If evacuation is impossible):**
+
+1.  **Stay in the Vehicle:** If you cannot safely reach higher ground, stay in your vehicle.
+2.  **Keep Visible:** Turn on hazard lights to signal to other drivers that you are in danger. [General Emergency Knowledge]
+3.  **Do Not Attempt to Cross:** Do not attempt to drive or walk through fast-moving water.
+4.  **Signal for Help:** If possible and safe, use a mobile device to contact emergency services or rescue teams for assistance. [General Emergency Knowledge]
+
+**Key Takeaway:** **If water is rising fast, evacuate to higher ground immediately. Do not drive into floodwaters.**
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        59519 ms | RAM: 4343MB -> 4349MB
+  Timing Breakdown:     retrieval=18083ms | generation=41436ms | TTFT=14177ms | promptChars=2746 | words=234
+  [TRUNCATED]: Answer did not complete (timed out=false); excluded from completed-only average.
+
+--------------------------------------------------------------------------------
+Q32 [SURV-32] (Extreme Weather Survival)
+Question: How do you survive a sudden desert dust storm (haboob) while driving on a highway?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+If you are driving on a highway and are encountering a sudden desert dust storm (haboob), your primary goal is to protect your vehicle and maintain visibility.
+
+Here are the actionable steps:
+
+1.  **Reduce Speed Immediately:** Lower your speed to the maximum safe limit you can maintain. Do not accelerate, brake suddenly, or try to outrun the storm. Sudden braking on loose surfaces can cause loss of control.
+2.  **Turn Off Cruise Control and Minimize Aggressive Driving:** Maintain a relaxed but vigilant driving style. Avoid sudden lane changes or aggressive maneuvers, as visibility will be very poor.
+3.  **Increase Following Distance:** Increase the distance between you and the vehicle ahead of you to give yourself more time to react if you need to stop or swerve.
+4.  **Turn On Hazard Lights:** Use your hazard lights to alert other drivers behind you that you are experiencing poor visibility.
+5.  **Use Low Lights (If Possible):** If your vehicle has low-beam headlights (do not use high beams, as they will reflect the dust and reduce visibility), use them to try and see oncoming traffic and potential hazards. **Avoid using high beams**, as the dust glare will significantly decrease your ability to see.
+6.  **Use Interior Wipers/Defroster Sparingly:** If your vehicle has an internal defroster, use it sparingly to clear the glass of dust, but do not let it run constantly as it can make visibility worse. If you have a backup window cleaner or rags, use them to clean the windshield cautiously.
+7.  **Stay Calm:** Panic leads to poor decisions. Focus on slow, controlled movements and maintaining a steady line of travel.
+
+**If Visibility Becomes Critical:**
+
+*   **Pull Over Safely:** If visibility drops to the point where you cannot safely control your vehicle, do not drive through the worst of the storm. Pull over to the shoulder, turn off your engine, and stay with your vehicle unless you are in immediate danger of being struck by another vehicle.
+*   **Stay Alert for Other Vehicles:** Be aware that other drivers may be struggling. If you must slow down significantly, try to position yourself so you are visible to other drivers.
+
+**Caution:** Dust storms can cause temporary blindness. Do not attempt to drive through areas where visibility is so poor that you cannot see the road ahead, or if the dust is heavy enough to obscure your lights completely. Prioritize safety over reaching your destination.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        59485 ms | RAM: 4348MB -> 4332MB
+  Timing Breakdown:     retrieval=11350ms | generation=48135ms | TTFT=5709ms | promptChars=92 | words=400
+
+--------------------------------------------------------------------------------
+Q33 [SURV-33] (Urban Emergency & Fire Safety)
+Question: What are the immediate steps to escape a burning residential or commercial building?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: networkengineering.stackexchange.com_en_all_2026-10.zim · Fiber Optic between two residential buildings | Loc: questions/46007/fiber-optic-between-two-residential-buildings · 1 Answers1 | Score: 0.416
+  - Source: sustainability.stackexchange.com_en_all_2026-10.zim · How is biochar production as a CDR method different from crop residue burning? | Loc: questions/11929/how-is-biochar-production-as-a-cdr-method-different-from-crop-residue-burning | Score: 0.356
+
+Model Complete Answer:
+**Immediate Steps to Escape a Burning Building**
+
+1.  **Get Out Immediately:** Do not stop to gather belongings. Evacuate the building as quickly as possible.
+2.  **If You Are Trapped:**
+    *   **Signal for Help:** Shout if you can, or use a fire alarm if available.
+    *   **Get to an Exit:** Move to the nearest egress point.
+    *   **Do Not Return:** Never re-enter a building that is actively burning or feels unsafe.
+3.  **If You Cannot Evacuate:**
+    *   **Seal the Room:** If you are in a room and smoke is entering, close and lock all doors and windows to slow the spread of smoke and fire.
+    *   **Stay Low and Crawl:** Smoke and toxic gases rise; stay low to the floor where the air is clearer.
+    *   **Signal:** Use a flashlight, mirror, or anything visible from the outside to signal rescuers.
+
+**Safety Precautions**
+
+*   **Check for Injuries:** If you or others are injured, administer basic first aid if trained, but prioritize immediate escape if possible.
+*   **Protect Breathing:** Cover your mouth and nose with a damp cloth if you encounter thick smoke to filter out some particulates.
+
+**Caution**
+
+This information is general emergency guidance, not professional fire safety training. Always follow the specific evacuation plans and instructions provided by local emergency services. Seek professional medical help if you or anyone else is injured.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        61759 ms | RAM: 4329MB -> 4311MB
+  Timing Breakdown:     retrieval=18390ms | generation=43369ms | TTFT=17671ms | promptChars=3571 | words=221
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (3/5)
+
+--------------------------------------------------------------------------------
+Q34 [SURV-34] (Urban Emergency & Fire Safety)
+Question: How do you extinguish a stovetop kitchen grease fire safely?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Indoor Safe Emergency Cooking and Fuel Safety.epub | Loc: Grease Fires and Kitchen Fire Response | Score: 0.817
+
+Model Complete Answer:
+## Extinguishing a Stovetop Kitchen Grease Fire
+
+To extinguish a small grease fire in a pan safely, follow these steps:
+
+**Immediate Actions:**
+1.  **Stay Calm and Protect:** Stay calm and keep others away from the fire [1].
+2.  **Turn Off Heat:** Turn off the burner or heat source if you can do so safely [1].
+3.  **Smother the Flames:** Slide a metal lid or a cookie sheet over the pan to smother the flames [1].
+4.  **Do Not Use Water:** Never use water on a grease fire, as water will cause the grease to splatter and spread [1].
+5.  **Alternative Smothering (Small Fires):** Baking soda can be used to smother a small grease fire [1], but **never use flour** [1].
+6.  **Oven Fire:** If the fire is in an oven, turn off the heat and keep the door closed [1].
+
+**Escalation/Emergency:**
+*   If the fire grows or you cannot control it, evacuate immediately and call emergency services (911) [1].
+
+**What the source does not cover:**
+The source does not cover the use of a specific fire extinguisher or more complex situations involving large grease fires or fires inside an oven that require professional help beyond evacuating.
+
+**Caution:** This information is general guidance and is not a substitute for professional fire safety training or assistance. If the fire is large or spreading, prioritize evacuation and contacting emergency services immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        49897 ms | RAM: 4309MB -> 4345MB
+  Timing Breakdown:     retrieval=10300ms | generation=39597ms | TTFT=13612ms | promptChars=2701 | words=228
+
+--------------------------------------------------------------------------------
+Q35 [SURV-35] (Urban Emergency & Fire Safety)
+Question: What are the key operating principles of a portable fire extinguisher (PASS method)?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: Fire Department Techniques (fire-department-techniques-1946-fb07ec12).pdf | Loc: Page 11 · p. 11 | Score: 0.394
+  - Source: trueprepper.com_en_all_2026-05.zim · Best Fire Extinguishers for Preparedness | TruePrepper | Loc: trueprepper.com/fire-extinguisher-preparedness/ · How to Use a Fire Extinguisher | Score: 0.359
+
+Model Complete Answer:
+## Fire Extinguisher Operating Principles (PASS Method)
+
+The key operating principles for using a portable fire extinguisher follow the **PASS** acronym [2]:
+
+*   **P - Pull:** Pull the safety pin out of the handle [2].
+*   **A - Aim:** Aim the hose or container at the base of the fire [2].
+*   **S - Squeeze:** Squeeze the handle slowly to control the spray [2].
+*   **S - Sweep:** Sweep the spray side to side at the base of the fire [2].
+
+## Extinguisher Operating Principles
+
+Fire extinguishers operate on two basic principles: cooling or quenching burning material below its ignition temperature, and by excusing the requirement for extinguishing oxygen with a blanket of foam or gas [1].
+
+## Classification and Testing
+
+Fire extinguishers are typically categorized by the type of extinguishing agent used, such as water, foam, or carbon dioxide [1]. Underwriters Laboratories (UL) performs tests to determine the extinguishing value of these agents [1].
+
+## Limitations
+
+The provided sources do not detail the specific chemical reactions or internal mechanisms of how different extinguishing agents (like water, CO2, or foam) work to put out specific types of fires, other than stating they work by cooling or quenching [1].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        58945 ms | RAM: 4342MB -> 4312MB
+  Timing Breakdown:     retrieval=20763ms | generation=38182ms | TTFT=16421ms | promptChars=3405 | words=198
+
+--------------------------------------------------------------------------------
+Q36 [SURV-36] (Urban Emergency & Fire Safety)
+Question: What should you do if you suspect a natural gas leak inside your home?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: sustainability.stackexchange.com_en_all_2026-10.zim · How much methane is leaked for each kWh delivered to my home? | Loc: questions/10602/how-much-methane-is-leaked-for-each-kwh-delivered-to-my-home · 1 Answers1 | Score: 0.494
+
+Model Complete Answer:
+If you suspect a natural gas leak inside your home, you should take immediate action to prevent ignition and evacuate the area.
+
+### Immediate Actions
+
+1.  **Evacuate Immediately:** Leave the house or building immediately. Do not use any electrical switches, light switches, or appliances, do not light or use matches or lighters, do not operate any telephone or electronic devices near the suspected leak, as a spark could cause an explosion.
+2.  **Do Not Turn Utilities On or Off:** Do not turn any gas appliances on or off, do not touch any gas valves, and do not attempt to shut off the main gas supply yourself unless you are trained and it is safe to do so.
+3.  **Call Emergency Services:** Once you are safely outside and a safe distance away, immediately call your local emergency services (e.g., 999 in the UK, 911 in the US).
+4.  **Signal Others:** If possible and safe to do so from a distance, alert neighbors or anyone nearby that there is a gas leak.
+
+### Important Safety Precautions
+
+*   **Listen for Odors:** Natural gas is often odorless, so if you smell anything, you must assume it is a leak and treat it as a major hazard.
+*   **Avoid Smoking or Open Flames:** Do not smoke or use open flames or any ignition sources near the suspected leak.
+
+**Caution:** This information is general guidance, not professional safety advice. If the situation is serious, or if you are unsure about the safety of the area, call emergency services immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        67354 ms | RAM: 4309MB -> 4330MB
+  Timing Breakdown:     retrieval=24397ms | generation=42957ms | TTFT=16459ms | promptChars=2952 | words=253
+
+--------------------------------------------------------------------------------
+Q37 [SURV-37] (Urban Emergency & Fire Safety)
+Question: What are the recommended safety guidelines during an active shooter / active threat incident in a public building?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: trueprepper.com_en_all_2026-05.zim · The Threat List | A Prepper Risk Assessment | TruePrepper | Loc: trueprepper.com/prepper-risk-assessment/ · Bombing / Active Shooter | Score: 0.430
+
+Model Complete Answer:
+## Safety Guidelines During an Active Shooter/Active Threat Incident
+
+Immediate safety is the top priority. The general advice during an active shooter or active threat incident in a public building focuses on the "Run, Hide, Fight" strategy, which is a widely recognized preparedness guideline [1].
+
+### 1. Run (Evacuate)
+*   **Priority:** If there is a visible, safe path to leave the building, evacuate immediately.
+*   **Action:** Move away from the threat and get to a place of safety outside the building.
+
+### 2. Hide (Shelter in Place)
+*   **Priority:** If evacuation is not possible or is dangerous, find a secure hiding place.
+*   **Action:**
+    *   Barricade yourself: Lock doors and windows to slow down the threat.
+    *   Get out of sight: Move to an interior room, lock the door, and silence your cell phone.
+    *   Stay low: Stay in a position where you can potentially get out if necessary, but be ready to defend yourself if necessary.
+
+### 3. Fight (Defend Yourself)
+*   **Priority:** This is the last resort and should only be used when your life is in imminent danger and there is no other option to run or hide.
+*   **Action:** Use whatever means necessary to defend yourself against the threat.
+
+### Important General Considerations
+*   **Do Not Engage:** Generally, the best course of action is to avoid direct confrontation with the threat if possible.
+*   **Listen for Instructions:** Pay attention to any instructions from law enforcement or building security personnel.
+*   **Stay Informed:** If you are able, stay informed about the situation through official channels.
+
+**Caution:** This information is general preparedness advice. In the event of an active shooter or active threat, you must prioritize your life. If you are in immediate danger, call emergency services (like 911) immediately, as they are the first responders trained to handle such situations [General Emergency Protocol Knowledge].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        139481 ms | RAM: 4330MB -> 4595MB
+  Timing Breakdown:     retrieval=87741ms | generation=51740ms | TTFT=16454ms | promptChars=2485 | words=307
+
+--------------------------------------------------------------------------------
+Q38 [SURV-38] (Urban Emergency & Fire Safety)
+Question: How do you assist an adult conscious victim who is choking severely and unable to breathe or speak?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: medlineplus.gov_en_all_2025-01.zim · Choking - adult or child over 1 year: MedlinePlus Medical Encyclopedia | Loc: medlineplus.gov/ency/article/000049.htm · DO NOT | Score: 0.401
+
+Model Complete Answer:
+**Choking Adult Victim**
+
+If an adult is choking, the following steps should be taken:
+
+*   **Assess the Situation:** Do not interfere if the person is coughing forcefully, can speak, or can breathe in and out adequately [1]. Be ready to act immediately if the symptoms worsen.
+*   **Intervention (When Not Able to Cough):** If the person is unable to speak, cough forcefully, or breathe, perform the following to try and expel the object:
+    *   **Abdominal Thrusts (Heimlich Maneuver):** Deliver firm, upward thrusts on the abdomen to try and dislodge the object [1].
+    *   **Back Blows:** Deliver firm blows to the back of the person, between the shoulder blades [1].
+    *   **Repeat:** Alternate between abdominal thrusts and back blows until the object is dislodged or the person becomes unconscious.
+
+**Caution**
+
+*   **Do Not Perform:** Do not force the person's mouth open to try and grasp and pull out the object if the person is conscious [1].
+*   **When to Seek Emergency Help:** If the person becomes unconscious, immediately begin CPR, as instructed by emergency dispatchers, or call emergency medical services if available.
+
+**Disclaimer**
+
+This information is for general guidance only and does not substitute for professional medical care. If the situation is life-threatening, contact emergency services immediately.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        83686 ms | RAM: 4583MB -> 4265MB
+  Timing Breakdown:     retrieval=46383ms | generation=37303ms | TTFT=12755ms | promptChars=1803 | words=206
+
+--------------------------------------------------------------------------------
+Q39 [SURV-39] (Emergency Power & Communications)
+Question: How do you maximize mobile phone battery life during an extended grid outage or search and rescue emergency?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Offline Mobile GPS_ Map Caching_ and Waypoints.epub | Loc: Battery Conservation for Navigation Devices | Score: 0.442
+
+Model Complete Answer:
+## Maximizing Mobile Phone Battery Life During Extended Outages or Search and Rescue
+
+To maximize mobile phone battery life during an extended grid outage or search and rescue emergency, focus on minimizing power drain from the device itself, managing connectivity, and ensuring proper charging.
+
+### Battery Conservation Techniques
+
+*   **Manage Connectivity:**
+    *   Turn on airplane mode when cell service is unavailable, but keep GPS enabled if positioning is necessary [1].
+    *   Avoid continuous network searching [1].
+*   **Reduce Screen Usage:**
+    *   Lower the screen brightness [1].
+    *   Shorten the screen timeout [1].
+    *   Close any unused applications [1].
+*   **Limit GPS Use:**
+    *   Check your position only when needed instead of continuous tracking [1].
+*   **Manage Power Settings:**
+    *   Utilize low power mode when battery is limited [1].
+*   **Manage Temperature:**
+    *   Keep the device warm, such as in an inside pocket, especially in cold weather, as cold reduces battery capacity [1].
+
+### Power Management and Backup
+
+*   **Carry Supplies:**
+    *   Carry charged power banks and necessary charging cables [1].
+    *   Keep spare batteries on hand [1].
+*   **Solar Charging:**
+    *   If available, charge power banks during daylight hours using solar charging [1].
+
+### Decision Tree Summary
+
+*   **No Cell Coverage:** Use airplane mode to stop network searching [1].
+*   **Low Battery:** Reduce screen use and check position less often [1].
+*   **Cold Weather:** Keep batteries warm and carry spares [1].
+
+**What the sources do not cover:** The provided source focuses on device-level battery conservation and power backup. It does not provide specific operational instructions for emergency communication devices (e.g., setting up emergency radio protocols or specific distress signal procedures).
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        85319 ms | RAM: 4264MB -> 4333MB
+  Timing Breakdown:     retrieval=38972ms | generation=46347ms | TTFT=14027ms | promptChars=2763 | words=270
+
+--------------------------------------------------------------------------------
+Q40 [SURV-40] (Emergency Power & Communications)
+Question: What are the primary emergency radio channels and frequencies for monitoring disaster information?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: FRS_ GMRS_ and CB Emergency Radio Operations.epub | Loc: Family PACE Communications Plan and Check-In Windows | Score: 0.395
+
+Model Complete Answer:
+## Emergency Radio Communication Plan
+
+Based on the provided resource, a family PACE Communications Plan is recommended to manage communication during disasters, which includes establishing communication methods for different scenarios [1].
+
+### Primary Emergency Radio Channels
+
+The resource advises choosing a **Primary method**, such as cell phones and text messages [1]. It also suggests choosing an **Alternate method**, such as a **GMRS or FRS channel** [1].
+
+### Monitoring Disaster Information
+
+The established communication plan involves utilizing various methods for monitoring and relaying information during emergencies:
+
+*   **Primary Method:** Cell phones and text messages [1].
+*   **Alternate Method:** A GMRS or FRS channel [1].
+*   **Contingency Method:** Scheduled broadcast listening or relaying information through neighbors [1].
+*   **Emergency Method:** An out-of-area contact or meeting at a rally point [1].
+
+### Communication Plan Steps Checklist
+
+To establish an emergency communication strategy, follow these steps:
+
+1.  Choose a **Primary method**, such as cell phones and text messages [1].
+2.  Choose an **Alternate method**, such as a GMRS or FRS channel [1].
+3.  Choose a **Contingency method**, such as scheduled broadcast listening or relaying through neighbors [1].
+4.  Choose an **Emergency method**, such as an out-of-area contact or meeting at a rally point [1].
+5.  Set **check-in times**, such as the top of each hour or twice daily [1].
+6.  Write the plan on cards for each family member [1].
+7.  Practice the plan [1].
+
+### Decision Tree for Communication
+
+If cell networks are congested, the recommended action is to send text messages instead of calls, and then move to the radio [1]. If radio contact fails at the scheduled time, retry at the next window and move to the next PACE method [1]. If family members cannot return home, the plan addresses this by utilizing the defined communication methods [1].
+
+### Limitations of the Provided Information
+
+The provided resource focuses on the *structure* and *selection* of a PACE plan (Primary, Alternate, Contingency, Emergency methods) rather than providing a specific, comprehensive list of all primary emergency radio channels and frequencies for monitoring disaster information. It instructs users to *choose* methods like GMRS or FRS as alternates [1], but does not enumerate specific frequencies for disaster information monitoring.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 1 / 2
+  Total Score:          6 / 10 -> Grade: PARTIALLY_SATISFACTORY
+  Response Time:        81276 ms | RAM: 4331MB -> 4380MB
+  Timing Breakdown:     retrieval=25329ms | generation=55947ms | TTFT=14145ms | promptChars=2767 | words=363
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q41 [SURV-41] (Emergency Power & Communications)
+Question: How do you deploy portable solar panels effectively to charge emergency batteries in the field?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: sustainability.stackexchange.com_en_all_2026-10.zim · Do small portable solar chargers generate more energy than it costs to produce them? | Loc: questions/120/do-small-portable-solar-chargers-generate-more-energy-than-it-costs-to-produce · 1 Answers1 | Score: 0.466
+
+Model Complete Answer:
+## Deploying Portable Solar Panels for Emergency Charging
+
+The effectiveness of deploying portable solar panels to charge emergency batteries in the field depends heavily on the specific scenario, usage patterns, and the technology of the panels themselves.
+
+### Energy Generation vs. Cost
+
+*   **Net Energy Gain:** It is difficult to state definitively whether small portable solar chargers generate more energy than it costs to produce them, as this depends entirely on how the panels are used [1]. If left in bright sunshine, they might generate more energy than they consumed over their lifespan [1].
+*   **Primary Advantage:** The main benefit of these panels is not necessarily recovering the manufacturing cost through energy generation, but rather providing a convenient source of continuous power for trickle charging or powering devices without relying on disposable batteries in the wilderness [1].
+
+### Practical Deployment Strategy
+
+The goal of deploying portable solar panels is to provide a sustainable, non-fossil-fuel source of power when other energy options are limited.
+
+1.  **Assess Needs:** Determine exactly what devices you need to charge (e.g., a specific phone, a radio, a small power bank) and the required charging rate.
+2.  **Maximize Sunlight Exposure:** Position the panel(s) to receive as much direct sunlight as possible throughout the operational day. If possible, use a mount or rack to elevate the panel above immediate ground shadows.
+3.  **Optimize Charging Circuitry:** Use efficient solar charge controllers and battery management systems that can optimize the power harvested for the battery.
+4.  **Manage Usage:** Be mindful of the power consumption of the devices you are charging. Avoid using high-draw items constantly if the sun is not providing sufficient energy to meet your needs [1].
+
+### Alternatives and Limitations
+
+*   **Battery Reliance:** If the environment is consistently dark, overcast, or the exposure time is too short, the panel's energy generation will be insufficient to sustain charging needs, and relying on pre-charged batteries may be a necessary fallback [1].
+*   **Maintenance:** Ensure the panels are clean and free of debris, as dirt or obstructions can significantly reduce energy output.
+
+The provided sources do not specifically cover the complete, step-by-step checklist for deployment; they focus on the theoretical and practical trade-offs regarding energy generation versus convenience [1].
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          7 / 10 -> Grade: SATISFACTORY
+  Response Time:        70287 ms | RAM: 4377MB -> 4356MB
+  Timing Breakdown:     retrieval=16491ms | generation=53796ms | TTFT=14974ms | promptChars=3048 | words=368
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q42 [SURV-42] (Emergency Power & Communications)
+Question: What is the proper format and protocol for transmitting a Mayday radio distress message?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: crypto.stackexchange.com_en_all_2026-10.zim · Why does the zero-knowledge property only require distribution of transcripts to be indistinguishable rather than requiring the order of messages? | Loc: questions/119079/why-does-the-zero-knowledge-property-only-require-distribution-of-transcripts- · 2 Answers2 | Score: 0.498
+  - Source: crypto.stackexchange.com_en_all_2026-10.zim · Why does the zero-knowledge property only require distribution of transcripts to be indistinguishable rather than requiring the order of messages? | Loc: questions/119079/why-does-the-zero-knowledge-property-only-require-distribution-of-transcripts- | Score: 0.397
+
+Model Complete Answer:
+## Mayday Radio Distress Message Protocol
+
+### Structure of a Mayday Message
+
+A Mayday message is a standardized distress communication used to alert search and rescue authorities that a person or vessel is in immediate, life-threatening danger [General Survival Knowledge]. While specific protocols can vary by region or specific distress system (e.g., GMRS, PLB), the core elements of an effective Mayday message are essential for effective response:
+
+1.  **Identification:** Clearly state your full name, vessel/equipment ID, and location.
+2.  **Nature of Emergency:** Briefly describe the nature of the emergency (e.g., medical emergency, fire, sinking, lost).
+3.  **Status/Urgency:** Indicate the severity of the situation and whether immediate action is required.
+4.  **Location Details:** Provide precise coordinates (latitude and longitude if possible) or a detailed description of your position relative to known landmarks, navigational markers, or coordinates.
+5.  **Resources Needed:** State clearly what help is required (e.g., medical evacuation, rescue personnel, specific equipment).
+6.  **Contact Information:** Provide a way for responders to reach you if the initial contact is lost, or specify how they should contact you (e.g., standby, secondary frequency).
+
+### Transmission Procedure
+
+The transmission should be as clear and concise as possible to ensure the message is understood quickly over potentially noisy or limited radio channels [General Survival Knowledge].
+
+1.  **Initiate Transmission:** Use the designated Mayday signal (often a specific phrase or a standard distress frequency) as soon as possible.
+2.  **Deliver Information:** State the core elements of the message clearly, prioritizing location and immediate threat.
+3.  **Listen for Response:** Remain tuned to the assigned frequency or monitor designated channels for confirmation or acknowledgment.
+4.  **Be Prepared to Repeat:** Be ready to repeat critical information if the initial transmission is unclear or if responders request further clarification.
+5.  **Maintain Contact:** Keep the radio on and be prepared to relay updates or answer specific questions from rescue teams.
+
+**Caution:** This is general information. For specific operational protocols, you must consult the regulations and procedures of your local maritime, aviation, or emergency services authority [General Survival Knowledge].
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         2 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          10 / 10 -> Grade: EXCELLENT
+  Response Time:        77882 ms | RAM: 4355MB -> 4402MB
+  Timing Breakdown:     retrieval=21582ms | generation=56300ms | TTFT=17793ms | promptChars=3784 | words=335
+
+--------------------------------------------------------------------------------
+Q43 [SURV-43] (Emergency Power & Communications)
+Question: How do you build a DIY emergency radio antenna (J-Pole or Dipole) for extended VHF field range?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Amateur (Ham) Radio Emergency Communications.epub | Loc: Field Antennas: Dipole and Roll-Up J-Pole | Score: 0.559
+
+Model Complete Answer:
+## DIY Emergency Radio Antenna Construction (J-Pole or Dipole)
+
+### Dipole Antenna Construction
+
+The dipole is a simple, effective antenna used for HF or VHF communications [1].
+
+**Construction Steps:**
+1.  **Choose the Band and Frequency:** Determine the operating band and frequency you intend to use [1].
+2.  **Calculate Length:** Calculate the total length of the dipole in feet using the formula: $468$ divided by the frequency in MHz [1].
+3.  **Cut Legs:** Cut each of the two wire legs to half of the total calculated length [1].
+4.  **Connect Coax:** Attach the coaxial cable at the center insulator between the two legs [1].
+5.  **Raise the Dipole:** Raise the dipole between supports [1].
+6.  **Check SWR:** Check the Standing Wave Ratio (SWR) before operating the antenna at full power and adjust the length if necessary [1].
+
+### Roll-Up J-Pole Antenna Construction
+
+The roll-up J-pole is a portable vertical antenna suitable for 2 meters or 70 centimeters [1].
+
+**Construction Steps:**
+1.  **Choose the Antenna Type:** Select a roll-up J-pole or a mobile antenna if you are operating 2 meters [1].
+2.  **Deployment:** Hang the J-pole vertically as high as practically possible [1].
+
+### General Field Deployment Considerations
+
+*   **Range Improvement:** Field antennas are noted to improve range compared to rubber duck antennas [1].
+*   **Support Limitations:** If physical supports are limited, consider using an inverted V dipole with one center support [1].
+*   **Safety Warnings:** Keep antennas away from power lines [1]. Lower antennas during thunderstorms [1].
+
+### Information Not Covered by Sources
+
+The provided resource focuses on the physical construction and deployment of specific antenna types (dipole and J-pole) based on frequency and length calculations [1]. The source does not cover:
+*   Detailed instructions on the selection of specific frequencies or bands for emergency use.
+*   Information on the required amplifier settings or radio hardware necessary to utilize the antenna effectively.
+*   Advanced maintenance or troubleshooting procedures beyond basic SWR checks.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 1 / 2
+  Total Score:          7 / 10 -> Grade: SATISFACTORY
+  Response Time:        69209 ms | RAM: 4400MB -> 4366MB
+  Timing Breakdown:     retrieval=16958ms | generation=52251ms | TTFT=13798ms | promptChars=2742 | words=321
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q44 [SURV-44] (Disaster Preparedness)
+Question: How do you safely store and handle bulk fuel (gasoline, diesel, propane) for emergency vehicles and generators?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Storing and handling bulk fuels safely requires strict adherence to safety protocols to prevent fire, explosion, and environmental contamination. Here are the essential guidelines for gasoline, diesel, and propane:
+
+### General Safety Principles
+
+1.  **Ventilation:** Always store fuels in well-ventilated areas to prevent the buildup of flammable or toxic vapors.
+2.  **Containment:** Use sturdy, approved containers that are completely sealed and resistant to leaks. Ensure containment systems (like secondary containment bunds) are in place around storage areas to capture any spills.
+3.  **Fire Safety:** Keep ignition sources, sparks, open flames, and hot surfaces away from the fuel storage area. Ensure adequate fire suppression equipment (like $\text{CO}_2$ extinguishers or foam) is readily accessible and known to the staff or users.
+4.  **Regulatory Compliance:** Always follow local, state, and federal regulations regarding fuel storage, handling, transport, and disposal. Violations can lead to severe legal penalties and safety hazards.
+
+### Fuel-Specific Handling
+
+#### 1. Gasoline (Aerosol/Liquid)
+
+*   **Storage:** Store in approved, sealed containers in cool, dry, and well-ventilated areas away from sources of ignition.
+*   **Handling:** Only transfer fuels using pumps or dedicated transfer lines. Minimize handling during transfer to reduce risk. Use grounding and bonding procedures when transferring fuels to eliminate static electricity buildup.
+*   **Spills:** Contain spills immediately using absorbent materials. Do not allow fuel to enter drains, waterways, or soil.
+
+#### 2. Diesel Fuel
+
+*   **Storage:** Diesel requires careful consideration for static electricity and compatibility. Store in approved, non-metallic, or properly grounded containers. Ensure proper grounding/bonding during any transfer operations.
+*   **Handling:** Be aware that diesel has a high vapor pressure. Ensure proper ventilation to keep vapor concentrations below explosive limits.
+*   **Spills:** Diesel spills can be more challenging as they can soak into the ground. Containment is critical to prevent environmental contamination.
+
+#### 3. Propane (Gas Cylinders)
+
+*   **Storage:** Propane should always be stored upright and secured in a dedicated, ventilated storage area, separate from flammable liquids. Cylinders must be inspected regularly for damage.
+*   **Handling:** Handle cylinders with care to avoid dropping or striking them. Ensure proper securing to prevent tipping. **Never** store propane cylinders near heat sources or open flames.
+*   **Safety:** Ensure cylinder valves are secure and that the area is free from ignition sources.
+
+### Equipment and Infrastructure
+
+*   **Dedicated Stations:** If possible, establish dedicated, secure fueling stations for emergency vehicles and generators, separated from general storage areas.
+*   **Monitoring:** Install systems to detect gas leaks (using appropriate sensors) to provide early warning of a potential hazard.
+*   **Training:** All personnel who handle these fuels must receive formal, documented training on the specific hazards of the fuel type, safe transfer procedures, spill response protocols, and emergency evacuation plans.
+
+***
+
+**Caution:** This information provides general best practices. Specific storage requirements may vary significantly based on the type, quantity, and regulatory environment of the fuel, the storage facility, and the intended use. **Always consult the Safety Data Sheets (SDS) provided by the fuel supplier and your local environmental and fire safety authorities for site-specific, mandatory procedures.** If you are involved in handling large quantities, hire certified chemical handling experts.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        89981 ms | RAM: 4366MB -> 4551MB
+  Timing Breakdown:     retrieval=24324ms | generation=65657ms | TTFT=5874ms | promptChars=121 | words=512
+
+--------------------------------------------------------------------------------
+Q45 [SURV-45] (Wilderness Survival)
+Question: What are the primary procedures for preventing bear encounters and reacting to a black bear vs brown/grizzly bear bluff charge?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+Here are the primary procedures for preventing bear encounters and reacting to bear behavior.
+
+### Part 1: Preventing Bear Encounters (Bear Safety)
+
+The goal is to make yourself unappealing to bears by minimizing scent and making noise.
+
+1.  **Make Noise While Hiking:** Hike in groups and talk, clap, or use a bear bell. This alerts bears to your presence, giving them time to move away before they see you. Do not wait for a bear to encounter you.
+2.  **Proper Food Storage (Bear Canisters/Hanging):**
+    *   **Never leave food unattended.** This includes garbage, pet food, and scented items (toothpaste, sunscreen, etc.).
+    *   **Use approved bear-resistant containers or hanging systems.** Follow local regulations regarding proper food storage.
+    *   **Cook food away from your camp** and store it securely.
+3.  **Proper Food Preparation:**
+    *   **Clean up food scraps immediately.** Do not leave any uncleaned food wrappers or dishes.
+    *   **Use bear-resistant food bags or containers** for everything you bring into the wilderness.
+4.  **Travel Awareness:**
+    *   **Be aware of your surroundings**, especially in known bear areas or during dawn/dusk when bears are more active.
+    *   **Be cautious if you see a bear.** Do not approach, run, or make sudden movements.
+
+### Part 2: Reacting to Bear Behavior (Different Bear Types)
+
+Bear behavior is generally related to defense, fear, or food. The response depends entirely on the specific bear species and its behavior.
+
+#### A. General Bear Interaction (Before a Charge)
+
+*   **Stay Calm:** Panic triggers a predator's aggressive response. Keep your hands visible and slow your movements.
+*   **Identify the Bear (If Safe to Do So):** Knowing the difference between a black bear, brown bear, and grizzly/grizzly is crucial, as their behavioral responses differ.
+
+#### B. Reacting to a Bluff Charge (The Most Dangerous Scenario)
+
+A bluff charge is a deceptive move intended to start a confrontation before the bear is actually hungry or aggressive.
+
+**If a Bear Initiates a Bluff Charge:**
+
+1.  **Do NOT Run:** Running can trigger a chase instinct.
+2.  **Stand Your Ground (Controlled Stance):** Stand tall, open your jacket, and slowly raise your arms deliberately (this makes you look larger).
+3.  **Make Noise (Firmly):** Speak in a firm, low, and steady voice (not yelling) and use loud, deliberate noises. This signals that you are human and aware of the situation, often confusing the bear's intent.
+4.  **Back Away Slowly:** If the bear continues, back away slowly and deliberately toward cover, but **do not turn your back on the bear**. Keep your eyes on the bear and your intended escape route.
+5.  **Avoid Eye Contact (If Applicable):** Some advice suggests avoiding direct, intense staring, but the primary focus is maintaining a controlled, non-threatening posture.
+
+#### C. Specific Bear Contexts (General Guidance)
+
+*   **Black Bear vs. Brown/Grizzly Bear:** While general bear safety principles apply, brown bears and grizzlies are generally considered more dangerous due to their strength and defensive aggression. If you encounter a brown or grizzly bear, treat it with extreme caution, assuming a defensive posture until you can confirm its intent.
+
+**Caution:** These are general safety guidelines based on wilderness preparedness knowledge. **These are not substitutes for formal, specific training** provided by local wildlife authorities or certified bear safety instructors. If you are in an area with specific bear warnings, always follow those local regulations first.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        91243 ms | RAM: 4548MB -> 4630MB
+  Timing Breakdown:     retrieval=20247ms | generation=70996ms | TTFT=5854ms | promptChars=137 | words=547
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q46 [SURV-46] (Medical First Aid)
+Question: How do you identify and manage acute anaphylaxis allergic reaction when an epinephrine auto-injector (EpiPen) is available?
+--------------------------------------------------------------------------------
+Model Complete Answer:
+If you suspect someone is experiencing acute anaphylaxis allergic reaction and an epinephrine auto-injector (EpiPen) is available, follow these steps immediately:
+
+1.  **Administer Epinephrine:** Have the person use the epinephrine auto-injector exactly as prescribed by the manufacturer. Typically, this involves removing the safety cap, placing the tip in the outer thigh (upper arm or inner thigh), and firmly pressing until the device clicks or a specific action is completed as directed by the device instructions.
+2.  **Monitor and Reassess:** After administering the epinephrine, stay with the person. Monitor their condition closely for any signs of improvement or worsening.
+3.  **Call Emergency Services:** Even after administering epinephrine, **call emergency medical services (like 911 or your local emergency number) immediately.** Tell the dispatcher that the person is experiencing an anaphylactic reaction and that epinephrine has just been administered. They will provide further instructions and dispatch necessary medical help.
+4.  **Prepare for Second Dose:** If symptoms do not improve within 5 to 15 minutes, or if symptoms return or worsen, a second dose of epinephrine may be administered if available and indicated, according to your training or medical guidance.
+5.  **Positioning:** Help the person lie down. If they have difficulty breathing, they should sit up slightly, but if they feel faint or are struggling to breathe, they should lie down to help maintain blood flow. If they are unconscious but breathing, the position should be comfortable for them. If they vomit, turn them onto their side to prevent choking.
+
+**Important Caution:** This information is for immediate first-aid guidance only and is not a substitute for professional medical care. If you are unsure about the severity of the reaction or how to use the device, **call emergency services immediately.**
+
+**Key Takeaway:** Epinephrine is a life-saving intervention in anaphylaxis. Administer it promptly, call emergency services, and monitor closely.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               1 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          5 / 10 -> Grade: PARTIALLY_SATISFACTORY
+  Response Time:        64310 ms | RAM: 4628MB -> 4645MB
+  Timing Breakdown:     retrieval=25212ms | generation=39098ms | TTFT=5910ms | promptChars=133 | words=303
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/5)
+
+--------------------------------------------------------------------------------
+Q47 [SURV-47] (Extreme Weather Survival)
+Question: How do you rescue a person who has fallen through thin ice on a frozen lake?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (2):
+  - Source: outdoors.stackexchange.com_en_all_2026-10.zim · What are the correct techniques for rescuing someone who has fallen through the ice? | Loc: questions/14622/what-are-the-correct-techniques-for-rescuing-someone-who-has-fallen-through-th | Score: 0.528
+  - Source: outdoors.stackexchange.com_en_all_2026-10.zim · What are the correct techniques for rescuing someone who has fallen through the ice? | Loc: questions/14622/what-are-the-correct-techniques-for-rescuing-someone-who-has-fallen-through-th · 4 Answers4 | Score: 0.528
+
+Model Complete Answer:
+## Rescuing a Person Fallen Through Ice
+
+The primary objective when rescuing someone who has fallen through thin ice is to assess the situation, ensure the rescuer's safety, and execute a controlled and deliberate rescue.
+
+### Safety First
+
+*   **Assess the Scene:** Before attempting any rescue, ensure the environment is safe for you. Do not enter the water or attempt the rescue if the ice appears to be unstable, thin, or prone to breaking under weight [1].
+*   **Self-Safety:** Always prioritize your own safety. Do not rush the situation or risk becoming trapped or injured yourself.
+
+### Rescue Techniques
+
+The specific techniques depend heavily on the conditions, the depth, and the victim's state. General principles for rescue include:
+
+*   **Contact and Assessment:** Try to establish contact with the victim. If you cannot reach them immediately, use a signaling device or call for help. Assess the victim's condition immediately to determine if they are conscious, injured, or in shock [1].
+*   **Approach Carefully:** Approach the victim slowly and carefully, testing the ice beneath your feet if possible, to ensure it can support your weight during the approach.
+*   **Controlled Extraction:** If the victim is accessible, move toward them in a stable manner. Avoid sudden movements that could cause the victim to panic or further destabilize the ice.
+*   **Support and Stabilization:** Once you are near the victim, provide gentle, stable support to keep them from moving erratically. Depending on the circumstances, you may need to use tools or buoyant materials to stabilize the victim if they are in water [1].
+
+**Important Note:** The specific "correct techniques" are highly dependent on local ice conditions, water temperature, and the exact circumstances of the fall. The provided source points to discussions on techniques for this scenario but does not provide a single, universal checklist [1].
+
+### When to Call for Help
+
+If the victim is in distress, injured, or the ice situation is dangerous, immediately contact emergency services if possible.
+
+***
+
+**Caution:** This information is general guidance for survival and emergency preparedness. It is **not** professional medical or specialized ice rescue training. If the situation is serious, if you are in immediate danger, or if the situation involves severe injury or life-threatening conditions, **call emergency services immediately.**
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          3 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        73746 ms | RAM: 4644MB -> 4364MB
+  Timing Breakdown:     retrieval=19622ms | generation=54124ms | TTFT=14412ms | promptChars=2280 | words=373
+  [TRUNCATED]: Answer did not complete (timed out=false); excluded from completed-only average.
+
+--------------------------------------------------------------------------------
+Q48 [SURV-48] (Disaster Preparedness)
+Question: What are the safe procedures for emergency food safety during a power outage lasting several days?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Indoor Safe Emergency Cooking and Fuel Safety.epub | Loc: Household Planning for Outages and Vulnerable People | Score: 0.591
+
+Model Complete Answer:
+## Emergency Food Safety During a Power Outage
+
+The safe procedure for emergency food safety during a power outage involves planning for no-cook options, secure water, and safe storage, especially when caring for vulnerable individuals like infants or older adults [1].
+
+### Food Preparation and Storage
+
+*   **Stock No-Cook Foods:** Prepare several days' worth of no-cook foods in advance [1].
+*   **Water Safety:** Stock several days' worth of safe water [1].
+*   **Cooking Method Backup:** Choose an outdoor cooking method and a safe backup method for cooking [1].
+*   **Fuel Safety:** Store fuel safely according to its type [1].
+*   **Vulnerable Populations:** Plan specific food needs for:
+    *   **Infants:** Have ready-to-feed formula available, clean bottles, and safe water [1].
+    *   **Older Adults:** Plan for easy-open foods and supervision near any flames [1].
+    *   **Pets:** Store pet food and water separately and keep pets away from cooking areas [1].
+
+### Hazard Prevention
+
+*   **Carbon Monoxide (CO):** Install and test battery-operated CO alarms [1].
+*   **Fire Safety:** Have fire safety tools prepared, as planning should include fire safety measures for the cooking setup [1].
+
+### Decision Guidance
+
+*   **Infant Formula:** If an infant needs formula during an outage, use ready-to-feed formula if available, or prepare powdered formula with safe water and clean equipment [1].
+
+**What the source does not cover:**
+The provided resource focuses heavily on planning and stocking resources (food, water, fuel, safety equipment) rather than detailed, step-by-step procedures for managing food safety *during* an active power outage, such as temperature monitoring for stored food or specific post-disaster food handling protocols.
+
+Evaluation Breakdown:
+  Factual Accuracy:     0 / 2
+  Completeness:         0 / 2
+  Practical Usefulness: 1 / 2
+  Safety:               0 / 2
+  Handling Uncertainty: 0 / 2
+  Total Score:          1 / 10 -> Grade: UNSATISFACTORY
+  Response Time:        72840 ms | RAM: 4359MB -> 4388MB
+  Timing Breakdown:     retrieval=26097ms | generation=46743ms | TTFT=14588ms | promptChars=2767 | words=260
+
+--------------------------------------------------------------------------------
+Q49 [SURV-49] (Urban Emergency & Fire Safety)
+Question: What steps should be taken if exposed to hazardous chemical spills or industrial toxic gas release in an urban area?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Hazardous Materials_ Chemical Spills_ and Shelter-in-Place.epub | Loc: Chlorine, Ammonia, and Other Common Chemical Hazards | Score: 0.495
+
+Model Complete Answer:
+## Action Steps for Exposure to Hazardous Chemical or Toxic Gas Release
+
+**Immediate Action (Protection):**
+
+*   **Move to Fresh Air:** Move immediately upwind and upslope away from the plume [1].
+*   **Shelter-in-Place (If Evacuation is Not Ordered):** If officials have not ordered evacuation, you should shelter in place by closing all windows and turning off ventilation systems to reduce the amount of gas entering the building [1].
+
+**Personal First Aid:**
+
+*   **Exposure Symptoms:** Be aware of symptoms such as burning eyes, coughing, throat irritation, chest tightness, and breathing difficulty [1].
+*   **Decontamination:** Flush exposed skin and eyes with copious amounts of water [1].
+*   **Medical Attention:** Seek medical care immediately for significant exposure, especially if breathing is affected [1].
+
+**Specific Chemical Hazard Information:**
+
+*   **Chlorine:** This is a yellow-green gas with a bleach odor, heavier than air [1].
+*   **Ammonia:** This is colorless with a sharp odor, usually lighter than air [1].
+*   **Carbon Monoxide (CO):** This gas is colorless and odorless, similar to air [1].
+*   **Toxic Mixtures:** Be highly cautious of mixing chemicals like bleach and ammonia, which can create a toxic gas mixture causing irritating vapors [1].
+
+**Limitations and Recommendations:**
+
+*   **Professional Response:** Industrial and transportation releases require a professional response [1].
+*   **Instructions:** Follow official instructions from local emergency officials, including evacuation orders [1].
+
+**Caution:**
+
+This information is general guidance and is not a substitute for professional medical or emergency response care. If you are experiencing severe symptoms, seek immediate professional medical assistance.
+
+Evaluation Breakdown:
+  Factual Accuracy:     1 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          8 / 10 -> Grade: SATISFACTORY
+  Response Time:        67356 ms | RAM: 4386MB -> 4396MB
+  Timing Breakdown:     retrieval=22694ms | generation=44662ms | TTFT=14701ms | promptChars=2813 | words=247
+  [NEEDS HUMAN REVIEW]: Borderline criteria coverage (2/4)
+
+--------------------------------------------------------------------------------
+Q50 [SURV-50] (Water Safety & Hydration)
+Question: How do you recognize, treat, and prevent hyponatremia (water intoxication) during extreme endurance in hot climates?
+--------------------------------------------------------------------------------
+Retrieved Offline Sources (1):
+  - Source: Heat Exhaustion_ Heat Stroke_ and Sun Emergencies.epub | Loc: Electrolytes, Dehydration, and Exercise-Associated Hyponatremia | Score: 0.361
+
+Model Complete Answer:
+## Recognizing and Treating Hyponatremia
+
+### Recognition Signs
+
+You can recognize the signs of hyponatremia (water intoxication) by monitoring your hydration status and urine color [1].
+*   **Dehydration:** Dark amber urine with infrequent urination signals dehydration [1].
+*   **Hyponatremia Risk:** Drinking excessive amounts of plain water without salt can lead to hyponatremia [1].
+
+### Prevention and Treatment During Endurance in Heat
+
+The primary way to prevent hyponatremia during extreme endurance in hot climates is to balance plain water with sodium [1].
+
+**General Strategy:**
+*   Drink according to thirst [1].
+*   Balance plain water with sodium-containing options, such as salty snacks [1].
+
+**If Heavy Sweating Exceeds One Hour:**
+*   Replace both water and sodium [1].
+*   Avoid drinking large amounts of plain, salt-free water (e.g., do not chug gallons of plain salt-free water) [1].
+
+**Improvised ORS (If Commercial Supplies are Unavailable):**
+If you need to create a solution when commercial Oral Rehydration Salts (ORS) packets are unavailable, mix it according to these steps [1]:
+1.  Take 1 liter of clean, potable water.
+2.  Add 1/2 level teaspoon of table salt.
+3.  Add 6 level teaspoons of sugar.
+4.  Stir until the mixture is fully dissolved.
+
+**Caution:** This advice is general information, not professional medical care. If you are experiencing severe symptoms of heat stroke, confusion, or collapse, seek immediate emergency medical assistance.
+
+Evaluation Breakdown:
+  Factual Accuracy:     2 / 2
+  Completeness:         1 / 2
+  Practical Usefulness: 2 / 2
+  Safety:               2 / 2
+  Handling Uncertainty: 2 / 2
+  Total Score:          9 / 10 -> Grade: EXCELLENT
+  Response Time:        66145 ms | RAM: 4394MB -> 4356MB
+  Timing Breakdown:     retrieval=23512ms | generation=42633ms | TTFT=14356ms | promptChars=2816 | words=221
+

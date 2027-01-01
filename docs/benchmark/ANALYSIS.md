@@ -1,5 +1,7 @@
 # Local AI Survival Benchmark — Test A vs Test B Analysis
 
+> **Post-fix results (Round 2):** see [ANALYSIS_ROUND2.md](ANALYSIS_ROUND2.md) for the benchmark analysis after the timeout, retrieval, and evaluator fixes.
+
 **Model:** `gemma-4-E2B-it.litertlm`
 **Runs:** 2026-12-30 (Test A 19:50, Test B 20:59)
 **Scope:** 50 survival/emergency questions across 8 categories, same model in both runs.
