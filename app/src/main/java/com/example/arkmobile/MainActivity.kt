@@ -51,10 +51,23 @@ class MainActivity : ArkActivity() {
         }
     }
 
+    private val agreementLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != RESULT_OK) {
+            finishAffinity()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         settingsManager = SettingsManager(this)
+        if (!settingsManager.isAgreementAccepted()) {
+            val intent = LegalAgreementActivity.createIntent(this, reviewOnly = false)
+            agreementLauncher.launch(intent)
+        }
+
         isRedFilterActive = settingsManager.isRedFilterActive
 
         updateBattery()

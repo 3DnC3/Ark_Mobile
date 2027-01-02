@@ -37,7 +37,6 @@ class DisplaySettingsActivity : ArkActivity() {
             R.id.switch_red_filter,
             R.id.switch_outdoor,
             R.id.switch_high_contrast,
-            R.id.switch_reduce_effects,
             R.id.switch_large_headings,
             R.id.switch_bold,
             R.id.switch_text_contrast,
@@ -64,11 +63,7 @@ class DisplaySettingsActivity : ArkActivity() {
             settings.highContrast = checked
             refreshAppearance()
         }
-        findViewById<SwitchMaterial>(R.id.switch_reduce_effects).setOnCheckedChangeListener { _, checked ->
-            if (binding) return@setOnCheckedChangeListener
-            settings.reduceVisualEffects = checked
-            recreate()
-        }
+
         findViewById<SwitchMaterial>(R.id.switch_large_headings).setOnCheckedChangeListener { _, checked ->
             if (binding) return@setOnCheckedChangeListener
             settings.largerHeadings = checked
@@ -170,7 +165,6 @@ class DisplaySettingsActivity : ArkActivity() {
         findViewById<SwitchMaterial>(R.id.switch_auto_brightness).isChecked = settings.automaticBrightness
         findViewById<SwitchMaterial>(R.id.switch_outdoor).isChecked = settings.outdoorVisibility
         findViewById<SwitchMaterial>(R.id.switch_high_contrast).isChecked = settings.highContrast
-        findViewById<SwitchMaterial>(R.id.switch_reduce_effects).isChecked = settings.reduceVisualEffects
         findViewById<SwitchMaterial>(R.id.switch_large_headings).isChecked = settings.largerHeadings
         findViewById<SwitchMaterial>(R.id.switch_bold).isChecked = settings.boldText
         findViewById<SwitchMaterial>(R.id.switch_text_contrast).isChecked = settings.increasedTextContrast

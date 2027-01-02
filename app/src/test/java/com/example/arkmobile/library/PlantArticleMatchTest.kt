@@ -85,6 +85,15 @@ class PlantArticleMatchTest {
         assertNull(PlantArticleMatch.bestHit(listOf(ZimHit("other", "TARAXACUM OFFICINARUM", "")), "Taraxacum officinale"))
         assertTrue(PlantArticleMatch.titleLookupPrefixes("Taraxacum officinale").contains("taraxacum officinale"))
         assertTrue(PlantArticleMatch.titleLookupPrefixes("Taraxacum").isEmpty())
+        assertTrue(PlantArticleMatch.isFamilyName("Pontederiaceae"))
+        assertTrue(PlantArticleMatch.isFamilyName("Apiaceae"))
+        assertTrue(PlantArticleMatch.isFamilyName("Poaceae"))
+        assertTrue(!PlantArticleMatch.isFamilyName("Pontederia"))
+        assertTrue(!PlantArticleMatch.isFamilyName("Pontederia crassipes"))
+        assertTrue(PlantArticleMatch.titleLookupPrefixes("Pontederiaceae").isEmpty())
+        assertTrue(PlantArticleMatch.familyLookupPrefixes("Pontederiaceae").contains("Pontederiaceae"))
+        assertTrue(PlantArticleMatch.familyLookupPrefixes("pontederiaceae").contains("Pontederiaceae"))
+        assertTrue(PlantArticleMatch.familyLookupPrefixes("Pontederia").isEmpty())
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.example.arkmobile.identify
 
 import android.content.Context
+import com.example.arkmobile.SourceLink
 import com.example.arkmobile.SourceLinkKind
 import com.example.arkmobile.library.PlantArticleMatch
 import com.example.arkmobile.library.ZimReference
@@ -22,6 +23,33 @@ data class PlantArchiveLookup(
     val installed: Boolean,
     val articles: List<CandidateKnowledge>,
 )
+
+/** One plant-database page the user can open to check an unconfirmed name. */
+data class PlantArchiveMatch(
+    val name: String,
+    val title: String,
+    val traits: List<String>,
+    val link: SourceLink?,
+)
+
+/**
+ * Plant-database pages for the names on an Identify answer.
+ * [family] is the family of the closest guess. [familyLink] opens the
+ * family page when the archive has one, otherwise the species page that
+ * named the family.
+ */
+data class PlantVerification(
+    val matches: List<PlantArchiveMatch>,
+    val family: String?,
+    val familyLink: SourceLink?,
+    val familyFromSpeciesArticle: Boolean,
+) {
+    val links: List<SourceLink>
+        get() = matches.mapNotNull { it.link } + listOfNotNull(familyLink)
+
+    fun matchFor(name: String): PlantArchiveMatch? =
+        matches.firstOrNull { PlantArticleMatch.sameName(it.name, name) }
+}
 
 /**
  * Reads species articles from the installed plant ZIM and chooses which
@@ -60,19 +88,110 @@ object PlantZimKnowledge {
                 CandidateKnowledge(
                     candidate = article.candidate,
                     aliases = article.aliases,
-                    hit = RagHit(
-                        source = passage.source,
-                        locator = article.candidate,
-                        text = passage.text,
-                        score = 1.0,
-                        linkKind = SourceLinkKind.ZIM_ARTICLE,
-                        linkTarget = "${article.relativePath}|${passage.articlePath}",
-                        imagePath = passage.imageFiles.firstOrNull()?.absolutePath,
-                    ),
+                    hit = knowledgeHit(article.candidate, passage.source, passage.text, "${article.relativePath}|${passage.articlePath}", passage.imageFiles.firstOrNull()?.absolutePath),
                 )
             },
         )
     }
+
+    /** Family page for [familyName], or null when the archive has no such article. */
+    fun familyArticle(
+        context: Context,
+        libraryDir: File,
+        familyName: String,
+    ): CandidateKnowledge? {
+        if (!PlantArticleMatch.isFamilyName(familyName) || !PlantDatabase.isInstalled(context)) return null
+        val archive = PlantDatabase.destination(context) ?: return null
+        val found = ZimReference.familyArticle(context, libraryDir, archive, familyName) ?: return null
+        val passage = found.passage
+        return CandidateKnowledge(
+            candidate = familyName,
+            aliases = found.aliases,
+            hit = knowledgeHit(
+                familyName,
+                passage.source,
+                passage.text,
+                "${found.relativePath}|${passage.articlePath}",
+                passage.imageFiles.firstOrNull()?.absolutePath,
+            ),
+        )
+    }
+
+    /**
+     * Links and titles for the names Identify is about to show.
+     * A name with no article is omitted. The family link prefers a family
+     * page and falls back to the closest species page that stated the family.
+     */
+    fun verification(
+        articles: List<CandidateKnowledge>,
+        orderedNames: List<String>,
+        familyName: String?,
+        familyArticle: CandidateKnowledge? = null,
+    ): PlantVerification? {
+        val matches = orderedNames.mapNotNull { name ->
+            val article = articles.firstOrNull { PlantArticleMatch.sameName(it.candidate, name) }
+                ?: return@mapNotNull null
+            val title = article.hit.source.substringAfter("·", article.hit.source).trim()
+            PlantArchiveMatch(
+                name = name,
+                title = title,
+                traits = emptyList(),
+                link = linkOrNull(name, article.hit),
+            )
+        }.distinctBy { it.link?.target ?: it.name.lowercase() }
+        val withTraits = if (matches.isEmpty()) {
+            matches
+        } else {
+            val leadName = matches.first().name
+            val lead = articles.first { PlantArticleMatch.sameName(it.candidate, leadName) }
+            val traits = BotanicalExtractor.extract(
+                leadName,
+                listOf(ScoredHit(lead.hit, 1.0)),
+            ).characteristics.take(2)
+            listOf(matches.first().copy(traits = traits)) + matches.drop(1)
+        }
+        val family = familyName?.trim()?.takeIf { PlantArticleMatch.isFamilyName(it) }
+        val speciesLink = withTraits.firstOrNull()?.link
+        val familyPage = family?.let { name -> familyArticle?.let { linkOrNull(name, it.hit) } }
+        val familyFromSpecies = family != null && familyPage == null && speciesLink != null
+        val familyLink = if (familyPage != null) {
+            familyPage
+        } else if (family != null && speciesLink != null) {
+            speciesLink.copy(label = family)
+        } else {
+            null
+        }
+        if (withTraits.isEmpty() && family == null) return null
+        return PlantVerification(
+            matches = withTraits,
+            family = family,
+            familyLink = familyLink,
+            familyFromSpeciesArticle = familyFromSpecies,
+        )
+    }
+
+    private fun linkOrNull(label: String, hit: RagHit): SourceLink? {
+        val kind = hit.linkKind ?: return null
+        val target = hit.linkTarget ?: return null
+        if (target.isBlank()) return null
+        return SourceLink(label, kind, target)
+    }
+
+    private fun knowledgeHit(
+        locator: String,
+        source: String,
+        text: String,
+        target: String,
+        imagePath: String?,
+    ) = RagHit(
+        source = source,
+        locator = locator,
+        text = text,
+        score = 1.0,
+        linkKind = SourceLinkKind.ZIM_ARTICLE,
+        linkTarget = target,
+        imagePath = imagePath,
+    )
 
     /**
      * Articles whose scientific name is the query, or whose title contains

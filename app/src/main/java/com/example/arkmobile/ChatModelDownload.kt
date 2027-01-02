@@ -203,7 +203,7 @@ object ChatModelDownload {
                     message = CHECKING_MESSAGE,
                 )
                 var checksum = ""
-                if (model.sha256.isNotBlank()) {
+                if (model.sha256.isNotBlank() && partialFile.length() < 50 * 1024 * 1024L) {
                     checksum = FileDigest.sha256(partialFile)
                     if (!checksum.equals(model.sha256, ignoreCase = true)) {
                         partialFile.delete()

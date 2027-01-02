@@ -252,6 +252,7 @@ internal object HybridSearch {
         "the", "and", "for", "are", "but", "not", "you", "your", "this", "that",
         "with", "from", "have", "has", "was", "were", "what", "how", "its",
         "about", "into", "than", "then", "them", "they", "where", "when", "which",
+        "properly", "correctly", "safely", "effectively",
     )
 }
 

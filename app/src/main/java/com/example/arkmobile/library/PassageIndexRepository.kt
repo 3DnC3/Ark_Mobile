@@ -316,7 +316,6 @@ internal class PassageIndexRepository(
             null
         }
         val vectors = LinkedHashMap<Long, StoredVector>()
-        val passages = LinkedHashMap<Long, LibraryPassage>()
         val bucketSql = if (buckets == null) {
             ""
         } else {
@@ -327,47 +326,66 @@ internal class PassageIndexRepository(
         bound.addAll(args)
         buckets?.forEach { bound.add(it.toString()) }
         bound.add(PassageEmbeddingPlan.EXACT_SCAN_LIMIT.toString())
+        // Read only vector metadata first; full passage bodies are fetched
+        // for the ranked winners instead of every scanned row.
         db.rawQuery(
             """
-            SELECT p.${DocumentIndexDatabase.COL_PASSAGE_ID},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_PATH},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_FILE_NAME},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_PAGE},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_SECTION},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_BODY},
-                   p.${DocumentIndexDatabase.COL_PASSAGE_ORDINAL},
+            SELECT e.${DocumentIndexDatabase.COL_EMBEDDING_PASSAGE_ID},
                    e.${DocumentIndexDatabase.COL_EMBEDDING_MODEL},
                    e.${DocumentIndexDatabase.COL_EMBEDDING_MODEL_VERSION},
                    e.${DocumentIndexDatabase.COL_EMBEDDING_VECTOR},
                    e.${DocumentIndexDatabase.COL_EMBEDDING_BUCKET}
             FROM ${DocumentIndexDatabase.TABLE_PASSAGE_EMBEDDINGS} e
-            JOIN ${DocumentIndexDatabase.TABLE_PASSAGES} p
-              ON p.${DocumentIndexDatabase.COL_PASSAGE_ID} = e.${DocumentIndexDatabase.COL_EMBEDDING_PASSAGE_ID}
             WHERE e.$model = ? AND e.$version = ? AND e.$dimension = ?$bucketSql
             LIMIT ?
             """.trimIndent(),
             bound.toTypedArray(),
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                val blob = cursor.getBlob(9) ?: continue
+                val passageId = cursor.getLong(0)
+                if (passageId in vectors) continue
+                val blob = cursor.getBlob(3) ?: continue
                 val values = PassageEmbeddingPlan.unpack(blob) ?: continue
-                val passage = readLibraryPassage(cursor)
-                vectors.putIfAbsent(
-                    passage.passageId,
-                    StoredVector(
-                        passageId = passage.passageId,
-                        relativePath = passage.relativePath,
-                        modelName = cursor.getString(7),
-                        modelVersion = cursor.getString(8),
-                        values = values,
-                        bucket = cursor.getInt(10),
-                    ),
+                vectors[passageId] = StoredVector(
+                    passageId = passageId,
+                    relativePath = "",
+                    modelName = cursor.getString(1),
+                    modelVersion = cursor.getString(2),
+                    values = values,
+                    bucket = cursor.getInt(4),
                 )
-                passages.putIfAbsent(passage.passageId, passage)
             }
         }
-        return PassageEmbeddingPlan.rank(query, vectors.values.toList(), limit)
-            .mapNotNull { passages[it.passageId] }
+        if (vectors.isEmpty()) return emptyList()
+        val top = PassageEmbeddingPlan.rank(query, vectors.values.toList(), limit)
+        if (top.isEmpty()) return emptyList()
+        val passages = passagesById(db, top.map { it.passageId })
+        return top.mapNotNull { passages[it.passageId] }
+    }
+
+    private fun passagesById(db: SearchDb, ids: List<Long>): Map<Long, LibraryPassage> {
+        if (ids.isEmpty()) return emptyMap()
+        val found = HashMap<Long, LibraryPassage>(ids.size)
+        db.rawQuery(
+            """
+            SELECT ${DocumentIndexDatabase.COL_PASSAGE_ID},
+                   ${DocumentIndexDatabase.COL_PASSAGE_PATH},
+                   ${DocumentIndexDatabase.COL_PASSAGE_FILE_NAME},
+                   ${DocumentIndexDatabase.COL_PASSAGE_PAGE},
+                   ${DocumentIndexDatabase.COL_PASSAGE_SECTION},
+                   ${DocumentIndexDatabase.COL_PASSAGE_BODY},
+                   ${DocumentIndexDatabase.COL_PASSAGE_ORDINAL}
+            FROM ${DocumentIndexDatabase.TABLE_PASSAGES}
+            WHERE ${DocumentIndexDatabase.COL_PASSAGE_ID} IN (${ids.joinToString(",") { "?" }})
+            """.trimIndent(),
+            ids.map { it.toString() }.toTypedArray(),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val passage = readLibraryPassage(cursor)
+                found[passage.passageId] = passage
+            }
+        }
+        return found
     }
 
     /** Passages on the same path whose ordinal is within [span] of [ordinal]. */
@@ -435,6 +453,31 @@ internal class PassageIndexRepository(
             ids.putIfAbsent(raw, id)
         }
         return ids
+    }
+
+    /**
+     * Library-relative paths of ZIM archives whose articles have been fully
+     * indexed. Those archives do not need the slow libzim fallback search.
+     */
+    fun completedArchivePaths(): Set<String> {
+        val paths = HashSet<String>()
+        runCatching {
+            dbHelper.readableDatabase.rawQuery(
+                """
+                SELECT ${DocumentIndexDatabase.COL_ZIM_PATH}
+                FROM ${DocumentIndexDatabase.TABLE_ZIM_CHECKPOINTS}
+                WHERE ${DocumentIndexDatabase.COL_ZIM_PHASE} = ?
+                  AND ${DocumentIndexDatabase.COL_ZIM_PASSAGES} > 0
+                """.trimIndent(),
+                arrayOf(ZimArticlePlan.Phase.COMPLETE.name),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(0)?.replace('\\', '/') ?: continue
+                    paths += path
+                }
+            }
+        }
+        return paths
     }
 
     /** Archive id to the library path stored on the ZIM checkpoint. */
@@ -668,6 +711,10 @@ internal class PassageIndexRepository(
     private fun queryCandidates(db: SearchDb, match: String, limit: Int): List<LibraryPassage> {
         val fetch = if (limit > Int.MAX_VALUE / 4) limit else limit * 4
         val rows = LinkedHashMap<Long, LibraryPassage>()
+        // Rank inside the FTS index first and join only the winning passage
+        // rows. Joining the large passages table before ordering forced SQLite
+        // to read and sort every match for broad OR queries, which took tens of
+        // seconds on a multi-gigabyte index.
         db.rawQuery(
             """
             SELECT p.${DocumentIndexDatabase.COL_PASSAGE_ID},
@@ -677,12 +724,17 @@ internal class PassageIndexRepository(
                    p.${DocumentIndexDatabase.COL_PASSAGE_SECTION},
                    p.${DocumentIndexDatabase.COL_PASSAGE_BODY},
                    p.${DocumentIndexDatabase.COL_PASSAGE_ORDINAL}
-            FROM ${DocumentIndexDatabase.TABLE_PASSAGES_FTS}
+            FROM (
+                SELECT rowid AS ranked_id,
+                       bm25(${DocumentIndexDatabase.TABLE_PASSAGES_FTS}) AS ranked_score
+                FROM ${DocumentIndexDatabase.TABLE_PASSAGES_FTS}
+                WHERE ${DocumentIndexDatabase.TABLE_PASSAGES_FTS} MATCH ?
+                ORDER BY ranked_score
+                LIMIT ?
+            ) ranked
             JOIN ${DocumentIndexDatabase.TABLE_PASSAGES} p
-              ON p.${DocumentIndexDatabase.COL_PASSAGE_ID} = ${DocumentIndexDatabase.TABLE_PASSAGES_FTS}.rowid
-            WHERE ${DocumentIndexDatabase.TABLE_PASSAGES_FTS} MATCH ?
-            ORDER BY bm25(${DocumentIndexDatabase.TABLE_PASSAGES_FTS})
-            LIMIT ?
+              ON p.${DocumentIndexDatabase.COL_PASSAGE_ID} = ranked.ranked_id
+            ORDER BY ranked.ranked_score
             """.trimIndent(),
             arrayOf(match, fetch.coerceAtLeast(limit).toString()),
         ).use { cursor ->

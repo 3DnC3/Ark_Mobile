@@ -360,106 +360,124 @@
         android:id="@+id/layout_input_bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:padding="12dp">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_chat_camera"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="@color/card_bg"
-            android:contentDescription="@string/vision_camera"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:padding="0dp"
-            android:visibility="gone"
-            app:cornerRadius="12dp"
-            app:icon="@drawable/ic_chat_camera"
-            app:iconGravity="textStart"
-            app:iconPadding="0dp"
-            app:iconSize="22dp"
-            app:iconTint="@color/amber_accent"
-            app:strokeColor="@color/amber_accent"
-            app:strokeWidth="1.5dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_chat_image"
-            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:layout_marginEnd="8dp"
-            android:backgroundTint="@color/card_bg"
-            android:contentDescription="@string/vision_image"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:padding="0dp"
-            android:visibility="gone"
-            app:cornerRadius="12dp"
-            app:icon="@drawable/ic_chat_image"
-            app:iconGravity="textStart"
-            app:iconPadding="0dp"
-            app:iconSize="22dp"
-            app:iconTint="@color/amber_accent"
-            app:strokeColor="@color/amber_accent"
-            app:strokeWidth="1.5dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_identify_camera"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
-            android:backgroundTint="@color/card_bg"
-            android:text="@string/identify_camera_button"
-            android:textColor="@color/amber_accent"
-            android:visibility="gone"
-            app:cornerRadius="12dp"
-            app:strokeColor="@color/amber_accent"
-            app:strokeWidth="1.5dp" />
-
+        <!-- Row 1: Text box, Send button, Identify camera -->
         <LinearLayout
-            android:id="@+id/layout_prompt_box"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:background="@color/card_bg"
-            android:orientation="horizontal"
-            android:padding="12dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <EditText
-                android:id="@+id/et_prompt_input"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_identify_camera"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:backgroundTint="@color/card_bg"
+                android:text="@string/identify_camera_button"
+                android:textColor="@color/amber_accent"
+                android:visibility="gone"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1.5dp" />
+
+            <LinearLayout
+                android:id="@+id/layout_prompt_box"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:background="@null"
-                android:importantForAutofill="no"
-                android:hint="@string/prompt_hint"
-                android:inputType="textMultiLine"
-                android:maxLines="4"
-                android:padding="0dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                android:textSize="14sp" />
+                android:background="@color/card_bg"
+                android:orientation="horizontal"
+                android:padding="12dp">
+
+                <EditText
+                    android:id="@+id/et_prompt_input"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:importantForAutofill="no"
+                    android:hint="@string/prompt_hint"
+                    android:inputType="textMultiLine"
+                    android:maxLines="4"
+                    android:padding="0dp"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="14sp" />
+
+            </LinearLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_send_prompt"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="@color/card_bg"
+                android:text="@string/btn_send"
+                android:textColor="@color/amber_accent"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1.5dp" />
 
         </LinearLayout>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_send_prompt"
-            android:layout_width="wrap_content"
+        <!-- Row 2: Vision model camera and file buttons evenly spaced across the screen -->
+        <LinearLayout
+            android:id="@+id/layout_vision_buttons"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:backgroundTint="@color/card_bg"
-            android:text="@string/btn_send"
-            android:textColor="@color/amber_accent"
-            app:cornerRadius="12dp"
-            app:strokeColor="@color/amber_accent"
-            app:strokeWidth="1.5dp" />
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_chat_camera"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:backgroundTint="@color/card_bg"
+                android:contentDescription="@string/vision_camera"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_chat_camera"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="22dp"
+                app:iconTint="@color/amber_accent"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1.5dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_chat_image"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:backgroundTint="@color/card_bg"
+                android:contentDescription="@string/vision_image"
+                android:gravity="center"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:padding="0dp"
+                app:cornerRadius="12dp"
+                app:icon="@drawable/ic_chat_image"
+                app:iconGravity="textStart"
+                app:iconPadding="0dp"
+                app:iconSize="22dp"
+                app:iconTint="@color/amber_accent"
+                app:strokeColor="@color/amber_accent"
+                app:strokeWidth="1.5dp" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

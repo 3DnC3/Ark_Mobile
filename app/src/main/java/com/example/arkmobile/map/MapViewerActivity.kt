@@ -398,9 +398,9 @@ class MapViewerActivity : ArkActivity() {
         ready.addOnCameraMoveStartedListener { reason ->
             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                 userMovedMap = true
+                RouteSession.following = false
             }
             hidePinPopup()
-            closeMapTools()
         }
         ready.addOnCameraMoveListener { positionHeadingArrow() }
         ready.addOnMapClickListener { latLng ->
@@ -457,13 +457,7 @@ class MapViewerActivity : ArkActivity() {
     private fun centerCamera(latitude: Double, longitude: Double, zoom: Double?, animate: Boolean = true) {
         val map = maplibreMap ?: return
         val current = map.cameraPosition
-        val targetZoom = zoom ?: current.zoom
-        val pending = pendingCenter
-        if (pending != null &&
-            kotlin.math.abs(pending.latitude - latitude) < 1e-6 &&
-            kotlin.math.abs(pending.longitude - longitude) < 1e-6 &&
-            kotlin.math.abs(pending.zoom - targetZoom) < 1e-3
-        ) return
+        val targetZoom = zoom ?: current.zoom.takeIf { it > 0.0 } ?: 14.0
         val currentTarget = current.target
         if (currentTarget != null &&
             kotlin.math.abs(currentTarget.latitude - latitude) < 1e-6 &&
@@ -475,9 +469,8 @@ class MapViewerActivity : ArkActivity() {
             .zoom(targetZoom)
             .build()
         val update = CameraUpdateFactory.newCameraPosition(target)
-        if (animate && pending == null) {
-            // MapLibre 13.8 corrupts the camera when a fly-to starts while another is running.
-            map.animateCamera(update, 500)
+        if (animate) {
+            map.easeCamera(update, 300)
             pendingCenter = PendingCenter(latitude, longitude, targetZoom)
         } else {
             pendingCenter = null
@@ -523,7 +516,6 @@ class MapViewerActivity : ArkActivity() {
         } else {
             getString(R.string.map_regions_open, files.size)
         }
-        findViewById<TextView>(R.id.tv_map_subtitle).text = getString(R.string.map_credit)
         val camera = map.cameraPosition
         map.setStyle(Style.Builder().fromJson(ProtomapsStyle.forFiles(files))) {
             setupEmergencyMarkerImages(it)
@@ -1328,15 +1320,14 @@ class MapViewerActivity : ArkActivity() {
         if (progress == null || !RouteSession.following || userMovedMap) return
         val fix = RouteSession.lastFix ?: return
         val map = maplibreMap ?: return
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder()
-                    .target(LatLng(fix.lat, fix.lon))
-                    .zoom(16.0)
-                    .bearing(progress.upcomingBearing)
-                    .build(),
-            ),
-        )
+        val current = map.cameraPosition
+        val target = CameraPosition.Builder(current)
+            .target(LatLng(fix.lat, fix.lon))
+            .zoom(16.0)
+            .bearing(progress.upcomingBearing)
+            .build()
+        val update = CameraUpdateFactory.newCameraPosition(target)
+        map.easeCamera(update, 300)
     }
 
     private fun reloadRouteLine() {
@@ -1792,7 +1783,7 @@ class MapViewerActivity : ArkActivity() {
 
     private fun onLocate() {
         userMovedMap = false
-        if (RouteSession.active) RouteSession.following = true
+        RouteSession.following = true
         if (!gpsProviderOn()) {
             centerOnSavedOrMiddle(getString(R.string.map_start_middle))
             return

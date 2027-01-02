@@ -324,6 +324,14 @@ class LocalAiManager(context: Context) {
         }
     }.buffer(Channel.UNLIMITED)
 
+    /** Closes the active conversation session to reset multi-turn chat memory. */
+    fun clearConversation() {
+        if (disposed.get()) return
+        worker().execute {
+            closeConversationOnce()
+        }
+    }
+
     /** Closes a stuck vision engine and reloads the selected chat model. */
     fun unloadVisionIfIdle() {
         if (disposed.get()) return
@@ -663,17 +671,19 @@ class LocalAiManager(context: Context) {
                 producer.close()
                 return@execute
             }
-            // Every question starts from a fresh conversation: a reused one
-            // keeps the previous turns in its KV cache, which can steer a new
-            // question toward the previous question's sources.
-            if (!recreateConversation() || disposed.get()) {
-                if (!disposed.get()) {
-                    emitEvent(AiResponseEvent.Failed(errorMessage ?: "The local model could not start."))
+            // Reuse active conversation to maintain multi-turn chat history context
+            // until cleared or restarted.
+            var liveConversation = conversation
+            if (liveConversation == null || !liveConversation.isAlive) {
+                if (!recreateConversation() || disposed.get()) {
+                    if (!disposed.get()) {
+                        emitEvent(AiResponseEvent.Failed(errorMessage ?: "The local model could not start."))
+                    }
+                    producer.close()
+                    return@execute
                 }
-                producer.close()
-                return@execute
+                liveConversation = conversation
             }
-            val liveConversation = conversation
             if (liveConversation == null || !liveConversation.isAlive) {
                 if (!disposed.get()) {
                     emitEvent(AiResponseEvent.Failed(errorMessage ?: "The local model could not start."))

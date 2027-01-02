@@ -228,6 +228,36 @@ object ZimReference {
         }
     }
 
+    /**
+     * One family article, such as Pontederiaceae, from this archive alone.
+     * A species page that only mentions the family is not selected.
+     */
+    fun familyArticle(
+        context: Context,
+        libraryDir: File,
+        archiveFile: File,
+        familyName: String,
+    ): CandidateArticle? {
+        val family = familyName.trim()
+        if (!PlantArticleMatch.isFamilyName(family) || !archiveFile.isFile) return null
+        try {
+            ZimArchive.ensureLoaded(context.applicationContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        } catch (_: LinkageError) {
+            return null
+        }
+        return synchronized(archiveLock) {
+            val archive = openCached(context, archiveFile) ?: return@synchronized null
+            val relative = runCatching { LibraryFileAccess.relativePath(libraryDir, archiveFile) }
+                .getOrDefault(archiveFile.name)
+            val hit = findFamilyHit(archive, family) ?: return@synchronized null
+            articleFromHit(context, archive, archiveFile, relative, family, hit)
+        }
+    }
+
     /** Caller must hold [archiveLock]. */
     private fun readCandidate(
         context: Context,
@@ -237,6 +267,18 @@ object ZimReference {
         scientificName: String,
     ): CandidateArticle? {
         val hit = findCandidateHit(archive, scientificName) ?: return null
+        return articleFromHit(context, archive, archiveFile, relativePath, scientificName, hit)
+    }
+
+    /** Caller must hold [archiveLock]. */
+    private fun articleFromHit(
+        context: Context,
+        archive: ZimArchive,
+        archiveFile: File,
+        relativePath: String,
+        scientificName: String,
+        hit: ZimHit,
+    ): CandidateArticle? {
         val item = runCatching { archive.get(hit.path) }.getOrNull() ?: return null
         val bytes = articleBytes(archive, item) ?: return null
         val title = when {
@@ -292,6 +334,13 @@ object ZimReference {
         return resolveTitledHit(archive, searchHits(archive, epithet), scientificName)
     }
 
+    /** Caller must hold [archiveLock]. */
+    private fun findFamilyHit(archive: ZimArchive, family: String): ZimHit? {
+        val titled = resolveTitledHit(archive, titleHits(archive, PlantArticleMatch.familyLookupPrefixes(family)), family)
+        if (titled != null) return titled
+        return resolveTitledHit(archive, searchHits(archive, family), family)
+    }
+
     /**
      * Prefers a search hit whose own title matches. When libzim leaves the
      * title blank, the article item title is checked for a few of those hits.
@@ -314,10 +363,13 @@ object ZimReference {
         return PlantArticleMatch.bestHit(enriched, scientificName)
     }
 
-    private fun titleHits(archive: ZimArchive, scientificName: String): List<ZimHit> {
+    private fun titleHits(archive: ZimArchive, scientificName: String): List<ZimHit> =
+        titleHits(archive, PlantArticleMatch.titleLookupPrefixes(scientificName))
+
+    private fun titleHits(archive: ZimArchive, prefixes: List<String>): List<ZimHit> {
         val seen = HashSet<String>()
         val hits = ArrayList<ZimHit>()
-        for (prefix in PlantArticleMatch.titleLookupPrefixes(scientificName)) {
+        for (prefix in prefixes) {
             val found = try {
                 archive.findByTitle(prefix, TITLE_LOOKUP_LIMIT)
             } catch (e: CancellationException) {

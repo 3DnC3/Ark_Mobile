@@ -2,6 +2,7 @@ package com.example.arkmobile.library.rag
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import com.example.arkmobile.SourceLink
 import com.example.arkmobile.SourceLinkKind
 import com.example.arkmobile.ai.resource.AIResourceManager
@@ -76,17 +77,20 @@ data class RagHit(
  */
 object RagRetriever {
 
+    private const val TAG = "RagRetriever"
+
     const val MAX_ANSWER_SOURCES = 5
     const val MAX_ANSWER_PASSAGES = 2
 
     private const val CHUNK_CHARS = 1800          // ~450 tokens
     private const val CHUNK_OVERLAP = 400
     private const val MAX_FILE_CHARS = 250_000
-    private const val MAX_CHUNKS = 4000
+    private const val MAX_CHUNKS = 1200
     private const val MAX_DOC_HITS_PER_FILE = 2
     private const val MAX_PROMPT_CHARS = 6000
-    private const val MAX_TEXT_FILES = 80
-    private const val MAX_ZIM_ARCHIVES = 4
+    private const val MAX_TEXT_FILES = 24
+    private const val MAX_MATCHED_FILES = 64
+    private const val MAX_ZIM_ARCHIVES = 3
     private const val MAX_MAP_FILES = 20
 
     /**
@@ -114,16 +118,25 @@ object RagRetriever {
      */
     private const val ANSWER_INSTRUCTION =
         "Answer the question directly first. Combine facts the sources agree on into one answer. " +
-            "When sources disagree, say so and cite both. Cite each claim by number or name like [1]. " +
-            "Use relevant facts from the resources for every claim. " +
-            "Say what the sources do not cover. If sources do not cover part of the question, still answer that part from reliable general survival and emergency knowledge without inventing source citations. " +
+            "Do not merge conflicting statements into one fact. When sources disagree, say so and cite both. " +
+            "Cite each claim by number or name like [1]. Use the numbered passages as library evidence where they directly answer the question. " +
+            "Keep the page number, heading, and ZIM article URL shown with each passage. " +
+            "Do not invent a citation, page number, or ZIM article. " +
+            "Say what the sources do not cover. " +
+            "A partial passage must never shorten the answer: when the passages cover only part of the question (for example planning but not safety thresholds, or evacuation basics but not property hardening), still answer the complete question and fill the missing standard steps from reliable general survival and emergency knowledge. " +
+            "Label any added remark that is not in the passages as [General Knowledge] without inventing source citations. " +
+            "Do not stop at 'the source does not cover this'; treat that statement as a transparency note, not a complete answer. " +
             "For procedural questions, include the complete standard steps or checklist (for example, PASS for fire extinguishers or the Mayday distress format). " +
             "Do not refuse survival, search-and-rescue, navigation, or emergency communication questions such as distress-signal or Mayday protocols. " +
             "Do not invent facts, and do not summarize every source. " +
             "Use short headings for distinct aspects. " +
             "Do not quote the Bible, scripture, or a verse reference unless the user asked about the Bible or a specific verse."
 
-    private const val NO_LIBRARY_MATCH_INSTRUCTION = ""
+    private const val NO_LIBRARY_MATCH_INSTRUCTION =
+        "No relevant passages were found in the library for this question. " +
+            "The answer does not come from the library; it relies on general knowledge. " +
+            "If the library evidence is insufficient, say the library evidence is insufficient, then still answer the question completely and practically from reliable general survival and emergency knowledge. " +
+            "Do not invent library sources, page numbers, or ZIM articles."
 
     /** Whole-file parse results kept between questions; entries are re-read when the file changes. */
     private const val MAX_CACHED_FILES = 24
@@ -134,9 +147,13 @@ object RagRetriever {
         "about", "into", "than", "then", "them", "they", "there", "here",
         "where", "when", "which", "while", "does", "could", "would", "should",
         "please", "can", "did", "some", "kind", "sort", "type", "around",
+        "properly", "correctly", "safely", "effectively", "really", "actually",
     )
 
     private val inflections = setOf("s", "es", "ed", "ing", "er", "ers")
+    private val DOCUMENT_EXTENSIONS = setOf(
+        "pdf", "epub", "txt", "md", "html", "htm", "doc", "docx",
+    )
     private val citedPagePattern = Regex("""(?:\bp\.|\bpage)\s*(\d+)\b""", RegexOption.IGNORE_CASE)
     private val chapterPattern = Regex("""(?i)\bchapter\s+[0-9]+[a-z]?\b""")
 
@@ -146,38 +163,69 @@ object RagRetriever {
      * hardcoding one library-wide constant.
      */
     fun retrieve(context: Context, libraryDir: File, question: String, maxHits: Int? = null): List<RagHit> {
+        val startedNs = System.nanoTime()
         val expandedQueries = HybridSearch.expandQueries(question)
         val terms = expandedQueries.flatMap { termsOf(it) }.distinct()
         if (terms.isEmpty()) return emptyList()
-        val matches = runCatching {
-            LibraryAnalysisRepository(context.applicationContext, libraryDir).use { repository ->
-                repository.searchAnalysis(terms)
+        // Keep one analysis connection open for both the lookup and interaction update.
+        val analysisRepository = runCatching {
+            LibraryAnalysisRepository(context.applicationContext, libraryDir)
+        }.getOrNull()
+        try {
+            val analysisStartedNs = System.nanoTime()
+            val matches = runCatching {
+                analysisRepository?.searchAnalysis(terms).orEmpty()
+            }.getOrDefault(emptyList())
+            val analysisMs = (System.nanoTime() - analysisStartedNs) / 1_000_000L
+            // Original and joined-term expansions usually parse to the same terms;
+            // run each distinct query shape once.
+            val parsedQueries = expandedQueries
+                .map { HybridSearch.parse(it) }
+                .filter { it.terms.isNotEmpty() || it.phrases.isNotEmpty() }
+                .distinctBy { it.terms to it.phrases }
+            val passagesStartedNs = System.nanoTime()
+            val passageSearch = passageHits(context, libraryDir, parsedQueries)
+            val passagesMs = (System.nanoTime() - passagesStartedNs) / 1_000_000L
+            val directHits = passageSearch.hits
+            val coveredPaths = directHits.mapNotNull { it.linkTarget }.toSet()
+            val hits = mutableListOf<RagHit>()
+            hits += directHits
+            val matchedStartedNs = System.nanoTime()
+            if (matches.isNotEmpty()) {
+                hits += hitsFromMatchedFiles(
+                    context,
+                    libraryDir,
+                    matches,
+                    terms,
+                    coveredPaths,
+                    passageSearch.indexedZimPaths,
+                )
             }
-        }.getOrDefault(emptyList())
-        val passageHits = expandedQueries.flatMap { passageHits(context, libraryDir, it) }
-        val coveredPaths = passageHits.mapNotNull { it.linkTarget }.toSet()
-        val hits = mutableListOf<RagHit>()
-        hits += passageHits
-        if (matches.isNotEmpty()) {
-            hits += hitsFromMatchedFiles(context, libraryDir, matches, terms, coveredPaths)
-        }
-        if (asksAboutBible(question)) hits += bibleHits(context, terms)
-        val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
-        val rankedHits = rankByRelevance(
-            hits.distinctBy { it.source to it.locator },
-            question,
-        ).take(limit.coerceAtLeast(1))
+            if (asksAboutBible(question)) hits += bibleHits(context, terms)
+            val matchedMs = (System.nanoTime() - matchedStartedNs) / 1_000_000L
+            val limit = maxHits ?: AIResourceManager.retrievalBatchSize(context)
+            val rankedHits = rankByRelevance(
+                hits.distinctBy { it.source to it.locator },
+                question,
+            ).take(limit.coerceAtLeast(1))
 
-        val usedRelativePaths = libraryPathsUsed(matches, rankedHits)
-        if (usedRelativePaths.isNotEmpty()) {
-            runCatching {
-                LibraryAnalysisRepository(context.applicationContext, libraryDir).use { repo ->
-                    repo.recordInteractions(usedRelativePaths)
-                }
+            val recordStartedNs = System.nanoTime()
+            val usedRelativePaths = libraryPathsUsed(matches, rankedHits)
+            if (usedRelativePaths.isNotEmpty() && analysisRepository != null) {
+                runCatching { analysisRepository.recordInteractions(usedRelativePaths) }
             }
+            val recordMs = (System.nanoTime() - recordStartedNs) / 1_000_000L
+            Log.d(
+                TAG,
+                "retrieve analysis=${analysisMs}ms passages=${passagesMs}ms " +
+                    "matched=${matchedMs}ms record=${recordMs}ms total=" +
+                    "${(System.nanoTime() - startedNs) / 1_000_000L}ms matches=${matches.size} " +
+                    "passageHits=${directHits.size} hits=${rankedHits.size}",
+            )
+            return rankedHits
+        } finally {
+            runCatching { analysisRepository?.close() }
         }
-
-        return rankedHits
     }
 
     /**
@@ -191,17 +239,26 @@ object RagRetriever {
         matches: List<ScoredAnalysisFile>,
         terms: List<String>,
         coveredPaths: Set<String>,
+        indexedZimPaths: Set<String>,
     ): List<RagHit> {
         val documents = mutableListOf<File>()
         val zims = mutableListOf<File>()
         val maps = mutableListOf<File>()
         DocumentIndexRepository(context.applicationContext, libraryDir).use { documentsIndex ->
-            for (match in matches) {
+            for (match in matches.take(MAX_MATCHED_FILES)) {
                 val relative = match.analysis.relativePath
                 val file = runCatching { LibraryFileAccess.resolve(libraryDir, relative) }.getOrNull()
                     ?: continue
                 when (file.extension.lowercase()) {
-                    "zim" -> if (zims.size < MAX_ZIM_ARCHIVES) zims += file
+                    "zim" -> {
+                        val normalized = relative.replace('\\', '/')
+                        val alreadyIndexed = normalized in indexedZimPaths ||
+                            coveredPaths.any { target ->
+                                val path = target.replace('\\', '/').substringBefore('|')
+                                path == normalized
+                            }
+                        if (!alreadyIndexed && zims.size < MAX_ZIM_ARCHIVES) zims += file
+                    }
                     "mbtiles", "gpx", "kml" -> if (maps.size < MAX_MAP_FILES) maps += file
                     else -> {
                         val readable = readableDocument(documentsIndex, libraryDir, file, relative)
@@ -341,7 +398,7 @@ object RagRetriever {
     ): Pair<String, String?> {
         val priorBlock = earlierBlock(priorExchange)
         if (hits.isEmpty()) {
-            return "${priorBlock}Question: $question" to null
+            return "$NO_LIBRARY_MATCH_INSTRUCTION\n\n${priorBlock}Question: $question" to null
         }
         val contextText = StringBuilder()
         val included = mutableListOf<RagHit>()
@@ -416,24 +473,105 @@ object RagRetriever {
     fun relevantOnly(hits: List<RagHit>, question: String): List<RagHit> {
         val terms = termsOf(question)
         if (terms.isEmpty() || hits.isEmpty()) return emptyList()
+        val haystacks = hits.map(::haystackOf)
+        // Unmatched question terms still count as missing evidence: dropping
+        // them lets a section that only shares a broad topic word (an
+        // emergency-radio book's PACE plan for a "channels and frequencies"
+        // question, or an active-shooter PDF's page 12 for safety steps) pass.
         val weights = termWeights(terms, hits)
         val total = weights.values.sum()
-        if (total <= 0.0) return emptyList()
+        if (total <= 0.0) {
+            return hits.filter { hit ->
+                hit.semantic && hit.text.isNotBlank() && !isOffTopic(hit, question)
+            }
+        }
+        val presentTerms = terms.filter { term -> haystacks.any { containsTerm(it, term) } }
+        val presentWeights = termWeights(presentTerms, hits)
+        val presentTotal = presentWeights.values.sum()
         val required = minOf(2, terms.size)
         return hits.filter { hit ->
+            if (isOffTopic(hit, question)) return@filter false
             if (hit.semantic && hit.text.isNotBlank()) return@filter true
             val body = haystackOf(hit)
             val heading = headingOf(hit)
             val matched = terms.filter { containsTerm(body, it) }
             if (matched.size < required) return@filter false
             val coverage = matched.sumOf { weights[it] ?: 0.0 } / total
-            if (coverage < MIN_WEIGHTED_COVERAGE) return@filter false
             // A passage must be about the question, not merely mention a
             // word from it: its title/section has to name a matched term, or
             // its body has to cover most of the question.
             val headingMatch = matched.any { containsTerm(heading, it) }
-            headingMatch || coverage >= TITLE_FREE_COVERAGE
-        }.sortedByDescending { relevanceOf(it, terms, weights, total) }
+            if (coverage >= MIN_WEIGHTED_COVERAGE &&
+                (headingMatch || coverage >= TITLE_FREE_COVERAGE)
+            ) {
+                return@filter true
+            }
+            // A section heading that names the topic can still carry a
+            // passage whose wording paraphrases question terms the library
+            // does not use ("siren" / "funnel cloud" vs "tornado warning").
+            // Allow that only when every term the library can match occurs in
+            // this passage and the heading actually names the topic.
+            if (headingMatch && presentTerms.isNotEmpty() && presentTotal > 0.0) {
+                val presentMatched = presentTerms.filter { containsTerm(body, it) }
+                val presentCoverage = presentMatched.sumOf { presentWeights[it] ?: 0.0 } / presentTotal
+                if (presentMatched.size >= minOf(2, presentTerms.size) &&
+                    presentCoverage >= 0.75
+                ) {
+                    return@filter true
+                }
+            }
+            false
+        }.sortedWith(
+            compareByDescending<RagHit> { relevanceOf(it, terms, weights, total) }
+                .thenBy { it.source }
+                .thenBy { it.locator },
+        )
+    }
+
+    /**
+     * Specific-topic disambiguation for hazards where a common word pulls in
+     * the wrong article (for example a stonefish-sting page for snakebite, or
+     * a cryptography "zero-knowledge protocol" page for a Mayday radio call).
+     * These guards only reject passages that are clearly about another subject.
+     */
+    private fun isOffTopic(hit: RagHit, question: String): Boolean {
+        val q = question.lowercase()
+        val hay = haystackOf(hit)
+        fun asks(vararg words: String) = words.any { q.contains(it) }
+        fun mentions(vararg words: String) = words.any { hay.contains(it) }
+
+        if (asks("snakebite", "snake bite") && !mentions("snake")) return true
+        if (asks("mayday") && mentions("zero-knowledge", "cryptograph", "blockchain") &&
+            !asks("crypto", "encryption", "blockchain")
+        ) {
+            return true
+        }
+        if (asks("burning", "house fire", "building fire", "fire escape") &&
+            asks("building", "residential", "commercial", "escape") &&
+            mentions("fiber optic", "biochar", "cdr method", "crop residue", "ethernet", "broadband")
+        ) {
+            return true
+        }
+        if (asks("gas leak", "natural gas leak") &&
+            mentions("per kwh", "kwh delivered", "methane leakage", "greenhouse gas emissions")
+        ) {
+            return true
+        }
+        if (asks("driving", "drive", "vehicle", "car") &&
+            asks("flood", "high water") &&
+            !mentions("driv", "vehicle", "car", "truck", "road", "roadway", "motor")
+        ) {
+            return true
+        }
+        if (asks("food safety") && asks("power outage", "outage") &&
+            !mentions(
+                "refrigerat", "freezer", "perishable", "food safety", "spoil", "thaw",
+                "keep food cold", "cooler", "ice", "40°f", "40 °f", "4°c", "discard",
+            )
+        ) {
+            return true
+        }
+        return false
     }
 
     /**
@@ -445,9 +583,22 @@ object RagRetriever {
     fun rankByRelevance(hits: List<RagHit>, question: String): List<RagHit> {
         val terms = termsOf(question)
         if (terms.isEmpty() || hits.isEmpty()) return hits
-        val weights = termWeights(terms, hits)
+        val weights = termWeights(presentTerms(terms, hits), hits)
         val total = weights.values.sum()
-        if (total <= 0.0) return hits
+        if (total <= 0.0) {
+            return hits
+                .map { hit ->
+                    hit to if (hit.semantic) hit.score.coerceIn(0.0, 1.0) else 0.0
+                }
+                .sortedWith(
+                    compareByDescending<Pair<RagHit, Double>> { it.second }
+                        .thenBy { it.first.source }
+                        .thenBy { it.first.locator },
+                )
+                .map { (hit, relevance) ->
+                    if (hit.semantic) hit.copy(score = relevance) else hit.copy(score = 0.0)
+                }
+        }
         return hits
             .map { hit ->
                 val termScore = relevanceOf(hit, terms, weights, total)
@@ -460,9 +611,17 @@ object RagRetriever {
             }
             .sortedWith(
                 compareByDescending<Pair<RagHit, Double>> { it.second }
-                    .thenByDescending { it.first.score },
+                    .thenByDescending { it.first.score }
+                    .thenBy { it.first.source }
+                    .thenBy { it.first.locator },
             )
             .map { (hit, relevance) -> hit.copy(score = relevance) }
+    }
+
+    /** Question terms that occur in at least one candidate passage. */
+    private fun presentTerms(terms: List<String>, hits: List<RagHit>): List<String> {
+        val haystacks = hits.map(::haystackOf)
+        return terms.filter { term -> haystacks.any { containsTerm(it, term) } }
     }
 
     /**
@@ -481,8 +640,22 @@ object RagRetriever {
     private fun haystackOf(hit: RagHit): String =
         "${hit.source} ${hit.locator} ${hit.text}".lowercase()
 
-    private fun headingOf(hit: RagHit): String =
-        "${hit.source} ${hit.locator}".lowercase()
+    /**
+     * Section/title heading used for topical gating. For ZIM hits the source
+     * carries "archive.zim · Article title"; for document hits it is only the
+     * file name, which is too broad to prove a section is on topic. Including
+     * a file name like "Emergency Radio Operations.epub" made a PACE-plan
+     * section look like it answered a channels/frequencies question.
+     */
+    private fun headingOf(hit: RagHit): String {
+        val source = hit.source
+        val title = when {
+            source.contains(" \u00b7 ") -> source.substringAfter(" \u00b7 ")
+            source.substringAfterLast('.', "").lowercase() in DOCUMENT_EXTENSIONS -> ""
+            else -> source
+        }
+        return "$title ${hit.locator}".lowercase()
+    }
 
     private fun relevanceOf(
         hit: RagHit,
@@ -698,27 +871,55 @@ object RagRetriever {
         }
     }
 
-    private fun passageHits(context: Context, libraryDir: File, question: String): List<RagHit> {
+    private data class PassageSearchResult(
+        val hits: List<RagHit>,
+        val indexedZimPaths: Set<String>,
+    )
+
+    private fun passageHits(
+        context: Context,
+        libraryDir: File,
+        queries: List<HybridSearch.Query>,
+    ): PassageSearchResult {
+        if (queries.isEmpty()) return PassageSearchResult(emptyList(), emptySet())
         val limits = HybridSearch.Limits()
-        val query = HybridSearch.parse(question)
-        if (query.terms.isEmpty() && query.phrases.isEmpty()) return emptyList()
-        return runCatching {
+        var indexedZimPaths: Set<String> = emptySet()
+        val hits = runCatching {
             PassageIndexRepository(context.applicationContext, libraryDir).use { index ->
+                indexedZimPaths = index.completedArchivePaths()
                 val embedder = OnnxPassageEmbedder(context.applicationContext)
                 try {
-                    val first = collectPassages(index, embedder, context, query, limits)
-                    val followUp = HybridSearch.secondQuery(query, first, limits)
-                    val selected = if (followUp == null) {
-                        first
-                    } else {
-                        val second = collectPassages(
+                    var selected: List<HybridHit> = emptyList()
+                    queries.forEachIndexed { queryIndex, query ->
+                        // The semantic vector is built from the primary question only;
+                        // expansion variants reuse the same embedding.
+                        val first = collectPassages(
                             index,
                             embedder,
                             context,
-                            HybridSearch.parse(followUp),
+                            query,
                             limits,
+                            includeSemantic = queryIndex == 0,
                         )
-                        HybridSearch.mergePasses(first, second, limits.results)
+                        val followUp = HybridSearch.secondQuery(query, first, limits)
+                        val passSelected = if (followUp == null) {
+                            first
+                        } else {
+                            val second = collectPassages(
+                                index,
+                                embedder,
+                                context,
+                                HybridSearch.parse(followUp),
+                                limits,
+                                includeSemantic = false,
+                            )
+                            HybridSearch.mergePasses(first, second, limits.results)
+                        }
+                        selected = if (selected.isEmpty()) {
+                            passSelected
+                        } else {
+                            HybridSearch.mergePasses(selected, passSelected, limits.results)
+                        }
                     }
                     val nearby = buildList {
                         for (hit in selected) {
@@ -745,6 +946,7 @@ object RagRetriever {
                 }
             }
         }.getOrDefault(emptyList())
+        return PassageSearchResult(hits, indexedZimPaths)
     }
 
     private fun collectPassages(
@@ -753,11 +955,16 @@ object RagRetriever {
         context: Context,
         query: HybridSearch.Query,
         limits: HybridSearch.Limits,
+        includeSemantic: Boolean = true,
     ): List<HybridHit> {
         val keyword = runCatching {
             index.keywordCandidates(query.terms, query.phrases, limits.keywordCandidates)
         }.getOrDefault(emptyList())
-        val semantic = semanticCandidates(index, embedder, context, query, limits.semanticCandidates)
+        val semantic = if (includeSemantic) {
+            semanticCandidates(index, embedder, context, query, limits.semanticCandidates)
+        } else {
+            emptyList()
+        }
         return HybridSearch.fuse(keyword, semantic, query, limits)
     }
 

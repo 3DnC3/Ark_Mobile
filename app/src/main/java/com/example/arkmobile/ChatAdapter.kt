@@ -83,8 +83,15 @@ private fun styledText(
     // CharSequence on setText (NORMAL buffer), so spans added afterwards
     // would land on a detached builder and never render or receive clicks.
     if (links.isNotEmpty()) {
+        // Link each label where it first appears. Labels are not assumed to
+        // follow the same order as the message, so a family name printed
+        // above the other candidates still receives its span.
+        val ordered = links.mapNotNull { link ->
+            val start = out.indexOf(link.label)
+            if (start < 0) null else link to start
+        }.sortedBy { it.second }
         var searchFrom = 0
-        for (link in links) {
+        for ((link, _) in ordered) {
             val start = out.indexOf(link.label, searchFrom)
             if (start < 0) continue
             val end = start + link.label.length

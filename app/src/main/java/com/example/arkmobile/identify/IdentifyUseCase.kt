@@ -835,6 +835,17 @@ class IdentifyUseCase(context: Context) {
             familyByGenus = familyByGenus,
             contextSupportBySpecies = contextSupportBySpecies,
         )
+        val displayedNames = fusion.candidates.map { it.scientificName }
+        val knownArticles = plantArticles.toMutableList()
+        val missingNames = displayedNames.filter { name ->
+            knownArticles.none { PlantArticleMatch.sameName(it.candidate, name) }
+        }
+        if (missingNames.isNotEmpty() && plantLookup.installed) {
+            val extra = withContext(Dispatchers.IO) {
+                PlantZimKnowledge.lookup(appContext, libraryDir, missingNames)
+            }
+            knownArticles += extra.articles
+        }
 
         // Determine the primary lookup name based on fused taxonomic level.
         val lookupSpecies = fusion.topSpecies ?: fusion.candidates.firstOrNull()?.scientificName
@@ -882,11 +893,55 @@ class IdentifyUseCase(context: Context) {
         } else {
             null
         }
-        val links = shown.mapNotNull { scoredHit ->
+        var links = shown.mapNotNull { scoredHit ->
             val kind = scoredHit.hit.linkKind ?: return@mapNotNull null
             val target = scoredHit.hit.linkTarget ?: return@mapNotNull null
             com.example.arkmobile.SourceLink(scoredHit.hit.source, kind, target)
         }.distinctBy { it.label }
+
+        val leadName = fusion.topSpecies ?: fusion.candidates.firstOrNull()?.scientificName
+        val leadArticle = leadName?.let { name ->
+            knownArticles.firstOrNull { PlantArticleMatch.sameName(it.candidate, name) }
+        }
+        val leadFamily = leadArticle?.let {
+            BotanicalExtractor.extractFamily("${it.hit.source} ${it.hit.locator} ${it.hit.text}")
+        } ?: fusion.candidates.firstOrNull()?.family
+        val familyName = when (fusion.tier) {
+            ConfidenceTier.HIGH, ConfidenceTier.MEDIUM,
+            ConfidenceTier.GENUS_ONLY, ConfidenceTier.FAMILY_ONLY,
+            -> fusion.topFamily ?: leadFamily
+            else -> leadFamily ?: fusion.topFamily
+        }
+        val familyArticle = if (!familyName.isNullOrBlank() && plantLookup.installed) {
+            withContext(Dispatchers.IO) {
+                PlantZimKnowledge.familyArticle(appContext, libraryDir, familyName)
+            }
+        } else {
+            null
+        }
+        val verification = PlantZimKnowledge.verification(
+            articles = knownArticles,
+            orderedNames = displayedNames,
+            familyName = familyName,
+            familyArticle = familyArticle,
+        )
+        if (verification != null) {
+            val present = links.mapTo(HashSet()) { it.label }
+            links = links + verification.links.filter { it.label !in present }
+        }
+
+        if (links.isEmpty() && PlantDatabase.isInstalled(appContext)) {
+            val bestName = fusion.topSpecies ?: fusion.topGenus ?: fusion.topFamily
+            if (!bestName.isNullOrBlank()) {
+                links = listOf(
+                    com.example.arkmobile.SourceLink(
+                        label = PlantDatabase.FILE_NAME,
+                        kind = com.example.arkmobile.SourceLinkKind.ZIM_ARTICLE,
+                        target = "${PlantDatabase.FILE_NAME}|$bestName",
+                    ),
+                )
+            }
+        }
 
         val message = renderSession(
             fusion = fusion,
@@ -896,12 +951,14 @@ class IdentifyUseCase(context: Context) {
             archiveInstalled = plantLookup.installed,
             context = context,
             caution = fallbackCaution ?: PlantSafetyValidator.PHOTO_IS_NOT_PROOF,
+            verification = verification,
         )
         IdentifyLog.write(
             appContext,
             "session tier=${fusion.tier} models=${fusion.modelsRan} photos=${evidenceList.size} " +
                 "agreeSp=${fusion.modelsAgreeOnSpecies} agreeG=${fusion.modelsAgreeOnGenus} " +
-                "top=${fusion.topSpecies ?: fusion.topGenus ?: fusion.topFamily}",
+                "top=${fusion.topSpecies ?: fusion.topGenus ?: fusion.topFamily} " +
+                "links=${links.size} family=${familyName ?: "-"}",
         )
         return IdentifyResult(
             tier = fusion.tier,
@@ -1224,11 +1281,24 @@ class IdentifyUseCase(context: Context) {
         } else {
             IdentifyScoring.analyze(shown, displayDescription)
         }
-        val links = shown.mapNotNull { scoredHit ->
+        var links = shown.mapNotNull { scoredHit ->
             val kind = scoredHit.hit.linkKind ?: return@mapNotNull null
             val target = scoredHit.hit.linkTarget ?: return@mapNotNull null
             com.example.arkmobile.SourceLink(scoredHit.hit.source, kind, target)
         }.distinctBy { it.label }
+
+        if (links.isEmpty() && PlantDatabase.isInstalled(appContext)) {
+            val bestName = displayDescription?.name.orEmpty()
+            if (bestName.isNotBlank()) {
+                links = listOf(
+                    com.example.arkmobile.SourceLink(
+                        label = PlantDatabase.FILE_NAME,
+                        kind = com.example.arkmobile.SourceLinkKind.ZIM_ARTICLE,
+                        target = "${PlantDatabase.FILE_NAME}|$bestName",
+                    ),
+                )
+            }
+        }
         IdentifyLog.write(appContext, "links=${links.size} ${links.map { it.label + "->" + it.kind }}")
         return IdentifyResult(
             tier = tier,
@@ -1416,6 +1486,7 @@ class IdentifyUseCase(context: Context) {
         archiveInstalled: Boolean,
         context: PlantContext?,
         caution: String?,
+        verification: PlantVerification? = null,
     ): String {
         val lines = mutableListOf<String>()
         val outcomeLabel = when (fusion.tier) {
@@ -1458,9 +1529,16 @@ class IdentifyUseCase(context: Context) {
             }
             ConfidenceTier.LOW -> {
                 lines += "Low confidence ($outcomeLabel): Species could not be reliably confirmed."
-                fusion.candidates.firstOrNull()?.let {
-                    lines += "Closest model candidate (unconfirmed): ${it.scientificName}"
+                fusion.candidates.firstOrNull()?.let { candidate ->
+                    lines += "Closest model candidate (unconfirmed): ${candidate.scientificName}"
+                    appendArchiveCheck(
+                        lines,
+                        verification?.matchFor(candidate.scientificName),
+                        archiveInstalled,
+                        candidate.scientificName,
+                    )
                 }
+                appendFamilyLine(lines, verification)
                 lines += ""
                 lines += IdentifyConfig.UNCERTAIN_DO_NOT_EAT_WARNING
             }
@@ -1506,10 +1584,21 @@ class IdentifyUseCase(context: Context) {
                         if (cand.supportedByOpenPlants) add("OpenPlants")
                         if (cand.supportedByBioClip) add("BioCLIP")
                     }.joinToString("+")
-                    lines += "  - ${cand.scientificName} (${flags.ifBlank { "candidate" }})"
+                    val common = archiveCommonName(verification?.matchFor(cand.scientificName)?.title)
+                    val commonPart = if (common.isEmpty()) "" else " — $common"
+                    lines += "  - ${cand.scientificName}$commonPart (${flags.ifBlank { "candidate" }})"
                 }
             }
-            lines += IdentifyConfig.MODEL_PREDICTION_NOTE
+            val fullReference = shown.isNotEmpty() &&
+                (fusion.tier == ConfidenceTier.HIGH || fusion.tier == ConfidenceTier.MEDIUM)
+            lines += if (fullReference) {
+                IdentifyConfig.MODEL_PREDICTION_NOTE
+            } else if (verification?.links?.isNotEmpty() == true) {
+                "Note: Model scores are uncalibrated ranking signals, not true probabilities. " +
+                    "Linked names open the plant database so you can compare this guess. The match is not confirmed."
+            } else {
+                "Note: Model scores are uncalibrated ranking signals, not true probabilities."
+            }
         }
 
         if (context != null && !context.isEmpty()) {
@@ -1559,6 +1648,42 @@ class IdentifyUseCase(context: Context) {
             lines += caution
         }
         return lines.joinToString("\n")
+    }
+
+    /**
+     * Common name after an em dash in an archive title. A title with no
+     * dash contributes nothing, so the scientific name is not repeated.
+     */
+    private fun archiveCommonName(title: String?): String {
+        if (title.isNullOrBlank()) return ""
+        val parts = title.split("—", limit = 2)
+        return if (parts.size == 2) parts[1].trim() else ""
+    }
+
+    private fun appendArchiveCheck(
+        lines: MutableList<String>,
+        match: PlantArchiveMatch?,
+        archiveInstalled: Boolean,
+        scientificName: String,
+    ) {
+        if (match != null) {
+            val common = archiveCommonName(match.title)
+            if (common.isNotEmpty()) {
+                lines += "Plant database: ${match.title}"
+            }
+            match.traits.forEach { lines += "\"$it\"" }
+        } else if (archiveInstalled) {
+            lines += "No plant-database article for $scientificName."
+        }
+    }
+
+    private fun appendFamilyLine(lines: MutableList<String>, verification: PlantVerification?) {
+        val family = verification?.family?.takeIf { it.isNotBlank() } ?: return
+        lines += if (verification.familyFromSpeciesArticle) {
+            "Family: $family (named in that article)"
+        } else {
+            "Family: $family"
+        }
     }
 
     private fun bestName(description: VisionDescription?, scored: List<ScoredHit>): String {

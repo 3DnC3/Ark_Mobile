@@ -9,6 +9,7 @@ import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.text.style.ImageSpan
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -416,13 +417,26 @@ internal object MapCatalogDialogs {
         installed: Boolean,
         bytes: Long,
         resumable: Long,
-    ): String {
-        val state = when {
+    ): CharSequence {
+        val green = ContextCompat.getColor(activity, R.color.field_green)
+        val muted = ContextCompat.getColor(activity, R.color.text_secondary)
+        val stateText = when {
             installed -> activity.getString(R.string.map_region_downloaded, LibraryDownloadService.formatBytes(bytes))
             resumable > 0L -> activity.getString(R.string.map_region_partial, LibraryDownloadService.formatBytes(resumable))
             else -> activity.getString(R.string.map_region_not_downloaded)
         }
-        return "${region.name}\n$state"
+        val sb = SpannableStringBuilder()
+        sb.append(region.name)
+        sb.append("\n")
+        val start = sb.length
+        sb.append(stateText)
+        val end = sb.length
+        if (installed) {
+            sb.setSpan(ForegroundColorSpan(green), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else {
+            sb.setSpan(ForegroundColorSpan(muted), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return sb
     }
 
     private fun storageNote(activity: AppCompatActivity, usableBytes: Long?): String {

@@ -150,6 +150,88 @@ class RagPromptTest {
     }
 
     @Test
+    fun relevantOnlyDropsPassagesAboutADifferentHazard() {
+        val question = "How do you manage a venomous snakebite on an arm or leg far from immediate medical care?"
+        val stonefish = RagHit(
+            "medlineplus.gov.zim · Stonefish sting",
+            "Home Care",
+            "For a venomous stonefish sting, soak the arm or leg in hot water and seek immediate medical care.",
+            0.9,
+        )
+        val snake = RagHit(
+            "firstaid.pdf",
+            "Snakebite",
+            "Keep a venomous snakebite patient calm, immobilize the arm or leg, and evacuate for medical care.",
+            0.8,
+        )
+        val kept = RagRetriever.relevantOnly(listOf(stonefish, snake), question)
+        assertEquals(listOf("firstaid.pdf"), kept.map { it.source })
+
+        val mayday = "What is the proper format and protocol for transmitting a Mayday radio distress message?"
+        val crypto = RagHit(
+            "crypto.stackexchange.com · Zero-knowledge protocol",
+            "Why does the zero-knowledge property only require distribution of transcripts?",
+            "The Mayday protocol uses a transcript distribution indistinguishable to the verifier.",
+            0.9,
+        )
+        assertTrue(RagRetriever.relevantOnly(listOf(crypto), mayday).isEmpty())
+    }
+
+    @Test
+    fun relevantOnlyDropsUnrelatedDisasterAndOutagePassages() {
+        val fire = "What are the immediate steps to escape a burning residential or commercial building?"
+        val fiber = RagHit(
+            "networkengineering.stackexchange.com · Fiber Optic between two residential buildings",
+            "Fiber Optic between two residential buildings",
+            "Running fiber optic cable between two commercial or residential buildings.",
+            0.9,
+        )
+        assertTrue(RagRetriever.relevantOnly(listOf(fiber), fire).isEmpty())
+
+        val gas = "What should you do if you suspect a natural gas leak inside your home?"
+        val methane = RagHit(
+            "sustainability.stackexchange.com · Methane leaked per kWh",
+            "How much methane is leaked for each kWh delivered to my home?",
+            "Methane leakage in natural gas supply per kWh delivered to a home.",
+            0.9,
+        )
+        assertTrue(RagRetriever.relevantOnly(listOf(methane), gas).isEmpty())
+
+        val flood = "How do you handle driving into a flash flood or encountering high water across a roadway?"
+        val desert = RagHit(
+            "Desert Heat and Tropical Shade Shelters.epub",
+            "Desert Night Cold, Flash Floods, and Site Hazards",
+            "Flash floods in desert canyons and high water hazards when hiking.",
+            0.9,
+        )
+        assertTrue(RagRetriever.relevantOnly(listOf(desert), flood).isEmpty())
+
+        val outage = "What are the safe procedures for emergency food safety during a power outage lasting several days?"
+        val cooking = RagHit(
+            "Indoor Safe Emergency Cooking and Fuel Safety.epub",
+            "Household Planning for Outages and Vulnerable People",
+            "Plan how to cook indoors safely during a power outage for vulnerable people.",
+            0.9,
+        )
+        assertTrue(RagRetriever.relevantOnly(listOf(cooking), outage).isEmpty())
+    }
+
+    @Test
+    fun relevantOnlyDoesNotLetUnmatchedQuestionWordsDiluteRecall() {
+        val hit = RagHit(
+            "Severe Weather.pdf",
+            "Tornado while driving",
+            "When a tornado warning sounds while you are driving, leave the vehicle and enter a sturdy building.",
+            0.8,
+        )
+        val kept = RagRetriever.relevantOnly(
+            listOf(hit),
+            "What is the correct response when driving and a tornado siren sounds or a funnel cloud approaches?",
+        )
+        assertEquals(listOf("Severe Weather.pdf"), kept.map { it.source })
+    }
+
+    @Test
     fun relevantOnlyKeepsCookingMaterialForCookingQuestion() {
         val hits = listOf(
             RagHit(
@@ -567,7 +649,50 @@ class RagPromptTest {
         assertTrue(prompt.contains("does not come from the library"))
         assertTrue(prompt.contains("general knowledge"))
         assertTrue(prompt.contains("Do not invent library sources"))
+        assertTrue(prompt.contains("still answer the question completely"))
         assertTrue(prompt.contains("Question: hello"))
+    }
+
+    @Test
+    fun partialPassageStillRequiresCompleteAnswerFromGeneralKnowledge() {
+        val hit = RagHit(
+            "Active Shooter_ How to Respond (2008).pdf",
+            "Page 12",
+            "After the incident, account for all individuals at an assembly point.",
+            0.8,
+        )
+        val (prompt, _) = RagRetriever.buildPrompt(
+            "What are the safety guidelines during an active shooter incident?",
+            listOf(hit),
+        )
+        assertTrue(prompt.contains("partial passage must never shorten the answer"))
+        assertTrue(prompt.contains("fill the missing standard steps"))
+        assertTrue(prompt.contains("Do not stop at 'the source does not cover this'"))
+        assertTrue(prompt.contains("[General Knowledge]"))
+    }
+
+    @Test
+    fun relevantOnlyRejectsRelatedFilenameFromWrongSection() {
+        val hit = RagHit(
+            "FRS_ GMRS_ and CB Emergency Radio Operations.epub",
+            "Family PACE Communications Plan and Check-In Windows",
+            "Plan how your family checks in during an emergency and list radio call times.",
+            0.8,
+        )
+        val question = "What are the primary emergency radio channels and frequencies for monitoring disaster information?"
+        assertTrue(RagRetriever.relevantOnly(listOf(hit), question).isEmpty())
+    }
+
+    @Test
+    fun relevantOnlyRejectsPostEventShooterPageForSafetyGuidelines() {
+        val hit = RagHit(
+            "Active Shooter_ How to Respond (2008).pdf",
+            "Page 12",
+            "After an active shooter has been incapacitated, account for all individuals at an assembly point and notify families.",
+            0.778,
+        )
+        val question = "What are the recommended safety guidelines during an active shooter incident?"
+        assertTrue(RagRetriever.relevantOnly(listOf(hit), question).isEmpty())
     }
 
     @Test

@@ -32,8 +32,7 @@ internal fun interface PlantFetch {
 }
 
 /**
- * One HTTP GET with redirects left to the caller. Range is requested when
- * [rangeStart] is past the first byte. The body is not buffered.
+ * One HTTP GET with redirects left to the caller. The body is not buffered.
  */
 internal object PlantHttpsFetch : PlantFetch {
     override fun open(url: String, rangeStart: Long): PlantHttpResult {
@@ -43,7 +42,6 @@ internal object PlantHttpsFetch : PlantFetch {
             readTimeout = 60_000
             setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("User-Agent", "ArkMobile/1.0")
-            if (rangeStart > 0L) setRequestProperty("Range", "bytes=$rangeStart-")
         }
         val status = connection.responseCode
         val location = connection.getHeaderField("Location")
@@ -70,8 +68,8 @@ internal object PlantModelDownloader {
 
     /**
      * Writes [spec] to [partial]. Returns null when the partial matches the
-     * pinned size and SHA-256. A short partial is kept so the next call can
-     * resume. A finished file with the wrong hash is deleted.
+     * pinned size and SHA-256. Always downloads fresh from start to avoid
+     * Hugging Face LFS range-request and pointer resolution issues.
      */
     fun download(
         url: String,
@@ -83,44 +81,38 @@ internal object PlantModelDownloader {
     ): String? {
         if (cancelled()) return "The download was cancelled."
         if (PlantModelStore.matches(partial, spec)) return null
-        if (partial.isFile && partial.length() > spec.bytes) partial.delete()
-        val start = if (partial.isFile) partial.length() else 0L
-        val response = openTrusted(url, start, fetch)
+        if (partial.isFile) partial.delete()
+        val response = openTrusted(url, 0L, fetch)
             ?: return "The download was refused because the server is not the published model host."
         response.use { result ->
-            val alreadyComplete = result.status == 416 && partial.length() == spec.bytes
-            if (!alreadyComplete) {
-                if (result.status !in 200..299) {
-                    return "The server returned HTTP ${result.status}. Tap Download again to resume."
+            if (result.status !in 200..299) {
+                return "The server returned HTTP ${result.status}. Tap Download again to retry."
+            }
+            if (result.totalBytes != null && result.totalBytes != spec.bytes) {
+                return "The server reported ${result.totalBytes} bytes, but the published file is ${spec.bytes}."
+            }
+            val stream = result.stream
+                ?: return "The server returned no file."
+            partial.parentFile?.mkdirs()
+            var written = 0L
+            FileOutputStream(partial, false).use { output ->
+                val buffer = ByteArray(8192)
+                while (written < spec.bytes) {
+                    if (cancelled()) return "The download was cancelled."
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    val room = (spec.bytes - written).toInt()
+                    val count = read.coerceAtMost(room)
+                    output.write(buffer, 0, count)
+                    written += count
+                    onFileBytes(written)
+                    if (count < read) break
                 }
-                if (result.totalBytes != null && result.totalBytes != spec.bytes) {
-                    return "The server reported ${result.totalBytes} bytes, but the published file is ${spec.bytes}."
-                }
-                val append = result.status == 206 && start > 0L
-                if (!append && start > 0L && partial.isFile) partial.delete()
-                val stream = result.stream
-                    ?: return "The server returned no file."
-                partial.parentFile?.mkdirs()
-                var written = if (append && partial.isFile) partial.length() else 0L
-                FileOutputStream(partial, append).use { output ->
-                    val buffer = ByteArray(8192)
-                    while (written < spec.bytes) {
-                        if (cancelled()) return "The download was cancelled."
-                        val read = stream.read(buffer)
-                        if (read < 0) break
-                        val room = (spec.bytes - written).toInt()
-                        val count = read.coerceAtMost(room)
-                        output.write(buffer, 0, count)
-                        written += count
-                        onFileBytes(written)
-                        if (count < read) break
-                    }
-                    output.fd.sync()
-                }
+                output.fd.sync()
             }
         }
         if (!partial.isFile || partial.length() < spec.bytes) {
-            return "The download ended early. Tap Download again to resume."
+            return "The download ended early. Tap Download again to retry."
         }
         if (!PlantModelStore.matches(partial, spec)) {
             partial.delete()

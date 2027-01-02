@@ -578,7 +578,7 @@
     <!-- 7. About Ark Mobile -->
     <string name="setting_about_title">About Ark Mobile</string>
     <string name="setting_about_subtitle">App version, licenses, and emergency-use disclaimer.</string>
-    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nArk Mobile itself is licensed under the Apache License 2.0.\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\nThe ZIM reader links libzim 9.8.2, which is GPL-2.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
+    <string name="setting_about_message">Ark Mobile %1$s\n\nOffline reference, maps, and local AI.\n\nArk Mobile is licensed under the ARK Free Community License (AFCL) Version 1.0.\nThe Meshtastic SDK linked by Comms is GPL-3.0-or-later.\nThe ZIM reader links libzim 9.8.2, which is GPL-2.0-or-later.\n\nEmergency-use tool for offline reference. Built with open-source components.</string>
 
     <!-- Detail Settings Options -->
     <string name="label_red_filter">Red Filter Mode</string>
@@ -1019,4 +1019,76 @@
     <string name="ai_benchmark_row_title">Survival Model Benchmark</string>
     <string name="ai_benchmark_row_desc">Run 50 emergency &amp; survival questions offline (Test A Model-Only vs Test B Full ARK).</string>
     <string name="ai_benchmark_run_action">Open Benchmark</string>
+
+    <!-- Legal Disclaimer and User Agreement Strings -->
+    <string name="setting_legal_title">Legal &amp; User Agreement</string>
+    <string name="setting_legal_subtitle">Review terms, disclaimers, and version details</string>
+    <string name="legal_activity_title">LEGAL DISCLAIMER &amp; USER AGREEMENT</string>
+    <string name="legal_agreement_notice">IMPORTANT NOTICE: ARK Mobile is an offline informational, preparedness, and field reference tool. It is NOT a certified emergency services dispatch tool, professional medical device, navigation system, or legal counsel. By using this application, you acknowledge and agree to the comprehensive terms and conditions set forth below. If you do not agree to every provision, do not use this application.</string>
+    <string name="legal_checkbox_accept">I have read, understood, and agree to the Legal Disclaimer and User Agreement (Version 1).</string>
+    <string name="legal_button_agree">I AGREE</string>
+    <string name="legal_version_label">Agreement Version: %1$d</string>
+
+    <string name="legal_text_full">
+1. Agreement and Acceptance\n
+By installing, opening, or otherwise using ARK Mobile (\"the Application\"), you enter into a binding legal agreement with the application developers and maintainers. If you do not accept all terms of this agreement, you must immediately uninstall and cease all use of the Application.\n\n
+2. Application Purpose and Limitations\n
+ARK Mobile is designed exclusively as an offline informational, educational, and preparedness reference tool. It is intended to assist users during offline scenarios, emergencies, outdoor expeditions, and general preparedness study. It is not an official government emergency broadcasting system, commercial navigation suite, or certified medical device.\n\n
+3. Assumption of Risk\n
+Outdoor activities, wilderness survival, disaster response, first aid administration, navigation in remote areas, and emergency preparedness inherently involve substantial risks of injury, illness, property damage, and death. You expressly assume all risks associated with your use of the Application and any actions taken based on its content.\n\n
+4. No Guarantee of Survival or Safety\n
+The Application provides reference materials and computational tools but cannot guarantee personal safety, success in survival situations, or protection from hazards. Environmental conditions, human error, equipment failure, and unpredictable events can lead to catastrophic outcomes despite adherence to application guidance.\n\n
+5. Artificial Intelligence Answers and Recommendations\n
+The Application incorporates on-device artificial intelligence language models (such as LiteRT-LM / Gemma / Qwen) to generate answers and synthesize information. AI models can hallucinate, produce inaccurate or incomplete facts, misinterpret prompts, or provide misleading recommendations. You must independently verify all AI-generated guidance before acting upon it.\n\n
+6. Plant, Wildlife, Mushroom and Other Identification Features\n
+Identification features (including plant recognition, image labeling, and wildlife guides) utilize heuristic pattern matching and local machine learning models. These features can fail or misidentify edible species, toxic plants, dangerous mushrooms, venoms, and wildlife. Never consume wild plants, fungi, or animals based solely on application identification.\n\n
+7. Medical Information and First Aid\n
+Any medical, trauma, or first-aid references contained within the Application are for informational and educational purposes only. They do not constitute professional medical advice, diagnosis, or treatment. Always seek immediate professional medical assistance during medical emergencies.\n\n
+8. Navigation, GPS, Maps and Location Information\n
+Maps, offline vector tiles, GPS coordinates, elevation data, and routing features are subject to inaccuracies, satellite drift, outdated cartography, and terrain obstructions. Do not rely exclusively on digital navigation tools in wilderness or hazardous environments; always carry physical maps, compasses, and backup navigation aids.\n\n
+9. Weather and Environmental Information\n
+Weather estimates, environmental hazard warnings, and survival calculators provide estimations based on available offline inputs. Rapidly changing atmospheric and terrain conditions can render environmental data obsolete.\n\n
+10. Offline Information and Potentially Outdated Content\n
+Because ARK Mobile functions primarily offline, reference manuals, articles, and data packs may become outdated over time. Content is provided on an as-is basis without guarantees of continuous currency or absolute accuracy.\n\n
+11. Calculators and Built-in Tools\n
+Calculators, field gauges, timers, converters, and survival tools are provided for general utility. Computational errors or rounding discrepancies may occur. Users are responsible for verifying critical mathematical calculations.\n\n
+12. Camera, Image Processing and Sensor Limitations\n
+Camera captures, optical scanning, barcode/text recognition, and sensor readings depend heavily on device hardware quality, lighting, lens cleanliness, and sensor calibration. Faulty sensor data can degrade identification accuracy.\n\n
+13. Communication and Emergency Signaling Tools\n
+Mesh networking, Bluetooth communication, and emergency signaling tools rely on consumer device hardware limitations, physical obstacles, atmospheric interference, and battery power. These tools do not guarantee reliable transmission of distress signals or replacement for certified emergency radio beacons (EPIRBs/PLBs).\n\n
+14. Third-Party Software and Technology\n
+The Application integrates various open-source libraries, runtimes, and third-party software components (including MapLibre, PDFBox, SQLite, and ONNX/LiteRT). Each third-party component is governed by its respective license and disclaimers.\n\n
+15. Third-Party Documents, Authors and Publications\n
+The Application includes public-domain documents, historical manuals, and third-party reference publications. The developers of ARK Mobile do not author, endorse, or verify the absolute correctness of all historical texts or external publications.\n\n
+16. External Websites and Information Sources\n
+External links or references to external resources are provided for convenience. The developers assume no responsibility for the availability, security, or content of external information sources.\n\n
+17. Device Hardware, Operating System and Compatibility Limitations\n
+Performance, battery longevity, thermal management, and application stability depend on your specific mobile device hardware, operating system version, available RAM, and storage health. The developers disclaim liability for device failures or data loss.\n\n
+18. Disclaimer of Warranties\n
+THE APPLICATION AND ALL CONTAINED CONTENT, AI MODELS, MAPS, AND TOOLS ARE PROVIDED \"AS IS\" AND \"AS AVAILABLE\" WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, OR NON-INFRINGEMENT.\n\n
+19. Limitation of Liability\n
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE DEVELOPERS, MAINTAINERS, CONTRIBUTORS, OR AFFILIATES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES ARISING OUT OF OR IN CONNECTION WITH YOUR USE OF THE APPLICATION.\n\n
+20. Indemnification\n
+You agree to indemnify, defend, and hold harmless the developers, maintainers, and contributors from and against any claims, liabilities, damages, losses, or expenses (including reasonable legal fees) arising out of your breach of this agreement or your misuse of the Application.\n\n
+21. User Responsibilities\n
+You are solely responsible for your personal safety, compliance with local laws, environmental stewardship, lawful operation of equipment, and verification of all preparedness information.\n\n
+22. Emergency Services and Professional Assistance\n
+Always contact local emergency services (such as 911, local search and rescue, or authorities) immediately in the event of a genuine emergency. Never delay professional rescue efforts to consult the Application.\n\n
+23. Intellectual Property and Third-Party Licenses\n
+All proprietary application code, UI designs, branding, and assets belong to their respective owners. Public domain and open-source materials remain subject to their original licenses.\n\n
+24. Privacy and Local Data Storage\n
+ARK Mobile is engineered as an offline-first application. User chats, notes, and local databases are stored locally on your device storage. No mandatory cloud accounts or external telemetry servers are required.\n\n
+25. Application Updates and Agreement Changes\n
+Future updates to the Application may introduce new features or material changes to this Legal Disclaimer and User Agreement. Significant updates may require your explicit re-acceptance upon launch.\n\n
+26. Termination and Discontinuation\n
+This agreement remains in effect until terminated. You may terminate it at any time by uninstalling the Application. The developers reserve the right to suspend or discontinue the Application at any time.\n\n
+27. Severability\n
+If any provision of this agreement is found to be unlawful, void, or unenforceable, that provision shall be deemed severable and shall not affect the validity and enforceability of the remaining provisions.\n\n
+28. Applicable Law and Dispute Resolution\n
+This agreement is governed by applicable local and national laws without regard to conflict of law principles. Any legal disputes shall be resolved in accordance with local jurisdictional rules.\n\n
+29. Entire Agreement\n
+This agreement constitutes the entire understanding between you and the developers regarding the Application and supersedes all prior communications.\n\n
+30. Final Acknowledgment and Acceptance\n
+By clicking \"I AGREE\" or utilizing the Application, you acknowledge that you have read this entire agreement, understand its contents, accept all disclaimers and limitations of liability, and voluntarily assume all risks associated with your use of ARK Mobile.
+    </string>
 </resources>

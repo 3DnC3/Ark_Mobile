@@ -337,12 +337,28 @@ class SurvivalBenchmarkEngine(context: Context) {
         /**
          * True when a response stops on an unfinished list marker, colon, comma,
          * or without terminal punctuation — a strong sign it was cut off.
+         *
+         * Closing Markdown emphasis/code markers (for example `**` or a trailing
+         * `*` after a complete sentence) are ignored before checking the final
+         * visible character, so complete Markdown answers are not marked truncated.
          */
         internal fun looksTruncated(text: String): Boolean {
             val t = text.trim()
             if (t.isEmpty()) return true
-            if (t.endsWith(":") || t.endsWith(",") || t.endsWith("-") || t.endsWith("*")) return true
-            return t.last() !in ".!?)]}\"'`"
+            var end = t.length
+            while (end > 0 && (t[end - 1].isWhitespace() || t[end - 1] in "*_`")) end--
+            if (end == 0) return true
+            val visible = t.substring(0, end)
+            if (
+                visible.endsWith(":") ||
+                visible.endsWith(",") ||
+                visible.endsWith("-") ||
+                visible.endsWith("—") ||
+                visible.endsWith("–")
+            ) {
+                return true
+            }
+            return visible.last() !in ".!?)]}\"'`"
         }
     }
 }

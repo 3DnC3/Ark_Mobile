@@ -65,6 +65,30 @@ object PlantArticleMatch {
     }
 
     /**
+     * A botanical family name such as Pontederiaceae. A genus or species
+     * is not a family, and a one-word genus stays out of the title index.
+     */
+    fun isFamilyName(name: String): Boolean {
+        val tokens = binomialTokens(name)
+        if (tokens.size != 1) return false
+        val token = tokens[0]
+        return token.length >= 7 && token.endsWith("aceae")
+    }
+
+    /**
+     * Title-index prefixes for one family page. Same case and diacritic
+     * forms as a species title. A name that is not a family returns nothing.
+     */
+    fun familyLookupPrefixes(family: String): List<String> {
+        val nfc = Normalizer.normalize(family.trim(), Normalizer.Form.NFC)
+        if (!isFamilyName(nfc)) return emptyList()
+        val lower = nfc.lowercase()
+        val plain = foldKey(nfc)
+        val capital = plain.replaceFirstChar { it.uppercaseChar() }
+        return listOf(nfc, lower, plain, capital, plain.uppercase()).distinct()
+    }
+
+    /**
      * The title-matching hit that is most likely the species article.
      * Titles that start with the scientific name win. A shorter title wins
      * next, so a roundup page that merely mentions the name does not beat

@@ -89,6 +89,11 @@ class SettingsActivity : ArkActivity() {
             startActivity(DisplaySettingsActivity.createIntent(this))
         }
 
+        // Legal & User Agreement
+        findViewById<MaterialCardView>(R.id.card_legal_settings).setOnClickListener {
+            startActivity(LegalAgreementActivity.createIntent(this, reviewOnly = true))
+        }
+
         // 7. About Ark Mobile
         findViewById<MaterialCardView>(R.id.card_about_app).setOnClickListener {
             showAboutDialog()
@@ -200,6 +205,7 @@ class SettingsActivity : ArkActivity() {
             findViewById<MaterialCardView>(R.id.card_import_settings),
             findViewById<MaterialCardView>(R.id.card_privacy_settings),
             findViewById<MaterialCardView>(R.id.card_display_settings),
+            findViewById<MaterialCardView>(R.id.card_legal_settings),
             findViewById<MaterialCardView>(R.id.card_about_app),
         )
         for (card in cards) {
@@ -217,6 +223,7 @@ class SettingsActivity : ArkActivity() {
             findViewById<ImageView>(R.id.iv_import_icon),
             findViewById<ImageView>(R.id.iv_privacy_icon),
             findViewById<ImageView>(R.id.iv_display_icon),
+            findViewById<ImageView>(R.id.iv_legal_icon),
             findViewById<ImageView>(R.id.iv_about_icon),
         )
         for (icon in icons) {
@@ -233,6 +240,7 @@ class SettingsActivity : ArkActivity() {
             findViewById<TextView>(R.id.tv_import_title),
             findViewById<TextView>(R.id.tv_privacy_title),
             findViewById<TextView>(R.id.tv_display_title),
+            findViewById<TextView>(R.id.tv_legal_title),
             findViewById<TextView>(R.id.tv_about_title),
         )
         for (title in titles) {

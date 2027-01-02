@@ -214,6 +214,80 @@ class PlantZimKnowledgeTest {
     }
 
     @Test
+    fun unverifiedNamesLinkToTheirArticlesAndFamilyPage() {
+        val water = knowledge(
+            candidate = "Pontederia crassipes",
+            aliases = emptyList(),
+            source = "edibleplantdb.zim · Pontederia crassipes — Water hyacinth",
+            target = "06_Nature_Outdoor_Geography/edibleplantdb.zim|plants/3881/pontederia-crassipes",
+            text = "Family: Pontederiaceae. The leaves are round and glossy.",
+        )
+        val lettuce = knowledge(
+            candidate = "Pistia stratiotes",
+            aliases = emptyList(),
+            source = "edibleplantdb.zim · Pistia stratiotes — Water Lettuce",
+            target = "06_Nature_Outdoor_Geography/edibleplantdb.zim|plants/7686/pistia-stratiotes",
+            text = "Pistia stratiotes forms a floating rosette.",
+        )
+        val family = knowledge(
+            candidate = "Pontederiaceae",
+            aliases = emptyList(),
+            source = "edibleplantdb.zim · Pontederiaceae",
+            target = "06_Nature_Outdoor_Geography/edibleplantdb.zim|plants/family/pontederiaceae",
+            text = "Pickerelweed family.",
+        )
+        val check = PlantZimKnowledge.verification(
+            articles = listOf(water, lettuce),
+            orderedNames = listOf("Pontederia crassipes", "Halosaccion glandiforme", "Pistia stratiotes"),
+            familyName = "Pontederiaceae",
+            familyArticle = family,
+        )
+        requireNotNull(check)
+        assertEquals(
+            listOf("Pontederia crassipes", "Pistia stratiotes", "Pontederiaceae"),
+            check.links.map { it.label },
+        )
+        assertEquals(water.hit.linkTarget, check.links[0].target)
+        assertEquals(family.hit.linkTarget, check.familyLink?.target)
+        assertEquals(false, check.familyFromSpeciesArticle)
+        assertEquals("Pontederia crassipes — Water hyacinth", check.matches.first().title)
+        assertTrue(check.matches.first().traits.any { it.contains("leaves") })
+        assertEquals("Water Lettuce", check.matchFor("Pistia stratiotes")?.title?.substringAfter("—")?.trim())
+    }
+
+    @Test
+    fun familyWithoutItsOwnPageOpensTheSpeciesArticle() {
+        val water = knowledge(
+            candidate = "Pontederia crassipes",
+            aliases = emptyList(),
+            source = "edibleplantdb.zim · Pontederia crassipes — Water hyacinth",
+            target = "06_Nature_Outdoor_Geography/edibleplantdb.zim|plants/3881/pontederia-crassipes",
+            text = "Family: Pontederiaceae. The leaves float.",
+        )
+        val check = PlantZimKnowledge.verification(
+            articles = listOf(water),
+            orderedNames = listOf("Pontederia crassipes"),
+            familyName = "Pontederiaceae",
+            familyArticle = null,
+        )
+        requireNotNull(check)
+        assertEquals(true, check.familyFromSpeciesArticle)
+        assertEquals("Pontederiaceae", check.familyLink?.label)
+        assertEquals(water.hit.linkTarget, check.familyLink?.target)
+    }
+
+    @Test
+    fun aMissedNameDoesNotInventAPlantDatabaseLink() {
+        assertNull(
+            PlantZimKnowledge.verification(
+                articles = emptyList(),
+                orderedNames = listOf("Halosaccion glandiforme"),
+                familyName = null,
+            ),
+        )
+    }
+
+    @Test
     fun mergeKeepsThePlantArticleAheadOfADuplicateLibraryHit() {
         val other = RagHit("Bible (KJV)", "Matthew 6:28", "Consider the lilies", 55.0)
         val duplicate = dandelion.hit.copy(text = "short snippet", score = 80.0)

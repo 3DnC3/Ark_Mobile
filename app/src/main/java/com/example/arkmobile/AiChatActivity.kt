@@ -56,6 +56,7 @@ import com.example.arkmobile.identify.GemmaVisionDescriber
 import com.example.arkmobile.identify.GuidedPlantIdentifyActivity
 import com.example.arkmobile.identify.IdentifyCameraActivity
 import com.example.arkmobile.identify.IdentifyEntry
+import com.example.arkmobile.identify.IdentifyResult
 import com.example.arkmobile.identify.IdentifyScoring
 import com.example.arkmobile.identify.PlantContext
 import com.example.arkmobile.identify.PlantDatabase
@@ -663,6 +664,7 @@ class AiChatActivity : ArkActivity() {
                     if (!generating && oldSize > 0) {
                         messages.clear()
                         chatAdapter.notifyItemRangeRemoved(0, oldSize)
+                        localAiManager.clearConversation()
                         // Delete the persisted history too, or the cleared
                         // chat reappears on the next app start.
                         val historyFile = chatHistoryFile()
@@ -969,10 +971,7 @@ class AiChatActivity : ArkActivity() {
                     description.takeIf { it.isNotBlank() },
                 ).collect { result ->
                     if (isDestroyed || generation != identifyGeneration) return@collect
-                    aiMessage.text = result.message
-                    aiMessage.sourceLinks = result.links
-                    aiMessage.imagePath = result.imagePath
-                    aiMessage.imageLink = result.imageLink
+                    applyIdentifyResult(aiMessage, result)
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
                 if (!isDestroyed && generation == identifyGeneration &&
@@ -1017,10 +1016,7 @@ class AiChatActivity : ArkActivity() {
                     context = context,
                 ).collect { result ->
                     if (isDestroyed || generation != identifyGeneration) return@collect
-                    aiMessage.text = result.message
-                    aiMessage.sourceLinks = result.links
-                    aiMessage.imagePath = result.imagePath
-                    aiMessage.imageLink = result.imageLink
+                    applyIdentifyResult(aiMessage, result)
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
                 if (!isDestroyed && generation == identifyGeneration &&
@@ -1103,6 +1099,21 @@ class AiChatActivity : ArkActivity() {
             }
         }
         return generation
+    }
+
+    private fun applyIdentifyResult(aiMessage: ChatMessage, result: IdentifyResult) {
+        // Names already written into the answer become the tappable text.
+        // Only labels that are missing from the answer get a Sources line.
+        val extra = result.links.filter { link -> !result.message.contains(link.label) }
+        val sourceLine = if (extra.isNotEmpty()) {
+            "Sources: " + extra.joinToString("; ") { it.label }
+        } else {
+            ""
+        }
+        aiMessage.text = result.message + if (sourceLine.isNotEmpty()) "\n\n$sourceLine" else ""
+        aiMessage.sourceLinks = result.links
+        aiMessage.imagePath = result.imagePath
+        aiMessage.imageLink = result.imageLink
     }
 
     private fun sendPrompt(prompt: String, imagePath: String? = null) {
@@ -1401,10 +1412,7 @@ class AiChatActivity : ArkActivity() {
             try {
                 localAiManager.answerExplanation(prompt).collect { result ->
                     if (isDestroyed || generation != identifyGeneration) return@collect
-                    aiMessage.text = result.message
-                    aiMessage.sourceLinks = result.links
-                    aiMessage.imagePath = result.imagePath
-                    aiMessage.imageLink = result.imageLink
+                    applyIdentifyResult(aiMessage, result)
                     // stackFromEnd (findViewById setup) keeps this pinned to the bottom.
                     chatAdapter.notifyItemChanged(aiMessageIndex, ChatAdapter.PAYLOAD_TEXT)
                 }
@@ -2414,6 +2422,7 @@ class AiChatActivity : ArkActivity() {
                 isEnabled = show && !generating
             }
         }
+        findViewById<View>(R.id.layout_vision_buttons)?.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun visionControlsAvailable(): Boolean {
@@ -2627,15 +2636,60 @@ class AiChatActivity : ArkActivity() {
             withContext(Dispatchers.Main) {
                 if (isDestroyed) return@withContext
                 showVisionBanner(null)
-                pendingChatImage = prepared?.absolutePath
                 if (prepared == null) {
                     TopToast.makeText(this@AiChatActivity, R.string.chat_image_failed, Toast.LENGTH_LONG).show()
                 } else {
-                    TopToast.makeText(this@AiChatActivity, R.string.vision_photo_ready, Toast.LENGTH_LONG).show()
+                    showPhotoPreviewDialog(prepared)
                 }
                 updateChatImageButton()
             }
         }
+    }
+
+    private fun showPhotoPreviewDialog(imageFile: File) {
+        if (isDestroyed) return
+        val density = resources.displayMetrics.density
+        val imageView = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (300 * density).toInt(),
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            runCatching {
+                val bitmap = android.graphics.BitmapFactory.decodeFile(imageFile.absolutePath)
+                setImageBitmap(bitmap)
+            }
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((24 * density).toInt(), (16 * density).toInt(), (24 * density).toInt(), (8 * density).toInt())
+            addView(imageView)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.vision_photo_ready)
+            .setView(container)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val imagePath = imageFile.absolutePath
+                val etInput = findViewById<EditText>(R.id.et_prompt_input)
+                val promptText = etInput?.text?.toString()?.trim().orEmpty()
+                val text = promptText.ifBlank { getString(R.string.chat_image_prompt) }
+                if (etInput != null) etInput.setText("")
+                pendingChatImage = null
+                updateChatImageButton()
+                if (confirmVisionMemory(text, imagePath)) {
+                    sendPrompt(text, imagePath)
+                } else {
+                    runCatching { imageFile.delete() }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                runCatching { imageFile.delete() }
+            }
+            .setOnCancelListener {
+                runCatching { imageFile.delete() }
+            }
+            .show()
     }
 
     private fun confirmVisionMemory(question: String, imagePath: String): Boolean {
@@ -2781,7 +2835,7 @@ class AiChatActivity : ArkActivity() {
 
     private fun prepareChatImage(source: File): File? {
         val bitmap = PhotoBitmaps.decodeUpright(source.absolutePath, 1024) ?: return null
-        val dest = File(cacheDir, "chat-attach.jpg")
+        val dest = File(cacheDir, "chat_img_${System.currentTimeMillis()}.jpg")
         return try {
             dest.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
             dest.takeIf { it.isFile && it.length() > 0L }

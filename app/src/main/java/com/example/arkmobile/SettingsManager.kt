@@ -308,6 +308,16 @@ class SettingsManager(context: Context) {
             putString(KEY_LIBRARY_VOLUME, value.ifBlank { LibraryVolume.PRIMARY_ID })
         }
 
+    var acceptedAgreementVersion: Int
+        get() = prefs.getInt(KEY_AGREEMENT_VERSION, 0)
+        set(value) = prefs.edit { putInt(KEY_AGREEMENT_VERSION, value) }
+
+    var agreementAcceptedTimestamp: Long
+        get() = prefs.getLong(KEY_AGREEMENT_TIMESTAMP, 0L)
+        set(value) = prefs.edit { putLong(KEY_AGREEMENT_TIMESTAMP, value) }
+
+    fun isAgreementAccepted(): Boolean = acceptedAgreementVersion >= CURRENT_AGREEMENT_VERSION
+
     // Download & Storage Preferences
     var downloadWifiOnly: Boolean
         get() = prefs.getBoolean(KEY_DOWNLOAD_WIFI_ONLY, true)
@@ -500,6 +510,10 @@ class SettingsManager(context: Context) {
         private const val KEY_VISION_OFFER_PENDING = "key_vision_offer_pending"
         private const val KEY_IDENTIFY_TOOL_OPENED = "key_identify_tool_opened"
         private const val KEY_LIBRARY_VOLUME = "key_library_volume"
+
+        const val CURRENT_AGREEMENT_VERSION = 1
+        private const val KEY_AGREEMENT_VERSION = "key_agreement_version"
+        private const val KEY_AGREEMENT_TIMESTAMP = "key_agreement_timestamp"
 
         private const val KEY_DOWNLOAD_WIFI_ONLY = "key_download_wifi_only"
         private const val KEY_DOWNLOAD_CHARGING_ONLY = "key_download_charging_only"
